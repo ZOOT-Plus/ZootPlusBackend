@@ -1,8 +1,7 @@
 # zhparser 全文搜索迁移手册
 
-本文档用于将作业搜索从「IK 分词 + 应用内存倒排索引」迁移到「PostgreSQL 18 + zhparser」。
-应用侧代码已改为直接通过 `plainto_tsquery('chinese_zh', ...)` 查询 `copilot.title/details`，
-不再需要 `SegmentService`、`arknights.txt` 应用内词典加载和启动全量索引构建。
+本文档说明作业搜索的全文检索方案：PostgreSQL 18 + zhparser 直接对 `copilot.title` / `copilot.details`
+建表达式 GIN 索引，应用侧用 `plainto_tsquery('chinese_zh', ...)` 查询，不需要应用内分词与倒排索引。
 
 ## 1. 目标架构
 
@@ -12,37 +11,34 @@
 - 领域词典：`arknights.txt`，每个词统一标记为名词 `n`
 - 检索口径：`zhparser.multi_duality=on`（长词子串召回，见 1.2）
 - 单字检索：`zhparser.multi_zmain=on`（单字召回与 LIKE 子串一致，见 1.3）
+- 索引：`copilot.title` + `copilot.details` 的表达式 GIN 索引
+- 查询：`plainto_tsquery`，分词后所有词按 AND 匹配（任意位置、与顺序无关）；
+  输入中的 `or` / `-` / 引号等**不会**被解释成运算符，而是当作普通文本分词
 
-### 1.1 词典词条维护规则（2026-08 重建后补充）
+### 1.1 词典词条维护规则
 
 - **收录范围**：只收能提升 `copilot.title` / `copilot.details` 检索的词汇 —— ① 干员名、干员绰号 ② 关卡名（含活动关、集成战略关卡/区域、危机合约赛季与行动地点）③ 职业与分支 ④ 作战机制与属性术语 ⑤ 社区黑话与练度术语（单核 / 满潜 / 专三 / 好抄 …）⑥ MAA 任务名与站内界面用词。
 - **不收录**（与作业战斗检索无关）：敌人/怪兽名、道具材料与家具、勋章、基建技能与房间、寻访名、模组名、技能名、肉鸽收藏品/结局/分队、世界观与种族（国家/种族/阵营/势力）、NPC。
 - 收录判据：该词在 `plainto_tsquery('chinese_zh', 词)` 下必须成为**单个词元**；已收录或本就能切成单词元的不重复收录（如 `单核` 曾被切成空词元、`练度` 被切成 `练`，这类词会让检索漏召回或大量误召回）。
 - **不要收录与已收录词子串重叠的长词**：SCWS 按最长匹配切分，加入长词 X 会让含 X 的文档不再命中其子串 Y（3 字及以上）的查询。
-  2 字子串由 1.2 的 `multi_duality` 救回（实测 `刻章` 1414 = LIKE 1414），单字由 1.3 的 `multi_zmain` 救回，
+  2 字子串由 1.2 的 `multi_duality` 救回，单字由 1.3 的 `multi_zmain` 救回，
   真正会漏召回的是 3 字以上子串（`变格凯尔希` 吞掉 `凯尔希`）：查询侧 `plainto_tsquery` 要求精确词元，二元组补不回来。
   若拆开分词时检索已经准确，就不要加长词。
-- 词条一律 `词 1.0 1.0 n`，只追加、不重排；自定义词典在 backend 首次使用时加载，改词典后需重建连接（生产为重启/重建容器），并 `REINDEX INDEX CONCURRENTLY idx_copilot_document_tsv` 让存量行按新词典重新分词（重建前必须关并行，见第 6 节）。
-- 校验方式：在挂载新词典的 zhparser 实例上，对全部词条执行 `to_tsvector('chinese_zh', 词)::text`，要求结果等于该词本身；再用真实语料对比 `plainto_tsquery` 命中数与字面命中数，确认没有把碎片写进词典。
-- 索引：`copilot.title` + `copilot.details` 的表达式 GIN 索引
-- 查询：`plainto_tsquery`，分词后所有词按 AND 匹配（任意位置、与顺序无关）；
-  输入中的 `or` / `-` / 引号等**不会**被解释成运算符，而是当作普通文本分词
-
-- **2026-10 实测复核（`multi_duality` / `multi_zmain` 均开）**：对 220 对「短词 ⊂ 长词」逐对执行
-  `to_tsvector('chinese_zh', 长词) @@ plainto_tsquery('chinese_zh', 短词)`，其中 **65 个新增长词让 54 个基础词漏召回**：
-  zhparser 把长词切成单个词元，而查询侧 `plainto_tsquery` 要求该精确词元，二元组补不回来
-  （词典里有 `变格凯尔希` 时，搜 `凯尔希` 恰好漏掉这些作业）。这 65 个长词已从 `arknights.txt` 删除；
-  生产语料实测（83301 行、`"delete" = FALSE`）删除前后召回：`初雪` 955 → 1776（LIKE 1776）、
-  `多索雷斯` 260 → 433、`拉普兰德` 200 → 290、`能天使` 375 → 461、`嘉维尔` 56 → 78（LIKE 78）。
-- **没有任何 zhparser 配置项能绕过这条规则**：`pg_settings` 里 zhparser 只暴露 8 个 GUC
+- **没有 zhparser 配置项能绕过这条规则**：`pg_settings` 里 zhparser 只暴露 8 个 GUC
   （`multi_duality` / `multi_short` / `multi_zmain` / `multi_zall` / `seg_with_duality` /
-  `punctuation_ignore` / `extra_dicts` / `dict_in_memory`），逐个打开后 `变格凯尔希` 依旧切成
+  `punctuation_ignore` / `extra_dicts` / `dict_in_memory`），全开之后 `变格凯尔希` 依旧切成
   `变格凯尔希 变格 格凯 凯尔 尔希 …`，不会产生 `凯尔希` 词元——二元组窗口固定为 2 字。
 - **残余漏召回来自「无分隔拼接」**：`凯尔希思衡托`（干员名 + 模组名连写）被切成
-  `凯 凯尔 尔 希 希思 思 托 衡`，`凯尔希` 词元直接消失（该词在 52 行详情里出现，FTS 只召回 194 行中的 142 行）。
-  把缺失段 `思衡托` 补进词典后切分恢复为 `凯尔希 思衡托`；遇到新的连写漏召回时补缺失段，而不是加长词。
+  `凯 凯尔 尔 希 希思 思 托 衡`，`凯尔希` 词元直接消失。把缺失段 `思衡托` 补进词典后切分恢复为
+  `凯尔希 思衡托`；遇到新的连写漏召回时补缺失段，而不是加长词。
+- 词条一律 `词 1.0 1.0 n`，只追加、不重排；自定义词典在 backend 首次使用时加载，改词典后需重建连接（生产为重启/重建容器），并 `REINDEX INDEX CONCURRENTLY idx_copilot_document_tsv` 让存量行按新词典重新分词（重建前必须关并行，见第 5 节）。
+- 校验方式：在挂载新词典的 zhparser 实例上，逐条检查该词是否出现在
+  `tsvector_to_array(to_tsvector('chinese_zh', 词))` 里（不能直接比 `::text`：`multi_duality` /
+  `multi_zmain` 会额外产出二元组与单字）；再用真实语料对比 `plainto_tsquery` 命中数与字面命中数，
+  确认没有把碎片写进词典。已知例外是 `D32钢` 这类 ASCII 与中文混排词——它永远切成 `32` + `d32` + `钢`，
+  靠查询侧给 ASCII 段补空格仍能命中，留着无害。
 
-### 1.2 检索口径：长词吞短词与 `multi_duality`（2026-10 补充）
+### 1.2 检索口径：长词吞短词与 `multi_duality`
 
 词典里的长词会吞掉子串：收录了 `挂机流` 之后 SCWS 按最长匹配把 `挂机流` 切成一个词元，查询 `挂机` 反而命不中这些作业。
 开 `zhparser.multi_duality=on` 后索引里同时保留长词元与相邻二元组：
@@ -53,25 +49,16 @@ SELECT to_tsvector('chinese_zh', '摆完挂机 挂机流 凛御银灰 低配单�
 -- '摆完挂机' '摆完' '完挂' '挂机' '挂机流' '凛御银灰' '御银' '银灰' '低配' '单核' '专三'
 ```
 
-PUBLIC 语料实测（2026-10-06，42075 行；括号内为 LIKE 子串口径）：
-
-| 查询 | 关 | 开 |
-| --- | --- | --- |
-| 挂机 | 4152 | 12646（12648） |
-| 银灰 | 412 | 635（635） |
-| 作业 | 11011 | 11084（11294） |
-| 突袭 | 7193 | 7207（7222） |
-
 代价与约束：
 
-- 索引平均词元数 35.6 → 42.8（+20%）；
+- 索引平均词元数 +20%；
 - **查询侧同样加二元组**：4 字以上查询变成「长词 AND 各二元组」
   （`plainto_tsquery('chinese_zh','摆完挂机')` = `'摆完挂机' & '摆完' & '完挂' & '挂机'`），
-  2 字查询不受影响；`作业` 这类被切成单字的词仍有约 200 行漏召回，属分词语义本身的偏差；
+  2 字查询不受影响；它救不回 3 字以上子串的漏召回（见 1.1）；
 - 该参数改的是切词口径：**改完必须 REINDEX**，且只能由服务端启动参数指定
-  （会话级 `SET` 会被并行 worker 忽略，后果见第 6 节）。
+  （会话级 `SET` 会被并行 worker 忽略，后果见第 5 节）。
 
-### 1.3 单字检索与 `multi_zmain`（2026-10 补充）
+### 1.3 单字检索与 `multi_zmain`
 
 只靠 1.2 的二元组，单字查询几乎搜不到东西：SCWS 只在「这个字被单独切出来」时才产生单字词元，
 `希望` → `'希望'`、`军用望远镜` → `'望远镜' '望远' '远镜'`，都**没有** `'望'`。
@@ -81,40 +68,18 @@ SELECT to_tsvector('chinese_zh', '希望');        -- 开 multi_zmain 后：'希
 SELECT to_tsvector('chinese_zh', '军用望远镜');  -- '军':1 '望':6 '望远':4 '望远镜':3 '用':2 '远镜':5 '镜':7
 ```
 
-不开 `multi_zmain` 时的实测（PUBLIC 全部 57709 行，FTS 走索引 vs LIKE 子串）：
-
-| 查询 | 无 zmain | LIKE |
-| --- | --- | --- |
-| 望 | 993 | 1401 |
-| 陈 | 71 | 392 |
-| 空 | 93 | 1438 |
-| 循 | 1 | 168 |
-| 希 | 5 | 519 |
-
-（词典里的单字词条只有 10 个 —— `陈 山 年 空 梅 拐 令 夕 孑 轴`，其他单字都得靠 zmain 补。）
-
-开 `zhparser.multi_zmain=on` 后（应用口径 PUBLIC + 未删除，索引 vs LIKE 逐项一致）：
-
-| 查询 | FTS | LIKE |
-| --- | --- | --- |
-| 望 | 1035 | 1035 |
-| 陈 | 281 | 281 |
-| 令 | 1226 | 1226 |
-| 循 | 113 | 113 |
-| 希 | 398 | 398 |
-| 空 | 1110 | 1110 |
-| 山 | 1651 | 1651 |
+开 `zhparser.multi_zmain=on` 后单字检索与 LIKE 子串一致，因此单字主要靠它覆盖；
+词典里目前只有 10 个单字词条（`陈 山 年 空 梅 拐 令 夕 孑 轴`）。
 
 代价与约束：
 
-- 索引平均词元数 47.8 → 59.0（+23%）；`multi_zall` 是 70.4（+47%）但没有额外收益，别开；
-- 多字查询完全不受影响（`挂机` 12646、`单核 挂机` 862、`逻各斯 模组` 129 都不变），
-  因为查询侧的多字词元不会退化成单字；
+- 索引平均词元数 +23%；`multi_zall` 还会再多 +47% 且没有额外收益，别开；
+- 多字查询不受影响，因为查询侧的多字词元不会退化成单字；
 - **停用字仍然搜不到**：`plainto_tsquery('chinese_zh','的')` / `('和')` 是空查询（NOTICE: contains only stop words），
-  返回 0 行，而 LIKE 各有 12006 / 2425 行。单字查询命中 0 行时先看是不是这一类；
-- 与 1.2 一样只能由服务端启动参数指定，**改完必须 REINDEX**（见第 6 节）。
+  返回 0 行，而 LIKE 能命中大量行。单字查询命中 0 行时先看是不是这一类；
+- 与 1.2 一样只能由服务端启动参数指定，**改完必须 REINDEX**（见第 5 节）。
 
-### 1.4 无 zhparser 环境的降级（2026-10 补充）
+### 1.4 无 zhparser 环境的降级
 
 本地开发、官方 `postgres` 镜像、以及 V4 在无 zhparser 时被整段跳过的库都没有 `chinese_zh` 配置。
 这种情况下检索**不报错**，而是降级为 `title`/`details` 的 LIKE 子串匹配
@@ -127,25 +92,7 @@ SELECT to_tsvector('chinese_zh', '军用望远镜');  -- '军':1 '望':6 '望远
   `ESCAPE '\'` 会吞掉其后的 `?` 占位符）。
 - 性能：降级路径用不上 `idx_copilot_document_tsv`，大表上是顺序扫描，仅适合开发/测试环境。
 
-## 2. 本次代码变更摘要
-
-- 删除 `ik-analyzer` 依赖；
-- 删除 `SegmentService` / `SegmentInfo` / `MaaCopilotProperties.segmentInfo`；
-- 上传、编辑、查询不再维护内存分词索引；
-- `CopilotRepository.queryCopilots` 新增 `documentKeyword` 条件，使用：
-  `to_tsvector('chinese_zh', regexp_replace(coalesce(title,'') || ' ' || coalesce(details,''), '[A-Za-z0-9]+' 两侧补空格)) @@ plainto_tsquery('chinese_zh', regexp_replace(?, 同上))`
-  （文档与查询关键字使用同一「ASCII 段补空格」归一化，见 4.7）；
-  表达式与归一化集中在 `CopilotDocumentSearch`，`CopilotRepositoryTest` 有一条测试断言它与本迁移的索引表达式一致
-  ——两者漂移不会报错，只会让规划器放弃索引、退化成全表扫描；
-- 没有 `chinese_zh` 配置时检索降级为 `title`/`details` 的 LIKE 子串匹配（见 1.4），
-  官方镜像与本地开发环境不会因缺 zhparser 让搜索 500；
-- 新增 Flyway `V4__zhparser_document_search.sql`（版本号避开 dev 已发布的 `V3__add_recommendation_snapshot.sql`；关卡号归一化索引已并入本文件；原 `V4__zhparser_level_code_tokenization.sql` 未发布，已删除）；
-- `arknights.txt` 每行追加 `1.0 1.0 n`，作为 zhparser 自定义词典使用；并删除 65 个会让基础词漏召回的长词（见 1.1 实测复核）；
-- `docker/docker-compose.yml`、`dev-docker/docker-compose.yml` 的 PG 镜像更新为 zhparser 镜像并挂载词典；
-- PG 启动参数增加 `-c zhparser.multi_duality=on`（检索口径见 1.2）、`-c zhparser.multi_zmain=on`
-  （单字检索见 1.3），两个开关变更后都必须重建索引。
-
-## 3. Flyway V4 兜底逻辑
+## 2. Flyway V4 兜底逻辑
 
 `V4__zhparser_document_search.sql` 按以下顺序执行：
 
@@ -179,11 +126,11 @@ CREATE INDEX IF NOT EXISTS idx_copilot_document_tsv
 > 此时应先在维护操作中由超级用户创建扩展，再启动应用，V4 会复用已有扩展。
 >
 > 注意：Flyway 每个版本只执行一次。若某个库先在无 zhparser 的环境跑过 V4（迁移被跳过），
-> 之后再切换到 zhparser 镜像，需要手动执行本文 4.5/4.6 中的建配置和建索引 SQL，
+> 之后再切换到 zhparser 镜像，需要手动执行本文第 4 节的建配置和建索引 SQL，
 > 或新增一个迁移版本补建。线上正式迁移时应在**切换 PG 镜像之后、首次启动新版应用之前**完成环境准备。
 >
 > 归一化（已并入 V4）：给每段 ASCII 字母数字补空格，
-> 让 `H17` / `S3` / `IW-EX-1` 这类关卡号成为独立词元，原因与自查 SQL 见 4.7。
+> 让 `H17` / `S3` / `IW-EX-1` 这类关卡号成为独立词元，原因与自查 SQL 见 3.7。
 >
 > 映射类型会直接影响 `to_tsvector` 的结果，而 PG 不会自动重建表达式索引：
 > 只有在索引尚未创建时（即 V4 首次生效前）调整映射才是安全的；
@@ -192,7 +139,7 @@ CREATE INDEX IF NOT EXISTS idx_copilot_document_tsv
 > 改的是**表达式**（例如关卡号归一化）则 `REINDEX` 不够，必须删掉索引重建，
 > 否则查询条件与索引表达式不匹配，规划器不会使用该索引。
 
-## 4. 线上数据库迁移步骤
+## 3. 线上数据库迁移步骤
 
 > 线上是**分开部署的多份 compose**（valkey / postgres / 应用各一份，不在同一个目录、不是同一个 compose project）：
 > 本节命令默认都在 **PG 那份 compose 的目录**里执行，服务名 `database`、数据目录 `./data/`；
@@ -215,7 +162,7 @@ services:
       - 5432:5432
 ```
 
-### 4.1 预检
+### 3.1 预检
 
 ```bash
 # 确认当前镜像与数据路径
@@ -229,7 +176,7 @@ cat ./data/18/docker/PG_VERSION
 如果只存在 `./data/data/PG_VERSION`，说明当前数据是旧布局，**不要继续**，
 先按官方 PG18 镜像的旧数据目录说明迁移路径，或联系维护者处理。
 
-### 4.2 备份
+### 3.2 备份
 
 先停止应用写入，再备份数据库和数据目录：
 
@@ -243,7 +190,7 @@ sudo tar -czf ./data-backup-$(date +%F).tar.gz ./data
 docker compose start database
 ```
 
-### 4.3 数据副本 dry-run
+### 3.3 数据副本 dry-run
 
 ```bash
 sudo cp -a ./data ./data-dryrun
@@ -272,7 +219,7 @@ docker rm -f pg-zh-dryrun
 sudo rm -rf ./data-dryrun
 ```
 
-### 4.4 正式切换 PG 镜像
+### 3.4 正式切换 PG 镜像
 
 停止数据库，修改 compose：
 
@@ -293,8 +240,8 @@ services:
 ```
 
 其中 `./arknights.txt` 来自本仓库 `src/main/resources/arknights.txt`。
-**本次一并开了 `multi_duality` 与 `multi_zmain`，它们也是切词口径的一部分：首次建索引必须先让 PG 带着这两个参数启动；
-已有库里现存的索引仍是旧口径，必须手工 REINDEX 一次（SQL 见第 6 节），否则会出现「命中莫名变少」、单字搜不到。**
+**切换时一并开启 `multi_duality` 与 `multi_zmain`，它们也是切词口径的一部分：首次建索引必须先让 PG 带着这两个参数启动；
+已有库里现存的索引仍是旧口径，必须手工 REINDEX 一次（SQL 见第 5 节），否则会出现「命中莫名变少」、单字搜不到。**
 
 执行：
 
@@ -310,7 +257,7 @@ docker compose up -d database
 PostgreSQL Database directory appears to contain a database; Skipping initialization
 ```
 
-### 4.5 启动应用，执行 Flyway
+### 3.5 启动应用，执行 Flyway
 
 先确认 PG 已就绪：
 
@@ -322,7 +269,7 @@ docker compose exec -T database pg_isready -U postgres
 
 - 在存在 zhparser 时创建扩展（如果应用账号有权限）；
 - 创建 `chinese_zh`；
-- 创建 GIN 索引（含关卡号归一化，见 4.7）；
+- 创建 GIN 索引（含关卡号归一化，见 3.7）；
 - 若库里已有未归一化的旧索引，先删掉再按新表达式重建。
 
 > **版本号与未发布前的文件合并**：本迁移曾编为 V3，与 dev 已发布的 `V3__add_recommendation_snapshot.sql`
@@ -343,7 +290,7 @@ CREATE EXTENSION IF NOT EXISTS zhparser;
 
 然后启动应用。
 
-### 4.6 验证
+### 3.6 验证
 
 ```sql
 -- 检索口径开关：都应为 on（off/空 = 只改了会话或没重启）
@@ -398,7 +345,7 @@ WHERE "delete" = FALSE
 
 应看到 `Bitmap Index Scan on idx_copilot_document_tsv`。
 
-### 4.7 关卡号 / 字母数字检索回归校验
+### 3.7 关卡号 / 字母数字检索回归校验
 
 SCWS 的切词结果依赖上下文：裸 `H17` 切成 `h17`，而 `[H17-4]` 切成 `h` + `17` + `4`，
 两者永不相等（旧实现用内存倒排 + LIKE 能命中，迁移后就会「搜 H17 找不到 [H17-4]」）；
@@ -437,7 +384,7 @@ WHERE "delete" = FALSE
 
 把 `H17` 换成其它关卡号（`IW-EX-1` / `S3` / `CE-5` / `1-7`）再跑一次；`fts_hits` 为 0 说明归一化没生效。
 
-## 5. 手工补建（仅限 V4 已在无 zhparser 环境执行过的情况）
+## 4. 手工补建（仅限 V4 已在无 zhparser 环境执行过的情况）
 
 如果某个库已经跑过 V4 且当时跳过了 zhparser 初始化，之后才切换到 zhparser 镜像，
 由超级用户执行（索引表达式照抄 V4，含归一化）：
@@ -478,7 +425,7 @@ CREATE INDEX IF NOT EXISTS idx_copilot_document_tsv
     );
 ```
 
-## 6. 词典维护
+## 5. 词典维护
 
 - 词典文件为 `src/main/resources/arknights.txt`，每行格式：
   `词 1.0 1.0 n`
@@ -491,18 +438,17 @@ CREATE INDEX IF NOT EXISTS idx_copilot_document_tsv
   词典只通过启动参数（`-c zhparser.extra_dicts=arknights.txt`）或 `postgresql.conf` 指定；
 - `zhparser.multi_duality` 同样只能由启动参数（`-c`）或 `postgresql.conf` 指定：
   会话级 `SET` 在并行计划里会被 worker 忽略，索引与查询会按两套口径计算，表现为「命中莫名变少」。
-  2026-10 实测：索引按 off 建、查询按 on 跑时 `逻各斯 模组` 从 129 行变成 0 行
-  （`SET enable_seqscan=off` 强制走索引时同样是 0 行）；
+  索引按 off 建、查询按 on 跑时，多词查询会整片命中 0 行（强制走索引也一样）；
 - `zhparser.multi_zmain` 与 `multi_duality` 同性质，同样只能由启动参数指定：
-  不开它时单字只命中「该字被单独切出来」的行（`望` 993/1401、`空` 93/1438），
-  开了之后单字与 LIKE 完全一致（见 1.3），且多字查询不受影响（实测 47.8 → 59.0 词元/行）；
-- **改 `multi_duality` / `multi_zmain` 与改词典一样必须 REINDEX**；先按 4.6 用 `SHOW` 确认
+  不开它时单字只命中「该字被单独切出来」的行，开了之后单字与 LIKE 子串一致（见 1.3），
+  多字查询不受影响，代价是索引词元 +23%；
+- **改 `multi_duality` / `multi_zmain` 与改词典一样必须 REINDEX**；先按 3.6 用 `SHOW` 确认
   `zhparser.extra_dicts`、`zhparser.multi_duality`、`zhparser.multi_zmain` 都已在服务端生效，避免「按错的开关重建」；
 - **建索引 / `REINDEX` 同样受并行影响**：并行 maintenance worker 按「无额外词典」的口径写入 posting，
-  索引与查询口径不一致。2026-10 实测：并行 `REINDEX` 后 `单核` / `阿米娅` 的 posting 全缺，
-  `单核` 走索引 0 行、走顺序扫描 5955 行；关并行重建后两种计划命中行集合完全一致。
+  索引与查询口径不一致：并行 `REINDEX` 后部分词元的 posting 整片缺失，走索引命中 0 行、走顺序扫描却能查到；
+  关并行重建后两种计划命中行集合一致。
   所以 `REINDEX` 前必须先 `SET max_parallel_maintenance_workers = 0;`；
-- 改**切词口径**用上面的 `REINDEX`；改**表达式**（如关卡号归一化）必须删掉索引重建，原因见第 3 节说明；
+- 改**切词口径**用上面的 `REINDEX`；改**表达式**（如关卡号归一化）必须删掉索引重建，原因见第 2 节说明；
 - **词表按「不修改」处理**：`arknights.txt` 只在容器创建时挂载，PG 启动时才加载，
   所以仓库不再提供重建脚本，也不走「改词典」流程；
 - **只有两种情况需要重建索引**：把旧库的存量索引切到新口径（`multi_duality` 等启动参数变了），
@@ -534,7 +480,7 @@ SQL
 
   （把 `'望'` 换成 `'挂机'`、`'ZT-EX-8'` 等多字/字母数字关键词再各跑一遍。）
 
-## 7. 回滚
+## 6. 回滚
 
 ### 仅切换镜像、尚未启动新版应用
 
@@ -550,9 +496,9 @@ DROP TEXT SEARCH CONFIGURATION IF EXISTS chinese_zh;
 DROP EXTENSION IF EXISTS zhparser CASCADE;
 ```
 
-然后切回官方镜像；或直接使用 4.2 中的 `./data` 备份整体恢复。
+然后切回官方镜像；或直接使用 3.2 中的 `./data` 备份整体恢复。
 
-## 8. 风险与注意事项
+## 7. 风险与注意事项
 
 1. **已有数据库不会执行镜像 initdb 脚本**。zhparser 的初始化依赖 Flyway V4
    或手动 SQL，镜像 init 脚本只对新建空库生效。
@@ -560,7 +506,7 @@ DROP EXTENSION IF EXISTS zhparser CASCADE;
    由 DBA 先执行 `CREATE INDEX CONCURRENTLY`，Flyway 中的 `IF NOT EXISTS` 会跳过。
    手工建索引同样要先 `SET max_parallel_maintenance_workers = 0;`（V4 迁移内已设置）。
 3. **词典或 `zhparser.multi_duality` / `multi_zmain` 变化后必须 REINDEX**，且 `REINDEX` 前要先 `SET max_parallel_maintenance_workers = 0;`，
-   否则索引按另一套切词口径生成，命中会静默变少（自检 SQL 见第 6 节）。
+   否则索引按另一套切词口径生成，命中会静默变少（自检 SQL 见第 5 节）。
 4. **生产镜像建议固定 digest 或自行构建**。`abcfy2/zhparser:18-alpine` 是浮动 tag，
    每周跟随上游重建。
 5. 永远不要在未备份的情况下切换镜像；不要删除 `./data`。

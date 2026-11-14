@@ -7,7 +7,7 @@
 -- （Flyway 对同版本号直接拒绝启动），故改为 V4；原本单独的 V4__zhparser_level_code_tokenization.sql
 -- （关卡号归一化索引，未发布）已并入本文件末尾。
 -- 本地库若应用过拆分前的 zhparser 迁移，需先按 script 名删掉 flyway_schema_history 里对应行，
--- 下次启动时 Flyway 会补应用 V4（幂等，含删旧索引重建），详见 docs/zhparser-migration.md 第 4 节。
+-- 下次启动时 Flyway 会补应用 V4（幂等，含删旧索引重建），详见 docs/zhparser-migration.md 第 3 节。
 
 DO $$
 BEGIN
