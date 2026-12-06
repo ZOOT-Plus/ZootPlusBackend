@@ -61,9 +61,13 @@ $$;
 -- 表现为「一部分能搜到、另一部分静默漏召回」。
 --
 -- 表达式变化后 REINDEX 不够：查询条件与索引表达式不匹配时规划器不会使用该索引，
--- 搜索会退化为全表顺序扫描，所以先删掉旧的（未归一化）索引再重建。
--- 若该库的索引已由 DBA 按新表达式预建（CREATE INDEX CONCURRENTLY），下面的 IF NOT EXISTS 会跳过。
+-- 搜索会退化为全表顺序扫描，所以表达式不符的同名索引要先删掉再重建。
+-- DBA 按新表达式预建（CREATE INDEX CONCURRENTLY）的索引会被保留；但被中断的并发建索引
+-- 会留下 indisvalid = false 的同名索引，IF NOT EXISTS 同样跳过它 → 索引永远不可用。
 DO $$
+DECLARE
+    index_def text;
+    index_valid boolean;
 BEGIN
     IF EXISTS (
         SELECT 1
@@ -71,12 +75,24 @@ BEGIN
         WHERE cfgname = 'chinese_zh'
           AND cfgnamespace = current_schema()::regnamespace
     ) THEN
-        IF EXISTS (
-            SELECT 1
-            FROM pg_indexes
-            WHERE schemaname = current_schema()
-              AND indexname = 'idx_copilot_document_tsv'
-              AND indexdef NOT LIKE '%regexp_replace%'
+        SELECT pg_get_indexdef(i.indexrelid), i.indisvalid
+        INTO index_def, index_valid
+        FROM pg_index i
+            JOIN pg_class c ON c.oid = i.indexrelid
+            JOIN pg_namespace n ON n.oid = c.relnamespace
+        WHERE n.nspname = current_schema()
+          AND c.relname = 'idx_copilot_document_tsv';
+
+        -- pg_get_indexdef 会把字面量渲染成 '...'::text，逐字比对整段定义会随 PG 版本漂移，
+        -- 所以比对表达式的区分特征：索引方法、配置名、归一化正则、被检索的两列。
+        IF FOUND AND (
+            NOT index_valid
+            OR index_def NOT LIKE '%USING gin%'
+            OR index_def NOT LIKE '%chinese_zh%'
+            OR index_def NOT LIKE '%regexp_replace%'
+            OR index_def NOT LIKE '%([A-Za-z0-9]+)%'
+            OR index_def NOT LIKE '%title%'
+            OR index_def NOT LIKE '%details%'
         ) THEN
             DROP INDEX idx_copilot_document_tsv;
         END IF;

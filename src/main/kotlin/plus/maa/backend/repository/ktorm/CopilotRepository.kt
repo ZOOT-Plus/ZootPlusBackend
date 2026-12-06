@@ -2,6 +2,7 @@ package plus.maa.backend.repository.ktorm
 
 import com.github.benmanes.caffeine.cache.Cache
 import com.github.benmanes.caffeine.cache.Caffeine
+import io.github.oshai.kotlinlogging.KotlinLogging
 import org.jdbi.v3.core.Jdbi
 import org.jdbi.v3.core.statement.Query
 import org.jdbi.v3.core.statement.Update
@@ -32,6 +33,8 @@ private val COPILOT_SNAPSHOT_TTL: Duration = Duration.ofDays(14)
 @Repository
 class CopilotRepository(private val jdbi: Jdbi) {
 
+    private val log = KotlinLogging.logger { }
+
     private val dao: CopilotDao = jdbi.onDemand(CopilotDao::class.java)
 
     /**
@@ -39,10 +42,17 @@ class CopilotRepository(private val jdbi: Jdbi) {
      * 无 zhparser 的环境（官方 PG 镜像、本地开发、V4 迁移被跳过的库）降级为 LIKE 子串匹配，
      * 而不是让检索直接报 `text search configuration "chinese_zh" does not exist`。
      * 之后补建了 zhparser 需重启才能切回 FTS。
+     * 降级时打一条 warn：真上错镜像时，唯一症状是检索退化成大表顺序扫描，不打日志就完全无声。
      */
     private val documentSearchAvailable: Boolean by lazy {
         jdbi.withHandle<Boolean, Exception> { h ->
             h.createQuery(CopilotDocumentSearch.AVAILABLE_SQL).mapTo(Boolean::class.java).one()
+        }.also { available ->
+            if (!available) {
+                log.warn {
+                    "数据库缺少 ${CopilotDocumentSearch.CONFIG} 配置（无 zhparser），文档检索降级为 LIKE 子串匹配；补建后需重启实例"
+                }
+            }
         }
     }
 

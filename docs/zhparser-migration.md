@@ -79,6 +79,13 @@ SELECT to_tsvector('chinese_zh', '军用望远镜');  -- '军':1 '望':6 '望远
   返回 0 行，而 LIKE 能命中大量行。单字查询命中 0 行时先看是不是这一类；
 - 与 1.2 一样只能由服务端启动参数指定，**改完必须 REINDEX**（见第 5 节）。
 
+> **单字符、切不出词元的查询走 FTS 是有意为之**：旧实现（`dev` 的 `SegmentService` 倒排索引）对
+> `keyword.length == 1 && isLetterOrDigit` 的输入**不加文档过滤**，直接返回全部可见作业
+> ——`isLetterOrDigit` 对汉字也为真，所以单个汉字同样被跳过。现在单字符与多字一样交给 FTS：
+> 普通汉字靠 `multi_zmain` 覆盖，`的`/`和` 这类切不出词元的输入返回 0 行而不是全量。
+> 「空 tsquery 命中 0 行」由 `CopilotRepositoryTest` 固定；不要为此恢复「单字符跳过文档过滤」，
+> 否则单字搜索会退化成全量列表。
+
 ### 1.4 无 zhparser 环境的降级
 
 本地开发、官方 `postgres` 镜像、以及 V4 在无 zhparser 时被整段跳过的库都没有 `chinese_zh` 配置。
@@ -279,6 +286,8 @@ docker compose exec -T database pg_isready -U postgres
 > `Migration checksum mismatch` / `Detected applied migration not resolved locally` 拒绝启动——
 > 只删 script 为本迁移旧文件名的行（推荐快照的 V3 记录不受影响），下次启动 Flyway 会自动补应用 V3/V4（幂等，含删旧索引重建）：
 > `DELETE FROM flyway_schema_history WHERE script IN ('V3__zhparser_document_search.sql', 'V4__zhparser_level_code_tokenization.sql');`
+> 若应用过的是**早期内容**、但文件名就是 `V4__zhparser_document_search.sql` 的本迁移（内容改过、版本号没变），
+> Flyway 同样以 `Migration checksum mismatch` 拒绝启动：按文件名删掉这一行记录再启动即可。
 > 不要只跑 `flyway repair`：它只改记录不重建索引，会留下未归一化的旧索引。
 > 已发布给其他人的版本不会再改，不存在这个问题。
 
@@ -387,7 +396,9 @@ WHERE "delete" = FALSE
 ## 4. 手工补建（仅限 V4 已在无 zhparser 环境执行过的情况）
 
 如果某个库已经跑过 V4 且当时跳过了 zhparser 初始化，之后才切换到 zhparser 镜像，
-由超级用户执行（索引表达式照抄 V4，含归一化）：
+由超级用户执行（索引表达式照抄 V4，含归一化）。
+在**应用 `search_path` 的首个 schema** 下执行（默认 `public`）：V4 和可用性探测都按 `current_schema()` 判定，
+配置建到别的 schema 里，检索会继续静默降级为 LIKE。
 
 ```sql
 CREATE EXTENSION IF NOT EXISTS zhparser;
@@ -398,7 +409,7 @@ BEGIN
         SELECT 1
         FROM pg_ts_config
         WHERE cfgname = 'chinese_zh'
-          AND cfgnamespace = 'public'::regnamespace
+          AND cfgnamespace = current_schema()::regnamespace
     ) THEN
         CREATE TEXT SEARCH CONFIGURATION chinese_zh (PARSER = zhparser);
     END IF;
@@ -409,6 +420,9 @@ ALTER TEXT SEARCH CONFIGURATION chinese_zh
     DROP MAPPING IF EXISTS FOR n, v, a, i, e, l, t, d, r, m;
 ALTER TEXT SEARCH CONFIGURATION chinese_zh
     ADD MAPPING FOR n, v, a, i, e, l, t, d, r, m WITH simple;
+
+-- 与 V4 同口径：并行 worker 拿不到 zhparser.extra_dicts，会按无自定义词典的口径建索引
+SET max_parallel_maintenance_workers = 0;
 
 CREATE INDEX IF NOT EXISTS idx_copilot_document_tsv
     ON copilot
@@ -424,6 +438,23 @@ CREATE INDEX IF NOT EXISTS idx_copilot_document_tsv
         )
     );
 ```
+
+补建后自检（用**应用账号**、在应用的 `search_path` 下执行，探测 SQL 用的就是 `current_schema()`）：
+
+```sql
+SELECT current_schema(), cfgname, cfgnamespace::regnamespace FROM pg_ts_config WHERE cfgname = 'chinese_zh';
+
+SELECT i.indisvalid, pg_get_indexdef(i.indexrelid)
+FROM pg_index i
+    JOIN pg_class c ON c.oid = i.indexrelid
+    JOIN pg_namespace n ON n.oid = c.relnamespace
+WHERE n.nspname = current_schema()
+  AND c.relname = 'idx_copilot_document_tsv';
+```
+
+查不到 `cfgname` 说明配置建在了别的 schema，检索会继续降级；`indisvalid` 为 false 的索引不会被使用，
+先 `DROP INDEX idx_copilot_document_tsv;` 再按上面的语句重建。
+补建完成后**重启应用实例**：可用性探测结果缓存在 repository 实例上（见 1.4）。
 
 ## 5. 词典维护
 
