@@ -493,7 +493,7 @@ class UserRepository(
 
     /** 用户名模糊搜索（LIKE 通配符转义，搜索词中的 %/_ 按字面匹配），粉丝数降序 + 分页。 */
     fun searchByUserName(userName: String, offset: Int, limit: Int): List<UserEntity> {
-        val pattern = "%" + escapeLike(userName) + "%"
+        val pattern = likeContainsPattern(userName)
         return jdbi.withHandle<List<UserEntity>, Exception> { handle ->
             handle.createQuery(
                 """
@@ -508,11 +508,4 @@ class UserRepository(
                 .list()
         }
     }
-
-    /**
-     * 转义 LIKE 模式串中的元字符（!、%、_），使搜索词按字面匹配。
-     * 配合 LIKE ... ESCAPE '!' 使用：不用默认的反斜杠是因为 jdbi 的词法器把「反斜杠 + 引号」当作转义引号，
-     * 模式串之后一旦还有 `?` 占位符就会被吞掉（实测报 Superfluous positional param）。
-     */
-    private fun escapeLike(s: String): String = s.replace("!", "!!").replace("%", "!%").replace("_", "!_")
 }

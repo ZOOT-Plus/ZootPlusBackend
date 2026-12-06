@@ -292,7 +292,7 @@ class CopilotRepository(private val jdbi: Jdbi) {
             if (documentSearchAvailable) {
                 add(CopilotDocumentSearch.QUERY_CONDITION, keyword)
             } else {
-                val pattern = CopilotDocumentSearch.likePattern(keyword)
+                val pattern = likeContainsPattern(keyword)
                 add(CopilotDocumentSearch.FALLBACK_CONDITION, pattern, pattern)
             }
         }

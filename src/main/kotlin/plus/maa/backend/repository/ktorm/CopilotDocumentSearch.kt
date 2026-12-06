@@ -38,14 +38,8 @@ internal object CopilotDocumentSearch {
     /**
      * 无 [CONFIG] 时的降级条件：`title`/`details` 的 LIKE 子串匹配，让这类环境仍能搜到东西。
      *
-     * 与 FTS 的语义差异：子串匹配而非分词 AND；不区分大小写；%/_ 按字面处理（见 [likePattern]）。
-     *
-     * 转义字符用 `!` 而不是默认的反斜杠：jdbi 的词法器把「反斜杠 + 引号」当作转义引号，
-     * `ESCAPE '\'` 会吞掉紧随其后的 `?` 占位符（实测报 Superfluous positional param）。
+     * 与 FTS 的语义差异：子串匹配而非分词 AND；不区分大小写；%/_ 按字面处理（见 [likeContainsPattern]）。
      */
     const val FALLBACK_CONDITION =
         "(coalesce(title, '') ILIKE ? ESCAPE '!' OR coalesce(details, '') ILIKE ? ESCAPE '!')"
-
-    /** 降级用的 LIKE 模式串：转义元字符后两侧补 %，与 [FALLBACK_CONDITION] 的 ESCAPE '!' 配套。 */
-    fun likePattern(keyword: String): String = "%" + keyword.replace("!", "!!").replace("%", "!%").replace("_", "!_") + "%"
 }
