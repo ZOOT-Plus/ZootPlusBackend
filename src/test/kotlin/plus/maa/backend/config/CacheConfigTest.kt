@@ -50,7 +50,7 @@ class CacheConfigTest {
             "TTL 须独立于全局 spec，否则写路径主动失效换不来长缓存",
         )
         assertTrue(
-            manager.cacheNames!!.containsAll(listOf("arkLevel", "arkLevelInfos", "copilotPage")),
+            manager.cacheNames.containsAll(listOf("arkLevel", "arkLevelInfos", "copilotPage")),
             "原有缓存名不应丢失，实际 ${manager.cacheNames}",
         )
     }
@@ -70,7 +70,7 @@ class CacheConfigTest {
         }
         assertNotNull(manager.getCache(name), "新缓存名应已补上")
         assertTrue(
-            manager.cacheNames!!.containsAll(existing + name),
+            manager.cacheNames.containsAll(existing + name),
             "注册后名单应同时含既有名字与新名字，实际 ${manager.cacheNames}",
         )
     }

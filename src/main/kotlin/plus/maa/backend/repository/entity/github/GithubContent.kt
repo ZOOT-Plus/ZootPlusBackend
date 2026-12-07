@@ -24,11 +24,11 @@ data class GithubContent(
     // 对应commit地址
     val gitUrl: String,
 ) {
+    /**
+     * 仿照File类，判断是否问类型
+     *
+     * @return 如果是文件类型，则返回 true，目录类型则返回 false
+     */
     val isFile: Boolean
-        /**
-         * 仿照File类，判断是否问类型
-         *
-         * @return 如果是文件类型，则返回 true，目录类型则返回 false
-         */
         get() = type == "file"
 }

@@ -4,7 +4,7 @@
 
 ## 开发技术栈
 
-- kotlin 2.4 (Java 25)
+- kotlin 2.5 (Java 25)
 - SpringBoot 4
   - spring-security
   - springdoc-openapi

@@ -92,7 +92,9 @@ class OperatorRecommendationService(
             },
             category = category,
             activity = activity,
-            days = if (query.scope == RecommendationScope.PERMANENT || query.days == 0 && query.scope != RecommendationScope.HISTORY) {
+            days = if (query.scope == RecommendationScope.PERMANENT ||
+                (query.days == 0 && query.scope != RecommendationScope.HISTORY)
+            ) {
                 180
             } else {
                 query.days

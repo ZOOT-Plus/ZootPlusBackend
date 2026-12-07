@@ -1,5 +1,6 @@
 package plus.maa.backend.controller.response
 
+import io.swagger.v3.oas.annotations.media.Schema
 import kotlinx.serialization.Serializable
 
 /**
@@ -8,7 +9,9 @@ import kotlinx.serialization.Serializable
 @Serializable
 data class MaaResult<out T>(
     val statusCode: Int,
+    @field:Schema(requiredMode = Schema.RequiredMode.NOT_REQUIRED)
     val message: String?,
+    @field:Schema(requiredMode = Schema.RequiredMode.NOT_REQUIRED)
     val data: T?,
 ) {
     companion object {

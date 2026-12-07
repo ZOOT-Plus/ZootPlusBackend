@@ -1,14 +1,13 @@
 package plus.maa.backend.config.validation
 
-import com.fasterxml.jackson.core.JsonLocation
-import com.fasterxml.jackson.core.JsonProcessingException
 import com.networknt.schema.InputFormat
-import com.networknt.schema.JsonSchema
-import com.networknt.schema.JsonSchemaFactory
+import com.networknt.schema.Schema
 import com.networknt.schema.SchemaLocation
-import com.networknt.schema.SpecVersion
+import com.networknt.schema.SchemaRegistry
+import com.networknt.schema.SpecificationVersion
 import jakarta.validation.ConstraintValidator
 import jakarta.validation.ConstraintValidatorContext
+import tools.jackson.core.JacksonException
 
 class JsonSchemaMatchValidator : ConstraintValidator<JsonSchemaMatch, String> {
     private lateinit var schema: String
@@ -49,23 +48,23 @@ class JsonSchemaMatchValidator : ConstraintValidator<JsonSchemaMatch, String> {
         )
 
         @Suppress("SameParameterValue")
-        private fun loadSchema(path: String): Pair<String, JsonSchema> {
-            val jsonSchemaFactory = JsonSchemaFactory.getInstance(SpecVersion.VersionFlag.V202012)
-            val schema = jsonSchemaFactory.getSchema(SchemaLocation.of("classpath:$path"))
+        private fun loadSchema(path: String): Pair<String, Schema> {
+            val registry = SchemaRegistry.withDefaultDialect(SpecificationVersion.DRAFT_2020_12)
+            val schema = registry.getSchema(SchemaLocation.of("classpath:$path"))
             return path to schema
         }
 
         /**
-         * 从异常链中找出 Jackson 的 [JsonProcessingException]，返回带行/列与原因的友好信息；
+         * 从异常链中找出 Jackson 的 [JacksonException]，返回带行/列与原因的友好信息；
          * 找不到时回退到原始 message。
          */
         private fun friendlyParseError(e: Throwable): String {
             var cur: Throwable? = e
             while (cur != null) {
-                if (cur is JsonProcessingException) {
+                if (cur is JacksonException) {
                     val reason = cur.originalMessage?.trim()?.takeIf { it.isNotEmpty() }
                         ?: cur.message ?: "无法解析"
-                    val loc: JsonLocation? = cur.location
+                    val loc = cur.location
                     return if (loc != null) "第 ${loc.lineNr} 行 第 ${loc.columnNr} 列: $reason" else reason
                 }
                 cur = cur.cause

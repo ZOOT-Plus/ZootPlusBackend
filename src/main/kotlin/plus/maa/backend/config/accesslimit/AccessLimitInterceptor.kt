@@ -10,7 +10,7 @@ import org.springframework.web.servlet.HandlerInterceptor
 import plus.maa.backend.common.utils.IpUtil
 import plus.maa.backend.controller.response.MaaResult.Companion.fail
 import plus.maa.backend.service.DataTransferService
-import java.util.concurrent.TimeUnit
+import java.time.Duration
 
 /**
  * @author Baip1995
@@ -34,8 +34,7 @@ class AccessLimitInterceptor(
             stringRedisTemplate.opsForValue().set(
                 key,
                 (count + 1).toString(),
-                ann.second.toLong(),
-                TimeUnit.SECONDS,
+                Duration.ofSeconds(ann.second.toLong()),
             )
         } else {
             // 请求过于频繁

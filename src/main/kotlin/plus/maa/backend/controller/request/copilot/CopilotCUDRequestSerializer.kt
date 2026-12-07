@@ -1,5 +1,6 @@
 package plus.maa.backend.controller.request.copilot
 
+import kotlinx.serialization.ExperimentalSerializationApi
 import kotlinx.serialization.InternalSerializationApi
 import kotlinx.serialization.KSerializer
 import kotlinx.serialization.SerializationException
@@ -29,7 +30,7 @@ import kotlinx.serialization.json.put
  * - deserialize: 读 JSON 对象，缺失/为 null 的 `type` 视作 PRTS，再按对应子类型反序列化。
  * - serialize: 输出 `type` 判别字段 + 子类型字段（仅测试/内部回写会用到）。
  */
-@OptIn(InternalSerializationApi::class)
+@OptIn(InternalSerializationApi::class, ExperimentalSerializationApi::class)
 object CopilotCUDRequestSerializer : KSerializer<CopilotCUDRequest> {
     override val descriptor: SerialDescriptor =
         buildSerialDescriptor("plus.maa.backend.controller.request.copilot.CopilotCUDRequest", PolymorphicKind.SEALED)
@@ -42,7 +43,9 @@ object CopilotCUDRequestSerializer : KSerializer<CopilotCUDRequest> {
             ?: throw SerializationException("CopilotCUDRequest 请求体必须是 JSON 对象")
         val typeElement = obj["type"]
         val type = when {
-            typeElement == null || typeElement is JsonNull -> "PRTS" // 兼容：未传 type 默认 PRTS
+            // 兼容：未传 type 默认 PRTS
+            typeElement == null || typeElement is JsonNull -> "PRTS"
+
             else -> typeElement.jsonPrimitive.content
         }
         val subSerializer = when (type) {
@@ -60,6 +63,7 @@ object CopilotCUDRequestSerializer : KSerializer<CopilotCUDRequest> {
         val (subObj, typeName) = when (value) {
             is PrtsCUDRequest ->
                 jsonEncoder.json.encodeToJsonElement(PrtsCUDRequest.serializer(), value).jsonObject to "PRTS"
+
             is VideoCUDRequest ->
                 jsonEncoder.json.encodeToJsonElement(VideoCUDRequest.serializer(), value).jsonObject to "VIDEO"
         }

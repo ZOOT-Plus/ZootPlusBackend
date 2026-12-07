@@ -2,9 +2,9 @@
 
 ## 项目概览
 
-- 技术栈：Spring Boot 4 / Kotlin 2.4 / Java 25 / Gradle 9 / PostgreSQL 18
+- 技术栈：Spring Boot 4 / Kotlin 2.5 / Java 25 / Gradle 9 / PostgreSQL 18
 - 持久层：Jdbi 3（SQL Freemarker 模板 + SqlObject DAO）；测试用 zonky embedded-postgres
-- Schema：Flyway 11（`src/main/resources/db/migration/`），只追加不修改已发布版本
+- Schema：Flyway 12（`src/main/resources/db/migration/`），只追加不修改已发布版本
 - 改动后必须跑 `./gradlew ktlintFormat`
 
 ## 数据库访问

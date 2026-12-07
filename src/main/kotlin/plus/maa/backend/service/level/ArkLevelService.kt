@@ -534,7 +534,7 @@ class ArkLevelService(
         return json.decodeFromString(text)
     }
 
-    private suspend fun <T> workIfStale(key: String, requiredValue: String, block: suspend () -> T): Boolean {
+    private suspend fun workIfStale(key: String, requiredValue: String, block: suspend () -> Unit): Boolean {
         val c = redisCache.getCache<String>(key)
         if (c == requiredValue) return false
         block.invoke()

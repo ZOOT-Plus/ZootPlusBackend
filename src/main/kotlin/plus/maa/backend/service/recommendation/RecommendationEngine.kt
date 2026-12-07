@@ -680,6 +680,7 @@ internal class RecommendationEngine(catalog: List<RecommendationOperator> = empt
                     }
                     append('}')
                 }
+
                 is JsonArray -> {
                     append('[')
                     value.forEachIndexed { index, element ->
@@ -688,6 +689,7 @@ internal class RecommendationEngine(catalog: List<RecommendationOperator> = empt
                     }
                     append(']')
                 }
+
                 else -> append(value)
             }
         }
