@@ -6,6 +6,7 @@ import kotlinx.serialization.json.JsonNamingStrategy
 import org.springframework.context.annotation.Bean
 import org.springframework.context.annotation.Configuration
 import org.springframework.http.HttpHeaders
+import org.springframework.http.client.reactive.ClientHttpConnector
 import org.springframework.http.client.reactive.ReactorClientHttpConnector
 import org.springframework.http.codec.ClientCodecConfigurer
 import org.springframework.http.codec.json.KotlinSerializationJsonDecoder
@@ -22,9 +23,13 @@ import java.time.Duration
 
 @Configuration
 class HttpInterfaceConfig {
-    @OptIn(ExperimentalSerializationApi::class)
     @Bean
-    fun githubRepository(): GithubRepository {
+    fun githubRepository(): GithubRepository = buildGithubRepository(
+        ReactorClientHttpConnector(HttpClient.create().proxyWithSystemProperties().responseTimeout(Duration.ofSeconds(30))),
+    )
+
+    @OptIn(ExperimentalSerializationApi::class)
+    internal fun buildGithubRepository(connector: ClientHttpConnector): GithubRepository {
         val json = Json(defaultJson) {
             namingStrategy = JsonNamingStrategy.SnakeCase
         }
@@ -44,12 +49,7 @@ class HttpInterfaceConfig {
                     }
                     .build(),
             )
-            .clientConnector(
-                ReactorClientHttpConnector(
-                    HttpClient.create().proxyWithSystemProperties()
-                        .responseTimeout(Duration.ofSeconds(30)),
-                ),
-            )
+            .clientConnector(connector)
             .defaultHeaders { headers: HttpHeaders ->
                 headers.add("Accept", "application/vnd.github+json")
                 headers.add("X-GitHub-Api-Version", "2022-11-28")

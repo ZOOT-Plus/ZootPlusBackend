@@ -1,22 +1,24 @@
 package plus.maa.backend.service.sensitiveword
 
+import io.mockk.every
+import io.mockk.mockk
 import org.junit.jupiter.api.Assertions.assertDoesNotThrow
 import org.junit.jupiter.api.Assertions.assertThrows
-import org.junit.jupiter.api.Tag
 import org.junit.jupiter.api.Test
-import org.springframework.beans.factory.annotation.Autowired
-import org.springframework.boot.test.context.SpringBootTest
+import org.springframework.core.io.ByteArrayResource
+import plus.maa.backend.common.serialization.defaultJson
+import plus.maa.backend.config.external.MaaCopilotProperties
 
-/**
- * 需要完整 Spring 上下文（含敏感词词库资源与数据库配置），因此在 CI 中被排除
- * （见 .github/workflows/test.yml）。
- */
-@Tag("integration")
-@SpringBootTest
-class SensitiveWordServiceTest() {
-
-    @Autowired
-    private lateinit var service: SensitiveWordService
+class SensitiveWordServiceTest {
+    private val properties = MaaCopilotProperties()
+    private val service = SensitiveWordService(
+        mockk {
+            every { getResource(properties.sensitiveWord.path) } returns ByteArrayResource("jb".toByteArray())
+            every { getResource(properties.sensitiveWord.whitelistPath) } returns ByteArrayResource("BV[a-zA-Z0-9]{10}".toByteArray())
+        },
+        properties,
+        defaultJson,
+    )
 
     @Test
     fun `word in blacklist should trigger an exception`() {

@@ -81,5 +81,5 @@
 ## 自动验证
 
 ```sh
-./gradlew ktlintFormat test --tests '*Recommendation*' -PexcludeIntegration
+./gradlew ktlintFormat test --tests '*Recommendation*'
 ```

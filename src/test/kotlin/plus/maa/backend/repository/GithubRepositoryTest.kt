@@ -1,35 +1,57 @@
 package plus.maa.backend.repository
 
-import org.junit.jupiter.api.Tag
 import org.junit.jupiter.api.Test
-import org.springframework.beans.factory.annotation.Autowired
-import org.springframework.boot.test.context.SpringBootTest
-import plus.maa.backend.config.external.MaaCopilotProperties
+import org.springframework.http.HttpMethod
+import org.springframework.http.HttpStatus
+import org.springframework.http.MediaType
+import org.springframework.mock.http.client.reactive.MockClientHttpRequest
+import org.springframework.mock.http.client.reactive.MockClientHttpResponse
+import plus.maa.backend.config.HttpInterfaceConfig
+import reactor.core.publisher.Mono
+import kotlin.test.assertEquals
 
-/**
- * GitHub API 连通性检查：需要真实网络与可用的 token 配置（占位 token 会退化为匿名，
- * 受 60 次/小时的速率限制），因此在 CI 中被排除（见 .github/workflows/test.yml）。
- */
-@Tag("integration")
-@SpringBootTest
-class GithubRepositoryTest(
-    @Autowired val repository: GithubRepository,
-    @Autowired val properties: MaaCopilotProperties,
-) {
+class GithubRepositoryTest {
+    private fun repository(path: String, body: String) = HttpInterfaceConfig().buildGithubRepository { method, uri, write ->
+        assertEquals(HttpMethod.GET, method)
+        assertEquals("https://api.github.com/repos/MaaAssistantArknights/MaaAssistantArknights/$path", uri.toString())
+        val request = MockClientHttpRequest(method, uri)
+        write.apply(request).then(
+            Mono.fromSupplier {
+                assertEquals("Bearer test", request.headers.getFirst("Authorization"))
+                MockClientHttpResponse(HttpStatus.OK).apply {
+                    headers.contentType = MediaType.APPLICATION_JSON
+                    setBody(body)
+                }
+            },
+        )
+    }
+
     @Test
     fun testGetTrees() {
-        repository.getTrees(properties.github.token, "d989739981db071e80df1c66e473c729b50e8073")
+        val repo =
+            repository(
+                "git/trees/root",
+                """{"sha":"root","url":"url","tree":[{"path":"resource","mode":"040000","type":"tree","sha":"dir","url":"url"}]}""",
+            )
+        assertEquals("resource", repo.getTrees("Bearer test", "root").tree.single().path)
     }
 
     @Test
     fun testGetCommits() {
-        val commits = repository.getCommits(properties.github.token)
-        check(commits.isNotEmpty())
+        val repo = repository("commits", """[{"sha":"latest"}]""")
+        assertEquals("latest", repo.getCommits("Bearer test").single().sha)
     }
 
     @Test
     fun testGetContents() {
-        val contents = repository.getContents(properties.github.token, "")
-        check(contents.isNotEmpty())
+        val repo =
+            repository(
+                "contents/resource",
+                """
+                [{"name":"stages.json","path":"resource/stages.json","sha":"abc","size":42,"type":"file",
+                  "download_url":"https://example.org/stages.json","html_url":"html","git_url":"git"}]
+                """.trimIndent(),
+            )
+        assertEquals("https://example.org/stages.json", repo.getContents("Bearer test", "resource").single().downloadUrl)
     }
 }
