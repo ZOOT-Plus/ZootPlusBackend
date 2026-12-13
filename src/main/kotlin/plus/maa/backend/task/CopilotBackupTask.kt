@@ -22,7 +22,6 @@ import java.io.IOException
 import java.nio.file.Files
 import java.time.LocalDate
 import java.time.LocalDateTime
-import java.util.Objects
 
 private val log = KotlinLogging.logger { }
 
@@ -77,11 +76,11 @@ class CopilotBackupTask(
      */
     @Scheduled(cron = $$"${maa-copilot.task-cron.copilot-update:-}", zone = "Asia/Shanghai")
     fun backupCopilots() {
-        if (config.backup.disabled || Objects.isNull(git)) {
+        if (config.backup.disabled || !::git.isInitialized) {
             return
         }
         try {
-            git.pull().call()
+            git.pull().setTransportConfigCallback(sshCallback).call()
         } catch (e: GitAPIException) {
             log.error { "git pull execute failed, msg: ${e.message}, $e" }
         }

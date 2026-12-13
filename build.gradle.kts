@@ -53,6 +53,7 @@ repositories {
 dependencies {
     val hutoolVersion = "5.8.48"
     val mapstructVersion = "1.6.3"
+    val jgitVersion = "8.0.0.202612020050-r"
 
     kapt("org.springframework.boot:spring-boot-configuration-processor")
 
@@ -116,8 +117,9 @@ dependencies {
     implementation("org.mapstruct:mapstruct:$mapstructVersion")
     kapt("org.mapstruct:mapstruct-processor:$mapstructVersion")
 
-    implementation("org.eclipse.jgit:org.eclipse.jgit:7.8.1.202611041320-r")
-    implementation("org.eclipse.jgit:org.eclipse.jgit.ssh.apache.agent:7.8.1.202611041320-r")
+    implementation("org.eclipse.jgit:org.eclipse.jgit:$jgitVersion")
+    implementation("org.eclipse.jgit:org.eclipse.jgit.ssh.apache.agent:$jgitVersion")
+    runtimeOnly("org.bouncycastle:bcprov-jdk18on:1.87")
     implementation("org.freemarker:freemarker:2.3.35")
     implementation("com.github.ben-manes.caffeine:caffeine:3.3.1")
     implementation("com.networknt:json-schema-validator:3.0.9")
