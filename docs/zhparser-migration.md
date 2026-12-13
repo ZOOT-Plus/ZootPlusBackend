@@ -1,80 +1,32 @@
 # zhparser 全文搜索迁移手册
 
-本文档说明作业搜索的全文检索方案：PostgreSQL 18 + zhparser 直接对 `copilot.title` / `copilot.details`
-建表达式 GIN 索引，应用侧用 `plainto_tsquery('chinese_zh', ...)` 查询，不需要应用内分词与倒排索引。
+## 1. 检索规则
 
-## 1. 目标架构
+PostgreSQL 18 使用 `chinese_zh` 对作业标题和详情分词，查询用 `plainto_tsquery`，所有词元均须命中，顺序不限。引号、`or` 和 `-` 不作为查询运算符。
 
-- PG 镜像：`abcfy2/zhparser:18-alpine`（数据目录 `/var/lib/postgresql/18/docker`）
-- 文本搜索配置：`chinese_zh`（parser = zhparser，复用镜像默认配置，不存在时由 V4 创建）
-- 领域词典：`arknights.txt`，每行格式 `词 1.0 1.0 n`
-- 检索口径：`zhparser.multi_duality=on`（长词子串召回，见 1.2）
-- 单字检索：`zhparser.multi_zmain=on`（单字召回与 LIKE 子串一致，见 1.3）
-- 索引：`copilot.title` + `copilot.details` 经 ASCII 归一化后的表达式 GIN 索引
-- 查询：`plainto_tsquery`，分词后所有词按 AND 匹配（任意位置、与顺序无关）；
-  输入中的 `or` / `-` / 引号等**不会**被解释成运算符，而是当作普通文本分词
+### 1.1 词典
 
-### 1.1 词典词条维护规则
+- [arknights.txt](../src/main/resources/arknights.txt) 每行 `词 1.0 1.0 n`，只追加、不重排。只收有助于搜索作业的干员名与绰号、关卡、职业、机制、练度、社区用语和 MAA 任务名。不收敌人、材料、剧情、技能或模组名等无关词条。
+- 已能正确分词的词不重复添加。SCWS 优先匹配长词，添加 `变格凯尔希` 会使 `凯尔希` 漏检。连写导致错分时只补缺失段，例如为 `凯尔希思衡托` 补 `思衡托`。
+- 更新后按第 5 节重建索引。用 `tsvector_to_array(to_tsvector('chinese_zh', 词))` 检查是否含完整词元，并对比真实语料的全文与字面命中数。中英文混排如 `D32钢` 可能拆分，需单独验证。
 
-- **收录范围**：只收能提升 `copilot.title` / `copilot.details` 检索的词汇 —— ① 干员名、干员绰号 ② 关卡名（含活动关、集成战略关卡/区域、危机合约赛季与行动地点）③ 职业与分支 ④ 作战机制与属性术语 ⑤ 社区黑话与练度术语（单核 / 满潜 / 专三 / 好抄 …）⑥ MAA 任务名与站内界面用词。
-- **不收录**（与作业战斗检索无关）：敌人/怪兽名、道具材料与家具、勋章、基建技能与房间、寻访名、模组名、技能名、肉鸽收藏品/结局/分队、世界观与种族（国家/种族/阵营/势力）、NPC。
-- **收录判据**：该词在 `plainto_tsquery('chinese_zh', 词)` 下必须成为**单个词元**；已收录或本就能切成单词元的不重复收录（如 `单核` 曾被切成空词元、`练度` 被切成 `练`，这类词会造成漏召回或大量误召回）。
-- **不要收录与已收录词子串重叠的长词**：SCWS 按最长匹配切分，加入长词 X 会让含 X 的文档不再命中其 3 字及以上子串 Y 的查询（2 字子串由 `multi_duality` 救回，单字由 `multi_zmain` 救回；`pg_settings` 里 zhparser 的 8 个 GUC 均无法改变固定的 2 字二元组窗口）。例如存在 `变格凯尔希` 时，搜 `凯尔希` 会漏召回。若拆开分词时检索已经准确，就不要加长词。
-- **无分隔拼接的漏召回**：例如「凯尔希·思衡托」无分隔连写成 `凯尔希思衡托` 时，目标词可能被切碎导致漏召回；应补缺失段 `思衡托` 使切分恢复为 `凯尔希 思衡托`，而非把整串长词加入词典。
-- **格式与校验**：词条只追加、不重排。改词典后需在挂载新词典的实例上逐条验证词条出现在 `tsvector_to_array(to_tsvector('chinese_zh', 词))` 中（不能直接比 `::text`，因 `multi_duality` / `multi_zmain` 会额外产出二元组与单字），并用真实语料对比 `plainto_tsquery` 与字面命中数。已知例外是 `D32钢` 这类 ASCII 与中文混排词——它固定切成 `32` + `d32` + `钢`，靠查询侧给 ASCII 段补空格仍能命中，留着无害。词典生效与索引重建见第 5 节。
+### 1.2 长词与双字检索
 
-### 1.2 检索口径：长词吞短词与 `multi_duality`
+`zhparser.multi_duality=on` 保留相邻双字，使 `挂机` 能命中 `挂机流`，但不能恢复三字以上的子串。长词查询也须命中拆出的双字。
 
-词典里的长词会吞掉子串（如收录 `挂机流` 后，查询 `挂机` 命不中只含 `挂机流` 的文档）。开启 `zhparser.multi_duality=on` 后，索引同时保留长词元与相邻二元组：
+### 1.3 单字检索
 
-```sql
-SELECT to_tsvector('chinese_zh', '摆完挂机 挂机流 凛御银灰 低配单核 银灰专三');
--- '摆完挂机' '摆完' '完挂' '挂机' '挂机流' '凛御银灰' '御银' '银灰' '低配' '单核' '专三'
-```
+`zhparser.multi_zmain=on` 使 `望` 能命中 `希望`。停用字（如 `的`、`和`）不产生词元，返回零条结果，不跳过过滤。无需开启 `multi_zall`。
 
-代价与约束：
+### 1.4 无 zhparser 时的降级
 
-- 索引平均词元数 +20%；
-- 4 字以上查询同样拆成「长词 AND 各二元组」（`plainto_tsquery('chinese_zh','摆完挂机')` = `'摆完挂机' & '摆完' & '完挂' & '挂机'`），2 字查询不受影响；它救不回 3 字以上子串的漏召回（见 1.1）。
+首次搜索时应用检查当前 schema 的 `chinese_zh` 并缓存结果。缺失时记录警告，改为不区分大小写的子串匹配，`%` 和 `_` 按字面处理。降级查询无法使用 GIN 索引；补建后须重启应用。
 
-### 1.3 单字检索与 `multi_zmain`
+## 2. Flyway V4
 
-SCWS 只在「单字被单独切出来」时才产生单字词元，开启 `zhparser.multi_zmain=on` 后，单字词元覆盖范围与 LIKE 子串一致（词典里只保留少数单字词条：`陈 山 年 空 梅 拐 令 夕 孑 轴`）：
+[V4](../src/main/resources/db/migration/V4__zhparser_document_search.sql) 在扩展可用时创建分词配置和 GIN 索引，清理失效或表达式不匹配的同名索引。无扩展时跳过，后来安装扩展需按第 4 节补建。
 
-```sql
-SELECT to_tsvector('chinese_zh', '希望');        -- '希':2 '希望':1 '望':3
-SELECT to_tsvector('chinese_zh', '军用望远镜');  -- '军':1 '望':6 '望远':4 '望远镜':3 '用':2 '远镜':5 '镜':7
-```
-
-代价与约束：
-
-- 索引平均词元数 +23%（`multi_zall` 会再多 +47% 且无额外收益，不要开启）；
-- 多字查询不受影响；
-- **停用字仍搜不到**：`plainto_tsquery('chinese_zh', '的')` / `('和')` 是空查询（`contains only stop words`），返回 0 行。
-
-> **单字符、切不出词元的查询走 FTS 是有意为之**：旧实现（`dev` 的 `SegmentService`）对 `keyword.length == 1 && isLetterOrDigit`（含单个汉字）跳过文档过滤并返回全部可见作业。现统一交给 FTS，普通汉字靠 `multi_zmain` 覆盖，停用字返回 0 行而非全量；该行为由 `CopilotRepositoryTest` 固定，不要恢复「单字符跳过文档过滤」。
-
-### 1.4 无 zhparser 环境的降级
-
-本地开发、官方 `postgres` 镜像、以及 V4 被跳过的库都没有 `chinese_zh` 配置。此时检索不报错，而是降级为 `title`/`details` 的 LIKE 子串匹配（见 `CopilotDocumentSearch.FALLBACK_CONDITION` 与 `CopilotRepository`）：
-
-- **探测与缓存**：首次文档检索时查询 `pg_ts_config`（按 `current_schema()` 判定），结果缓存在 repository 实例上；补建 zhparser 后需重启应用才会切回 FTS。
-- **语义差异**：子串匹配而非分词 AND、不区分大小写、`%`/`_` 按字面匹配（转义符用 `!`，避开 Jdbi 词法器把 `\'` 当转义引号导致吞掉后续 `?` 占位符的问题）。
-- **性能**：降级路径无法使用 GIN 索引，大表上是顺序扫描，仅适合开发/测试环境；降级时应用会输出 warn 日志。
-
-## 2. Flyway V4 兜底逻辑
-
-`V4__zhparser_document_search.sql` 按以下顺序幂等执行：
-
-1. 当 `pg_available_extensions` 存在 `zhparser` 时执行 `CREATE EXTENSION IF NOT EXISTS zhparser`（无扩展环境自动跳过；若应用数据库账号没有 `CREATE EXTENSION` 权限会显式失败，需先由超级用户建扩展）。
-2. 扩展存在时创建 `chinese_zh`，并映射 token 类型 `n, v, a, i, e, l, t, d, r, m`（相对镜像默认补上 `d` 副词、`r` 代词、`m` 数词，避免「精二」丢掉「二」；助词/标点/介词/连词等不映射）。
-3. 关闭维护并行（`max_parallel_maintenance_workers = 0`），清理失效或表达式不匹配的同名旧索引后创建 `idx_copilot_document_tsv`（表达式与 `CopilotDocumentSearch.DOCUMENT_TSV` 必须逐字一致）。
-
-> **ASCII / 关卡号归一化**：SCWS 切词受上下文影响——裸 `H17` 切成 `h17`，而 `[H17-4]` 切成 `h` + `17` + `4`，`S3磨难` 里紧邻中文的 ASCII 段甚至会被丢弃。因此文档与查询侧统一用 `regexp_replace(..., '([A-Za-z0-9]+)', ' \1 ', 'g')` 给 ASCII 字母数字补空格。
->
-> **改配置 vs 改表达式**：调整词典、GUC 参数或词性映射后需 `REINDEX`（见第 5 节）；若改动索引表达式（例如归一化正则），`REINDEX` 不够，必须删掉旧索引重建，否则规划器不会使用该索引。
->
-> **环境补建**：若库已在无 zhparser 环境跑过 V4，后续切到 zhparser 镜像时需按第 4 节手工补建。线上正式迁移应在**切换 PG 镜像之后、首次启动新版应用之前**完成环境准备。
+索引和查询都给 ASCII 字母数字段补空格，避免 `H17` 在 `[H17-4]` 中被拆分。索引表达式必须与 `CopilotDocumentSearch.DOCUMENT_TSV` 一致。修改表达式必须删除旧索引再建，不能只用 `REINDEX`。
 
 ## 3. 线上数据库迁移步骤
 
@@ -96,13 +48,13 @@ docker compose stop <app服务名>   # 在应用 compose 目录执行
 docker compose exec -T database pg_dumpall -U postgres > backup-$(date +%F).sql
 docker compose stop database
 sudo tar -czf ./data-backup-$(date +%F).tar.gz ./data
-docker compose start database
 ```
 
 ### 3.3 数据副本 dry-run
 
 ```bash
-sudo cp -a ./data ./data-dryrun
+sudo cp -a ./data ./data-dryrun  # 复制完成前保持数据库停机
+docker compose start database
 cp src/main/resources/arknights.txt ./arknights.txt
 
 docker run -d --name pg-zh-dryrun \
@@ -148,7 +100,7 @@ docker compose stop database && docker compose pull database && docker compose u
 
 确认 PG 就绪（`docker compose exec -T database pg_isready -U postgres`）后启动应用；若应用账号无扩展权限，先由超级用户执行 `CREATE EXTENSION IF NOT EXISTS zhparser;`。
 
-> 若测试/本地库曾执行过更早版本的未发布迁移（如 `V3__zhparser_document_search.sql`、`V4__zhparser_level_code_tokenization.sql` 或早期校验和不同的 `V4__zhparser_document_search.sql`），不要只跑 `flyway repair`（不会重建索引），应从 `flyway_schema_history` 删除对应旧 `script` 记录后重启应用让 V4 重新执行。
+> 若本地库曾运行未发布的拆分版迁移，先核对迁移历史和索引定义。仅执行 `flyway repair` 不会重建索引。
 
 ### 3.6 验证与检索回归
 
@@ -196,47 +148,9 @@ WHERE "delete" = FALSE
 
 ## 4. 手工补建（仅限 V4 已在无 zhparser 环境执行过的情况）
 
-由超级用户在**应用 `search_path` 的首个 schema**（默认 `public`）下执行，完成后**重启应用实例**以刷新可用性探测缓存：
+确认已切换到支持 zhparser 的镜像并完成备份。在维护窗口，由有扩展和建索引权限的账号连接业务库，确认 `current_schema()` 与应用一致，再手动执行[完整 V4 脚本](../src/main/resources/db/migration/V4__zhparser_document_search.sql)。Flyway 不会自动重跑已记录的 V4，无需删除迁移历史。
 
-```sql
-CREATE EXTENSION IF NOT EXISTS zhparser;
-
-DO $$
-BEGIN
-    IF NOT EXISTS (
-        SELECT 1
-        FROM pg_ts_config
-        WHERE cfgname = 'chinese_zh'
-          AND cfgnamespace = current_schema()::regnamespace
-    ) THEN
-        CREATE TEXT SEARCH CONFIGURATION chinese_zh (PARSER = zhparser);
-    END IF;
-END
-$$;
-
-ALTER TEXT SEARCH CONFIGURATION chinese_zh
-    DROP MAPPING IF EXISTS FOR n, v, a, i, e, l, t, d, r, m;
-ALTER TEXT SEARCH CONFIGURATION chinese_zh
-    ADD MAPPING FOR n, v, a, i, e, l, t, d, r, m WITH simple;
-
-SET max_parallel_maintenance_workers = 0;
-
-CREATE INDEX IF NOT EXISTS idx_copilot_document_tsv
-    ON copilot
-    USING gin (
-        to_tsvector(
-            'chinese_zh',
-            regexp_replace(
-                coalesce(title, '') || ' ' || coalesce(details, ''),
-                '([A-Za-z0-9]+)',
-                ' \1 ',
-                'g'
-            )
-        )
-    );
-```
-
-补建后用**应用账号**自检配置与索引有效性（`indisvalid` 为 false 时先 `DROP INDEX idx_copilot_document_tsv;` 再重建）：
+用应用账号确认配置位于当前 schema、`indisvalid` 为真且索引表达式正确，再重启应用并执行第 3.6 节的回归检查。
 
 ```sql
 SELECT current_schema(), cfgname, cfgnamespace::regnamespace FROM pg_ts_config WHERE cfgname = 'chinese_zh';
