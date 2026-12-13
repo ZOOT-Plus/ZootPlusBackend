@@ -5,6 +5,7 @@ import io.swagger.v3.oas.annotations.tags.Tag
 import kotlinx.coroutines.delay
 import kotlinx.serialization.Contextual
 import kotlinx.serialization.Serializable
+import org.springframework.boot.info.BuildProperties
 import org.springframework.boot.info.GitProperties
 import org.springframework.web.bind.annotation.GetMapping
 import org.springframework.web.bind.annotation.RequestMapping
@@ -25,6 +26,7 @@ import plus.maa.backend.cache.InternalComposeCache as Cache
 class SystemController(
     private val properties: MaaCopilotProperties,
     private val gitProperties: GitProperties,
+    private val buildProperties: BuildProperties,
 ) {
     /**
      * Tests if the server is ready.
@@ -43,7 +45,7 @@ class SystemController(
     @GetMapping("version")
     fun getSystemVersion(): MaaResult<MaaSystemInfo> {
         val info = properties.info
-        val systemInfo = MaaSystemInfo(info.title, info.description, info.version, gitProperties)
+        val systemInfo = MaaSystemInfo(info.title, info.description, checkNotNull(buildProperties.version), gitProperties)
         return MaaResult.success(systemInfo)
     }
 

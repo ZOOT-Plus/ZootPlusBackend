@@ -6,7 +6,6 @@ plugins {
     java
     id("org.springframework.boot") version "4.2.0"
     id("io.spring.dependency-management") version "1.1.7"
-    id("org.springdoc.openapi-gradle-plugin") version "2.1.0"
     id("org.openapi.generator") version "7.28.0"
     id("com.gorylenko.gradle-git-properties") version "4.0.1"
     id("io.freefair.aspectj.post-compile-weaving") version "9.8.3"
@@ -21,7 +20,28 @@ plugins {
 }
 
 group = "plus.zoot"
-version = "2.0"
+val baseVersion = providers.gradleProperty("baseVersion").get()
+val buildRef = providers.gradleProperty("buildRef").orNull
+version = when {
+    buildRef == null -> "$baseVersion-local"
+
+    buildRef.startsWith("refs/tags/") -> buildRef.removePrefix("refs/tags/").removePrefix("v")
+
+    else -> {
+        val channel = if (buildRef == "refs/heads/main") "beta" else "alpha"
+        val count = providers.exec { commandLine("git", "rev-list", "--count", "HEAD") }.standardOutput.asText.get().trim()
+        "$baseVersion-$channel.$count"
+    }
+}
+require(version.toString().matches(Regex("""[0-9]+\.[0-9]+\.[0-9]+(-[0-9A-Za-z.-]+)?"""))) {
+    "Expected a version like 2.1.0 or 2.1.0-rc.1, got $version"
+}
+
+springBoot {
+    buildInfo {
+        excludes.add("time")
+    }
+}
 
 java {
     toolchain {
@@ -128,49 +148,39 @@ dependencies {
     testImplementation(kotlin("test"))
 }
 
-val swaggerOutputDir = layout.buildDirectory.dir("docs")
-val swaggerOutputName = "swagger.json"
-
-openApi {
-    apiDocsUrl.set("http://localhost:8848/v3/api-docs")
-    outputDir.set(swaggerOutputDir)
-    outputFileName.set(swaggerOutputName)
-    waitTimeInSeconds.set(30)
+val openapi = sourceSets.create("openapi") {
+    compileClasspath += sourceSets.main.get().output
+    runtimeClasspath += sourceSets.main.get().output
+}
+configurations[openapi.implementationConfigurationName].extendsFrom(configurations.implementation.get())
+dependencies {
+    add(openapi.implementationConfigurationName, "org.springframework:spring-test")
 }
 
-val swaggerInputFile = swaggerOutputDir.get().file(swaggerOutputName)
-val clientDir = layout.buildDirectory.dir("clients")
+val spec = layout.buildDirectory.file("docs/swagger.json").get().asFile
+val generateSpec = tasks.register<JavaExec>("generateSpec") {
+    classpath = openapi.runtimeClasspath
+    mainClass.set("plus.maa.openapi.GenerateOpenApiKt")
+    args(spec.absolutePath)
+    outputs.file(spec)
+}
 
-// Helper: register an OpenAPI code-gen task using the official plugin's GenerateTask
-fun TaskContainer.registerOpenApiGen(name: String, language: String, configFilePath: String, outputSubDir: String) =
-    register<GenerateTask>("generateSwaggerCode$name") {
-        group = "swagger"
-        description = "Generate $name client code from OpenAPI spec"
-
-        dependsOn("generateOpenApiDocs")
-
-        generatorName.set(language)
-        inputSpec.set(swaggerInputFile.asFile.absolutePath)
-        outputDir.set(clientDir.map { it.dir(outputSubDir) }.get().asFile.absolutePath)
-        configFile.set(file(configFilePath))
+val clients = mapOf("ts-fetch" to "typescript-fetch", "csharp" to "csharp", "cpp" to "cpp-restsdk", "rust" to "rust")
+val clientTasks = clients.map { (client, generator) ->
+    tasks.register<GenerateTask>("generate-$client-client") {
+        dependsOn(generateSpec)
+        generatorName.set(generator)
+        inputSpec.set(spec.absolutePath)
+        outputDir.set(layout.buildDirectory.dir("clients/$client-client"))
+        configFile.set(file("client-config/$client.json"))
+        additionalProperties.put(if (client == "ts-fetch") "npmVersion" else "packageVersion", project.version.toString())
+        cleanupOutput.set(true)
     }
+}
 
-tasks {
-    registerOpenApiGen("TsFetch", "typescript-fetch", "client-config/ts-fetch.json", "ts-fetch-client")
-    registerOpenApiGen("CSharp", "csharp", "client-config/csharp-netcore.json", "csharp-client")
-    registerOpenApiGen("Cpp", "cpp-restsdk", "client-config/cpp.json", "cpp-client")
-    registerOpenApiGen("Rust", "rust", "client-config/rust.json", "rust-client")
-
-    register("generateSwaggerCode") {
-        group = "swagger"
-        description = "Generate all client code from OpenAPI spec"
-        dependsOn(
-            "generateSwaggerCodeTsFetch",
-            "generateSwaggerCodeCSharp",
-            "generateSwaggerCodeCpp",
-            "generateSwaggerCodeRust",
-        )
-    }
+tasks.register("generateClients") {
+    group = "openapi"
+    dependsOn(clientTasks)
 }
 
 tasks {

@@ -24,7 +24,6 @@ maa-copilot:
   info:
     title: ZOOT Plus Backend API
     description: ZOOT Plus Backend API
-    version: v2.0.0
     domain: https://prts.maa.plus
     frontend-domain: https://prts.plus
   jwt:

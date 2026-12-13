@@ -1,6 +1,5 @@
 {
   "npmName": "zoot-plus-client",
-  "npmVersion": "1.0.0",
   "modelPropertyNaming": "camelCase",
   "supportsES6": true
 }

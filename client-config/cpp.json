@@ -1,6 +1,5 @@
 {
   "packageName": "ZootPlusClient",
-  "packageVersion": "1.0.0",
   "apiPackage": "zoot.plus.client.api",
   "modelPackage": "zoot.plus.client.model",
   "packageGuid": "498c2ea0ed094879b4ea28b74fc2de25"

@@ -27,21 +27,6 @@ jobs:
           ref: ${{ github.head_ref }}   # checkout the correct branch name
           fetch-depth: 0                # fetch the whole repo history
 
-      - name: Git Version
-        id: version
-        uses: codacy/git-version@2.9.0
-        with:
-          release-branch: main
-          dev-branch: dev
-          major-identifier: "breaking:"
-          minor-identifier: "feature:"
-
-      - name: Get Tag Version
-        id: get_version
-        run: |
-          export TRUNCATED_GITHUB_SHA=$(echo ${{ github.sha }} | cut -c1-7);
-          echo "VERSION_TAG=${GITHUB_REF/refs\/heads\//}-${TRUNCATED_GITHUB_SHA}" >> $GITHUB_ENV
-
       - uses: actions/setup-java@v6
         with:
           distribution: temurin
@@ -50,12 +35,8 @@ jobs:
       - name: Setup Gradle
         uses: gradle/actions/setup-gradle@v6
 
-      - name: Set Java version
-        run: |
-          sed -i "s/^version.*$/version = \"${{ steps.version.outputs.version }}\"/g" build.gradle.kts
-
       - name: Build jar
-        run: ./gradlew bootJar
+        run: ./gradlew bootJar -PbuildRef="$GITHUB_REF"
 
       - name: Upload jar
         uses: actions/upload-artifact@v7

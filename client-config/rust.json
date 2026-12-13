@@ -1,6 +1,5 @@
 {
   "packageName": "zoot_plus_client",
-  "packageVersion": "1.0.0",
   "library": "reqwest",
   "supportMiddleware": true
 }

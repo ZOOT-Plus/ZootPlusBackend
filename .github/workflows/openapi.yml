@@ -2,48 +2,28 @@ name: Openapi and Clients
 
 on:
   release:
+    types: [published]
   push:
     branches:
       - main
       - dev
   workflow_dispatch:
 
+concurrency:
+  group: ${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: ${{ github.event_name == 'push' }}
+
 jobs:
   generate-openapi-and-clients:
     runs-on: ubuntu-latest
     permissions:
-      contents: write
-      packages: write
-
-    services:
-      valkey:
-        image: valkey/valkey:9-alpine
-        ports:
-          - 6379:6379
-      postgres:
-        image: postgres:18-alpine
-        env:
-          POSTGRES_USER: root
-          POSTGRES_PASSWORD: admin
-          POSTGRES_DB: zoot
-        ports:
-          - 5432:5432
+      contents: read
 
     steps:
       - name: Checkout repository
         uses: actions/checkout@v7
         with:
-          ref: ${{ github.ref_name }}
           fetch-depth: 0
-
-      - name: Git Version
-        id: version
-        uses: codacy/git-version@2.9.0
-        with:
-          release-branch: main
-          dev-branch: dev
-          major-identifier: "breaking:"
-          minor-identifier: "/^(feat|refactor):/"
 
       - name: Setup Java
         uses: actions/setup-java@v6
@@ -54,24 +34,27 @@ jobs:
       - name: Setup Gradle
         uses: gradle/actions/setup-gradle@v6
 
-      - name: Set versions
-        run: |
-          sed -i "s/^version.*$/version = \"${{ steps.version.outputs.version }}\"/g" build.gradle.kts
-          sed -i 's/"packageVersion.*,/"packageVersion": "${{ steps.version.outputs.version }}",/g' client-config/cpp.json
-          sed -i 's/"packageVersion.*,/"packageVersion": "${{ steps.version.outputs.version }}",/g' client-config/csharp-netcore.json
-          sed -i 's/"packageVersion.*,/"packageVersion": "${{ steps.version.outputs.version }}",/g' client-config/rust.json
-          sed -i 's/"npmVersion.*,/"npmVersion": "${{ steps.version.outputs.version }}",/g' client-config/ts-fetch.json
-
-      - name: Generate dev profile
-        run: cp ./src/main/resources/application-template.yml ./src/main/resources/application-dev.yml
-
       - name: Generate OpenAPI spec and all clients
-        run: ./gradlew generateSwaggerCode
+        run: |
+          ./gradlew generateClients -PbuildRef="$GITHUB_REF"
+          echo "CLIENT_VERSION=$(jq -er '.info.version' build/docs/swagger.json)" >> "$GITHUB_ENV"
+
+      - name: Verify generated versions and TypeScript
+        working-directory: build/clients
+        run: |
+          grep -Fx "build.version=$CLIENT_VERSION" ../resources/main/META-INF/build-info.properties
+          jq -e '.paths["/copilot/recommendations"].get.parameters[] | select(.name == "coverage") | .schema.enum == [0.6, 0.8, 0.9]' ../docs/swagger.json
+          jq -e '.version == env.CLIENT_VERSION' ts-fetch-client/package.json
+          grep -Fx "version = \"$CLIENT_VERSION\"" rust-client/Cargo.toml
+          grep -F "<Version>$CLIENT_VERSION</Version>" csharp-client/src/ZootPlusClient/ZootPlusClient.csproj
+          grep -F "Package version: $CLIENT_VERSION" cpp-client/README.md
+          cd ts-fetch-client
+          npm exec --yes --package=typescript@5.9.3 -- tsc --noEmit
 
       - name: Upload OpenAPI spec
         uses: actions/upload-artifact@v7
         with:
-          name: openapi-${{ steps.version.outputs.version }}
+          name: openapi-${{ env.CLIENT_VERSION }}
           path: build/docs/swagger.json
 
       - name: Upload C++ client
@@ -99,27 +82,34 @@ jobs:
           path: build/clients/ts-fetch-client/
 
       - name: Checkout zoot-plus-client-ts
+        if: github.event_name != 'workflow_dispatch'
         uses: actions/checkout@v7
         with:
           repository: ZOOT-Plus/zoot-plus-client-ts
           path: zoot-plus-client-ts
+          fetch-depth: 0
           token: ${{ secrets.TS_CLIENT_PAT }}
 
       - name: Publish TS client
+        if: github.event_name != 'workflow_dispatch'
+        working-directory: zoot-plus-client-ts
         run: |
-          set -e
-          # Remove stale files from previous builds (keep .git)
-          find zoot-plus-client-ts -mindepth 1 -maxdepth 1 -not -name '.git' -exec rm -rf {} +
-          cp -rf build/clients/ts-fetch-client/* zoot-plus-client-ts/
-          cd zoot-plus-client-ts
-
-          git diff --quiet && exit 0
+          refs=("HEAD:refs/tags/$CLIENT_VERSION")
+          if [[ "$GITHUB_EVENT_NAME" == push ]]; then
+            if git show-ref --verify --quiet "refs/remotes/origin/$GITHUB_REF_NAME"; then
+              git switch --detach "origin/$GITHUB_REF_NAME"
+            fi
+            refs+=("HEAD:refs/heads/$GITHUB_REF_NAME")
+          fi
+          rsync -a --delete --exclude=.git --exclude='.openapi-generator*' ../build/clients/ts-fetch-client/ ./
+          git add -A
+          if git show-ref --verify --quiet "refs/tags/$CLIENT_VERSION"; then
+            git diff --cached --exit-code "refs/tags/$CLIENT_VERSION"
+            exit 0
+          fi
 
           git config user.name "github-actions[bot]"
           git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
-          git add .
-          git commit -m "release: ${{ steps.version.outputs.version }}" \
+          git commit -m "release: $CLIENT_VERSION" \
                      -m "Generated from ${{ github.server_url }}/${{ github.repository }}/actions/runs/${{ github.run_id }}"
-          git tag "${{ steps.version.outputs.version }}"
-          git push
-          git push --tags
+          git push --atomic origin "${refs[@]}"
