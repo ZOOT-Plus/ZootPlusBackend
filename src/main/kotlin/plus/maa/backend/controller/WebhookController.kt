@@ -5,18 +5,34 @@ import jakarta.servlet.http.HttpServletRequest
 import org.springframework.http.HttpStatus
 import org.springframework.web.bind.annotation.PostMapping
 import org.springframework.web.bind.annotation.RequestMapping
+import org.springframework.web.bind.annotation.ResponseStatus
 import org.springframework.web.bind.annotation.RestController
 import org.springframework.web.server.ResponseStatusException
 import plus.maa.backend.config.doc.RequireApiKey
 import plus.maa.backend.config.external.MaaCopilotProperties
 import plus.maa.backend.config.external.Webhook
 import plus.maa.backend.task.ArkLevelSyncTask
+import plus.maa.backend.task.CopilotBackupTask
 
 @Tag(name = "Webhook")
 @RequestMapping(value = ["/webhook"], produces = ["application/json"])
 @RestController
-class WebhookController(properties: MaaCopilotProperties, private val levelTask: ArkLevelSyncTask) {
+class WebhookController(
+    properties: MaaCopilotProperties,
+    private val levelTask: ArkLevelSyncTask,
+    private val backupTask: CopilotBackupTask,
+) {
     val apiKey = properties.webhook.levelSyncApiKey
+
+    @RequireApiKey
+    @PostMapping("/copilots/sync")
+    @ResponseStatus(HttpStatus.ACCEPTED)
+    fun syncCopilots(request: HttpServletRequest) {
+        request.checkApiKey()
+        if (!backupTask.backupCopilots()) {
+            throw ResponseStatusException(HttpStatus.CONFLICT, "Copilot backup unavailable or already running")
+        }
+    }
 
     @RequireApiKey
     @PostMapping(value = ["/levels/sync"])

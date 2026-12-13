@@ -1,0 +1,66 @@
+package plus.maa.backend.controller
+
+import io.mockk.every
+import io.mockk.mockk
+import io.mockk.verify
+import org.eclipse.jgit.api.Git
+import org.junit.jupiter.api.Test
+import org.springframework.http.HttpStatus
+import org.springframework.mock.web.MockHttpServletRequest
+import org.springframework.test.util.ReflectionTestUtils
+import org.springframework.web.server.ResponseStatusException
+import plus.maa.backend.config.external.MaaCopilotProperties
+import plus.maa.backend.task.CopilotBackupTask
+import java.util.concurrent.CountDownLatch
+import java.util.concurrent.LinkedBlockingQueue
+import java.util.concurrent.TimeUnit
+import kotlin.test.assertEquals
+import kotlin.test.assertFailsWith
+import kotlin.test.assertFalse
+
+class WebhookControllerTest {
+    private val properties = MaaCopilotProperties().apply { webhook.levelSyncApiKey = "test" }
+    private val request = MockHttpServletRequest("POST", "/webhook/copilots/sync")
+
+    @Test
+    fun `invalid key cannot trigger backup`() {
+        val task = mockk<CopilotBackupTask>()
+        val controller = WebhookController(properties, mockk(), task)
+        val error = assertFailsWith<ResponseStatusException> { controller.syncCopilots(request) }
+        assertEquals(HttpStatus.UNAUTHORIZED, error.statusCode)
+        verify(exactly = 0) { task.backupCopilots() }
+    }
+
+    @Test
+    fun `webhook and scheduler share one backup slot and release it on failure`() {
+        val task = CopilotBackupTask(properties, mockk(), mockk())
+        val controller = WebhookController(properties, mockk(), task)
+        request.addHeader("X-API-Key", "test")
+        assertFalse(task.backupCopilots())
+
+        val workers = LinkedBlockingQueue<Thread>()
+        val release = CountDownLatch(1)
+        val git = mockk<Git>()
+        every { git.pull() } answers {
+            workers.add(Thread.currentThread())
+            release.await(5, TimeUnit.SECONDS)
+            error("simulated pull failure")
+        }
+        ReflectionTestUtils.setField(task, "git", git)
+
+        controller.syncCopilots(request)
+        val thread = checkNotNull(workers.poll(5, TimeUnit.SECONDS))
+        try {
+            assertFalse(task.backupCopilots())
+            val error = assertFailsWith<ResponseStatusException> { controller.syncCopilots(request) }
+            assertEquals(HttpStatus.CONFLICT, error.statusCode)
+        } finally {
+            release.countDown()
+            thread.join(5000)
+        }
+        assertFalse(thread.isAlive)
+        controller.syncCopilots(request)
+        checkNotNull(workers.poll(5, TimeUnit.SECONDS)).join(5000)
+        verify(exactly = 2) { git.pull() }
+    }
+}

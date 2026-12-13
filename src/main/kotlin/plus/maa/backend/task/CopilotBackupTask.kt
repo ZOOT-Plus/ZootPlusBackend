@@ -22,6 +22,7 @@ import java.io.IOException
 import java.nio.file.Files
 import java.time.LocalDate
 import java.time.LocalDateTime
+import java.util.concurrent.atomic.AtomicBoolean
 
 private val log = KotlinLogging.logger { }
 
@@ -35,6 +36,7 @@ class CopilotBackupTask(
     private val levelService: ArkLevelService,
 ) {
     private lateinit var git: Git
+    private val running = AtomicBoolean()
 
     /**
      * 初始化Git对象，如果目录已经存在且存在文件，则直接当作git仓库，如果不存在则clone仓库
@@ -71,14 +73,22 @@ class CopilotBackupTask(
         }
     }
 
-    /**
-     * copilot数据同步定时任务，每天执行一次
-     */
     @Scheduled(cron = $$"${maa-copilot.task-cron.copilot-update:-}", zone = "Asia/Shanghai")
-    fun backupCopilots() {
-        if (config.backup.disabled || !::git.isInitialized) {
-            return
+    fun backupCopilots(): Boolean {
+        if (config.backup.disabled || !::git.isInitialized || !running.compareAndSet(false, true)) return false
+        Thread.startVirtualThread {
+            try {
+                runBackup()
+            } catch (e: Exception) {
+                log.error(e) { "Copilot backup failed" }
+            } finally {
+                running.set(false)
+            }
         }
+        return true
+    }
+
+    private fun runBackup() {
         try {
             git.pull().setTransportConfigCallback(sshCallback).call()
         } catch (e: GitAPIException) {
