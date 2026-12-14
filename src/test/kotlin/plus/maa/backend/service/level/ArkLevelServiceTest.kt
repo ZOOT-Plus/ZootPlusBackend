@@ -2,8 +2,12 @@ package plus.maa.backend.service.level
 
 import io.mockk.every
 import io.mockk.mockk
+import io.mockk.verify
+import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.test.runTest
 import org.junit.jupiter.api.Test
+import org.springframework.context.ApplicationEventPublisher
+import org.springframework.data.redis.core.ValueOperations
 import org.springframework.http.HttpStatus
 import org.springframework.test.util.ReflectionTestUtils
 import org.springframework.web.reactive.function.client.ClientResponse
@@ -23,18 +27,27 @@ import plus.maa.backend.repository.ktorm.ArkLevelRepository
 import reactor.core.publisher.Mono
 import java.time.LocalDateTime
 import kotlin.test.assertEquals
+import kotlin.test.assertFailsWith
+import kotlin.test.assertNull
 
 class ArkLevelServiceTest : TestDbSupport() {
     private val levels = ArkLevelRepository(jdbi)
     private val github = mockk<GithubRepository>()
+    private val events = mockk<ApplicationEventPublisher>(relaxed = true)
+    private val stored = mutableMapOf<String, String>()
+    private val values = mockk<ValueOperations<String, String>>().also { ops ->
+        every { ops[any()] } answers { stored[firstArg()] }
+        every { ops.set(any(), any()) } answers { stored[firstArg()] = secondArg() }
+    }
+    private val cache = RedisCache(60, mockk { every { opsForValue() } returns values })
     private val service = ArkLevelService(
         MaaCopilotProperties(),
         github,
-        RedisCache(60, mockk(relaxed = true) { every { opsForValue()[any()] } returns null }),
+        cache,
         levels,
         defaultJson,
         ArkLevelEntityConverter(),
-        mockk(relaxed = true),
+        events,
     )
 
     private val files = mutableMapOf(
@@ -55,20 +68,51 @@ class ArkLevelServiceTest : TestDbSupport() {
         ReflectionTestUtils.setField(service, "webClient", client)
     }
 
-    @Test
-    fun testSyncLevel() = runTest {
+    private fun prepareSync(vararg extra: GithubTree) {
         fun tree(sha: String, path: String, next: String, type: String = "tree") =
             GithubTrees(sha, "", listOf(GithubTree(path, "", type, next, null)))
 
         every { github.getCommits(any()) } returns listOf(GithubCommit("root"))
         every { github.getTrees(any(), "root") } returns tree("root", "resource", "dir")
         every { github.getTrees(any(), "dir") } returns tree("dir", "Arknights-Tile-Pos", "tiles")
-        every { github.getTrees(any(), "tiles") } returns tree("tiles", "camp.json", "new-sha", "blob")
+        val tiles = listOf(GithubTree("camp.json", "", "blob", "new-sha", null)) + extra
+        every { github.getTrees(any(), "tiles") } returns GithubTrees("tiles", "", tiles)
         files["camp.json"] = """{"levelId":"obt/campaign/level_camp_02","stageId":"camp_02","code":"炎国","name":"龙门外环"}"""
+    }
 
+    @Test
+    fun testSyncLevel() = runTest {
+        prepareSync()
+        service.syncLevelData()
         service.syncLevelData()
 
         assertEquals("new-sha", levels.findByStageId("camp_02")?.sha)
+        assertEquals("root", cache.getCache<String>("level:commit"))
+        verify(exactly = 1) { github.getTrees(any(), "root") }
+    }
+
+    @Test
+    fun partialSyncInvalidatesSnapshotsAndRetriesFailedTiles() = runTest {
+        prepareSync(GithubTree("retry.json", "", "blob", "retry-sha", null))
+        files["retry.json"] = "invalid"
+        service.syncLevelData()
+
+        assertEquals("new-sha", levels.findByStageId("camp_02")?.sha)
+        verify { events.publishEvent(ArkLevelsSyncedEvent) }
+        assertNull(cache.getCache<String>("level:commit"))
+
+        files["retry.json"] = files.getValue("camp.json").replace("camp_02", "camp_03")
+        service.syncLevelData()
+        assertEquals("retry-sha", levels.findByStageId("camp_03")?.sha)
+        assertEquals("root", cache.getCache<String>("level:commit"))
+    }
+
+    @Test
+    fun cancelledSyncDoesNotAdvanceCommit() = runTest {
+        prepareSync()
+        every { github.getTrees(any(), "root") } throws CancellationException()
+        assertFailsWith<CancellationException> { service.syncLevelData() }
+        assertNull(cache.getCache<String>("level:commit"))
     }
 
     @Test

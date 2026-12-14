@@ -17,6 +17,7 @@ import plus.maa.backend.repository.entity.ArkLevelEntity
 import plus.maa.backend.repository.entity.gamedata.ArkActivity
 import plus.maa.backend.repository.entity.gamedata.ArkStage
 import plus.maa.backend.repository.ktorm.ArkLevelRepository
+import kotlin.time.Duration.Companion.hours
 
 /**
  * 活动名回填（[ArkLevelService.repairMissingActivityNames]）行为测试。
@@ -244,32 +245,25 @@ class ArkLevelNameRepairTest : TestDbSupport() {
     }
 
     @Test
-    fun startupRepairIsSkippedWithinThrottleWindow() = runTest {
-        // 节流走 RedisCache.setCacheIfAbsent（inline），它委托给非 inline 的 setCacheStringIfAbsent
-        // ——mockk 拦到的是后者（实测：只 stub redisTemplate 不生效，会一路走到真实抓取）。该方法的
-        // 返回值语义是「key 是否已存在」，返回 true 表示 24h 内已执行过。
-        //
-        // 用 mock repository 断言「门禁查询根本没发生」：比断言某个字段没变更强，且完全不触网。
-        val repo = mockk<ArkLevelRepository>()
-        every { redisCache.setCacheStringIfAbsent(any(), any(), any()) } returns true
-        val throttled = serviceWith(repo)
-
-        val stat = throttled.repairMissingActivityNames(LevelNameRepairSource.STARTUP)
-
-        assertEquals(0, stat.scanned)
-        verify(exactly = 0) { repo.countBlankCatTwoByCatOne(any()) }
-    }
-
-    @Test
-    fun startupRepairProceedsPastThrottleWhenKeyAbsent() = runTest {
-        // 反向：key 不存在（返回 false）时必须继续往下走。同样用 mock repository 断言门禁查询
-        // 确实发生（返回 0 行 → 取快照之前就返回，不触网）。
-        // 这两条一起锁死布尔语义的方向——RedisCache 的返回值语义与 Spring Data Redis 相反，
-        // 改错方向会让「永远跳过」或「永远执行」，单侧断言捕获不到。
+    fun startupRepairRunsOncePerThrottleWindow() = runTest {
         val repo = mockk<ArkLevelRepository> {
             every { countBlankCatTwoByCatOne(any()) } returns 0
         }
-        every { redisCache.setCacheStringIfAbsent(any(), any(), any()) } returns false
+        every { redisCache.setCacheStringIfAbsent("level:name-repair:last-run", any(), 24.hours) } returnsMany listOf(true, false, true)
+        val service = serviceWith(repo)
+
+        for (calls in listOf(1, 1, 2)) {
+            service.repairMissingActivityNames(LevelNameRepairSource.STARTUP)
+            verify(exactly = calls) { repo.countBlankCatTwoByCatOne(ArkLevelType.ACTIVITIES.display) }
+        }
+    }
+
+    @Test
+    fun startupRepairProceedsWhenRedisFails() = runTest {
+        val repo = mockk<ArkLevelRepository> {
+            every { countBlankCatTwoByCatOne(any()) } returns 0
+        }
+        every { redisCache.setCacheStringIfAbsent(any(), any(), any()) } throws IllegalStateException("offline")
         val proceeding = serviceWith(repo)
 
         val stat = proceeding.repairMissingActivityNames(LevelNameRepairSource.STARTUP)

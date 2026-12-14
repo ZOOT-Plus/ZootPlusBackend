@@ -56,7 +56,7 @@ class RedisCache(
     )
 
     final inline fun <reified T : Any> setData(key: String, value: T) {
-        setCache(key, getJson(value) ?: return, 0.seconds)
+        setCache(key, value, 0.seconds)
     }
 
     final inline fun <reified T> setCache(key: String, value: T, timeout: Duration = expire) {

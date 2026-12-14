@@ -1,6 +1,7 @@
 package plus.maa.backend.service.level
 
 import io.github.oshai.kotlinlogging.KotlinLogging
+import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.async
 import kotlinx.coroutines.coroutineScope
 import kotlinx.serialization.Serializable
@@ -176,6 +177,8 @@ class ArkGameDataHolder internal constructor(
             val text = get().uri(uri).retrieve().awaitString()
             val v = json.decodeFromString<T>(text)
             extract(v).apply { log.info { "获取 $label 数据成功，共 ${this.size} 条" } }
+        } catch (e: CancellationException) {
+            throw e
         } catch (e: Exception) {
             throw Exception("获取 $label 数据失败", e)
         }

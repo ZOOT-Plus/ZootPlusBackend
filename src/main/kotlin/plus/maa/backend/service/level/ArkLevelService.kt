@@ -9,6 +9,7 @@ import kotlinx.coroutines.coroutineScope
 import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.Semaphore
 import kotlinx.coroutines.sync.withLock
+import kotlinx.coroutines.sync.withPermit
 import kotlinx.coroutines.withContext
 import kotlinx.serialization.ExperimentalSerializationApi
 import kotlinx.serialization.json.Json
@@ -166,18 +167,21 @@ class ArkLevelService(
                 // 在进程重启前拿不到（缺失活动名的成因之一）。无新文件时不做任何下载。
                 if (filtered.isEmpty()) {
                     logI { "无新增地图数据" }
+                    true
                 } else {
                     val holder = dataHolder(refresh = true) ?: error("游戏数据快照不可用，无法解析地图数据")
-                    downloadAndSaveLevelDatum(filtered, ArkLevelParserDelegate(holder))
+                    val complete = downloadAndSaveLevelDatum(filtered, ArkLevelParserDelegate(holder))
 
                     // 新增文件解析完立即回填一次，让新活动的活动名尽快就位
                     repairMissingActivityNames(LevelNameRepairSource.SYNC)
+                    complete
                 }
             }
             if (!stale) logI { "地图数据已是最新" }
-            // 上游有新文件落库才失效 v2 快照缓存（含随后触发的一次活动名回填）；stale 但实际无新增
-            // 文件时多发一次事件无害——只是多一次毫秒级的重建
+            // 部分失败时也要让已落库的地图可见。
             if (stale) eventPublisher.publishEvent(ArkLevelsSyncedEvent)
+        } catch (e: CancellationException) {
+            throw e
         } catch (e: Exception) {
             logE(e) { "同步地图数据失败" }
         }
@@ -219,7 +223,6 @@ class ArkLevelService(
 
         val semaphore = Semaphore(20)
         suspend fun downloadAndSave(tree: GithubTree) = try {
-            semaphore.acquire()
             val fileName = URLEncoder.encode(tree.path, StandardCharsets.UTF_8)
             val url = "https://raw.githubusercontent.com/${github.repoAndBranch}/${github.tilePosPath}/$fileName"
             val tilePos = getTextAsEntity<ArkTilePos>(url)
@@ -237,15 +240,16 @@ class ArkLevelService(
                 success.incrementAndGet()
                 logI { entryInfo(tree.path, "成功") }
             }
+        } catch (e: CancellationException) {
+            throw e
         } catch (e: Exception) {
             fail.incrementAndGet()
             logE(e) { entryInfo(tree.path, "失败") }
-        } finally {
-            semaphore.release()
         }
 
-        coroutineScope { trees.map { async { downloadAndSave(it) } }.awaitAll() }
+        coroutineScope { trees.map { async { semaphore.withPermit { downloadAndSave(it) } } }.awaitAll() }
         logI { "地图数据更新完成, 成功:${success.get()}, 失败:${fail.get()}, 跳过:${pass.get()}, 总用时 ${duration()}s" }
+        fail.get() == 0
     }
 
     /**
@@ -269,8 +273,11 @@ class ArkLevelService(
                     entity.closeTime = if (entity.isOpen ?: false) null else entity.closeTime ?: now
                 }
                 logI { "更新完成" }
+                true
             }
             if (!stale) logI { "已是最新" }
+        } catch (e: CancellationException) {
+            throw e
         } catch (e: Exception) {
             log.error(e) { "[ACTIVITIES-OPEN-STATUS] 更新失败" }
         }
@@ -304,7 +311,7 @@ class ArkLevelService(
      */
     suspend fun repairMissingActivityNames(source: LevelNameRepairSource): LevelNameRepairStat = log.traceRun("LEVEL-NAME-REPAIR") {
         try {
-            if (source == LevelNameRepairSource.STARTUP && markStartupRepairRun()) {
+            if (source == LevelNameRepairSource.STARTUP && !acquireStartupRepairSlot()) {
                 logI { "近期已执行过活动名回填，跳过本次启动触发" }
                 return@traceRun LevelNameRepairStat(0, 0, 0, 0)
             }
@@ -331,25 +338,11 @@ class ArkLevelService(
         }
     }
 
-    /**
-     * 标记启动回填已执行，返回是否应跳过本次执行（24h 内已执行过）。
-     *
-     * 用 [RedisCache.setCacheIfAbsent] 的原子性替代「先查后写」两步：本方法由启动触发调用，
-     * 多副本部署或重复触发时，只有一个执行能拿到「首次」标记，其余直接跳过，避免重复下载
-     * 游戏资源表和解析地图。
-     *
-     * 注意 [RedisCache.setCacheIfAbsent] 的返回值是「key 是否已存在」，而非 Spring Data Redis
-     * `ValueOperations.setIfAbsent` 的「是否写入成功」——两者语义相反（见 `RedisCache.kt` 中带
-     * timeout 分支的 `== false`）。改动 RedisCache 时需同步检查此处。
-     *
-     * Redis 不可用时返回 false（不节流、照常执行）：与原先 `getCache` 内部吞异常的降级行为一致，
-     * 不能因为缓存故障就让回填整个不执行。
-     */
-    private fun markStartupRepairRun(): Boolean = try {
+    private fun acquireStartupRepairSlot(): Boolean = try {
         redisCache.setCacheIfAbsent(REPAIR_LAST_RUN_KEY, REPAIR_LAST_RUN_FLAG, 24.hours)
     } catch (e: Exception) {
         log.warn(e) { "活动名回填的节流检查失败，本轮照常执行" }
-        false
+        true
     }
 
     /**
@@ -533,11 +526,11 @@ class ArkLevelService(
         return json.decodeFromString(text)
     }
 
-    private suspend fun workIfStale(key: String, requiredValue: String, block: suspend () -> Unit): Boolean {
+    /** 返回是否执行过同步；只有整批完成才推进 SHA，失败项下次重试。 */
+    private suspend fun workIfStale(key: String, requiredValue: String, block: suspend () -> Boolean): Boolean {
         val c = redisCache.getCache<String>(key)
         if (c == requiredValue) return false
-        block.invoke()
-        redisCache.setData(key, requiredValue)
+        if (block()) redisCache.setData(key, requiredValue)
         return true
     }
 
