@@ -48,4 +48,4 @@
 - `updateEntity` 两派语义：rating / copilot 用脏检查快照复刻 Ktorm `flushChanges`（读回时存快照，updateEntity 与快照 diff 只 SET 变化列；无快照时退化全列 SET），其余（comments_area / copilot_set / site_message / user）全列 SET；ark_level 已移除 `updateEntity`（无 production 调用方），save/saveAll 统一走 INSERT ... ON CONFLICT (id) DO UPDATE 全列 upsert
 - `save()` 显式指定不存在的 id 时按给定值插入且不推进自增序列（Ktorm 基线）
 - LIKE 通配符不转义：`ArkLevelRepository.findByLevelIdFuzzy` / `CopilotSetService.query` 的 keyword 的 `%`、`_` 按 PG LIKE 通配符解释（基线行为，非 SQL 注入风险，参数化绑定）；`UserService.search` 已转义 `%`/`_`，搜索词按字面匹配（LIKE ... ESCAPE `\\`）
-- 事务：jdbi3-spring 依赖在 classpath 但 `SpringTransactionPlugin` **未安装**（`@Transactional` 不覆盖 Jdbi），repository 内事务由 `jdbi.useTransaction` 自管
+- 事务：`@Transactional` 不覆盖 Jdbi，repository 内事务由 `jdbi.useTransaction` 自管

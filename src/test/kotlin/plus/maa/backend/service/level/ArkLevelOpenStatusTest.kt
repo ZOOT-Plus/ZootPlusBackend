@@ -55,7 +55,6 @@ class ArkLevelOpenStatusTest : TestDbSupport() {
         redisCache = mockk(),
         arkLevelRepo = repository,
         json = defaultJson,
-        arkLevelConverter = mockk(),
         arkLevelEntityConverter = ArkLevelEntityConverter(),
         eventPublisher = publisher,
     )

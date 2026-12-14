@@ -8,7 +8,6 @@ plugins {
     id("io.spring.dependency-management") version "1.1.7"
     id("org.openapi.generator") version "7.28.0"
     id("com.gorylenko.gradle-git-properties") version "4.0.1"
-    id("io.freefair.aspectj.post-compile-weaving") version "9.8.3"
 
     val ktVersion = "2.5.0"
     kotlin("jvm") version ktVersion
@@ -72,7 +71,6 @@ repositories {
 
 dependencies {
     val hutoolVersion = "5.8.48"
-    val mapstructVersion = "1.6.3"
     val jgitVersion = "8.0.0.202612020050-r"
 
     kapt("org.springframework.boot:spring-boot-configuration-processor")
@@ -90,8 +88,6 @@ dependencies {
     implementation("org.springframework.boot:spring-boot-flyway")
     implementation("org.flywaydb:flyway-database-postgresql")
 
-    implementation("org.aspectj:aspectjrt:1.9.27")
-    implementation("org.springframework:spring-aspects")
     implementation("org.springframework.boot:spring-boot-starter-web")
     implementation("org.springframework.boot:spring-boot-starter-webflux")
     implementation("org.springframework.boot:spring-boot-starter-security")
@@ -100,8 +96,6 @@ dependencies {
     implementation("org.springframework.boot:spring-boot-starter-cache")
 
     implementation("org.springdoc:springdoc-openapi-starter-webmvc-scalar:3.2.1")
-    // swagger-core uses Jackson 2.x; without its kotlin-module, all Kotlin properties default to nullable
-    implementation("com.fasterxml.jackson.module:jackson-module-kotlin")
     implementation("com.github.therapi:therapi-runtime-javadoc:0.15.0")
     kapt("com.github.therapi:therapi-runtime-javadoc-scribe:0.15.0")
 
@@ -122,7 +116,6 @@ dependencies {
     implementation("org.jdbi:jdbi3-kotlin")
     implementation("org.jdbi:jdbi3-kotlin-sqlobject")
     implementation("org.jdbi:jdbi3-postgres")
-    implementation("org.jdbi:jdbi3-spring")
     // 动态 SQL 解析结果由 jdbi3-caffeine-cache 缓存
     implementation("org.jdbi:jdbi3-freemarker")
     implementation("org.jdbi:jdbi3-caffeine-cache")
@@ -133,10 +126,6 @@ dependencies {
     implementation("cn.hutool:hutool-jwt:$hutoolVersion")
     implementation("cn.hutool:hutool-dfa:$hutoolVersion")
 
-    // mapstruct
-    implementation("org.mapstruct:mapstruct:$mapstructVersion")
-    kapt("org.mapstruct:mapstruct-processor:$mapstructVersion")
-
     implementation("org.eclipse.jgit:org.eclipse.jgit:$jgitVersion")
     implementation("org.eclipse.jgit:org.eclipse.jgit.ssh.apache.agent:$jgitVersion")
     runtimeOnly("org.bouncycastle:bcprov-jdk18on:1.87")
@@ -144,7 +133,6 @@ dependencies {
     implementation("com.github.ben-manes.caffeine:caffeine:3.3.1")
     implementation("com.networknt:json-schema-validator:3.0.9")
 
-    implementation("com.belerweb:pinyin4j:2.5.1")
     testImplementation(kotlin("test"))
 }
 

@@ -33,7 +33,6 @@ class ArkLevelServiceTest : TestDbSupport() {
         RedisCache(60, mockk(relaxed = true) { every { opsForValue()[any()] } returns null }),
         levels,
         defaultJson,
-        mockk(),
         ArkLevelEntityConverter(),
         mockk(relaxed = true),
     )

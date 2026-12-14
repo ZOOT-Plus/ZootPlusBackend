@@ -245,7 +245,7 @@ class ArkLevelV2ServiceTest : TestDbSupport() {
 
     @Test
     fun nullableColumnsDegradeToEmptyStringLikeV1() {
-        // 与 v1 的 ArkLevelConverter 保持同一口径：库里可空的列在响应里是空串，不是 null
+        // 与 v1 的 toArkLevelInfo 保持同一口径：库里可空的列在响应里是空串，不是 null
         val row = insert(levelId = "act-1", catTwo = null, catThree = null, name = null)
 
         val dto = service.snapshot(lite = false).toPayload(withSize = false).levels.single()
@@ -258,7 +258,7 @@ class ArkLevelV2ServiceTest : TestDbSupport() {
 
     @Test
     fun versionTreatsNullAndEmptyStringAsTheSameContent() {
-        // 空串与 NULL 在 DTO 映射里都退化为 ""（与 v1 的 ArkLevelConverter 同口径），故对响应内容等价，
+        // 空串与 NULL 在 DTO 映射里都退化为 ""（与 v1 的 toArkLevelInfo 同口径），故对响应内容等价，
         // 版本号也不应区分——否则这类无感差异会让所有客户端白重下一次。
         // 承诺的是「响应体相同 ⇒ 版本号相同」，不是「库里的字节相同」。
         val a = insert(levelId = "act-1", catTwo = null, stageId = "st-1")

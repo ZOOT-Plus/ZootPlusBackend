@@ -30,7 +30,7 @@ import java.time.temporal.ChronoUnit
  *
  * 未覆盖点及原因（服务依赖过重，只测到 repository/查询逻辑层）：
  * - CopilotSetService.create/addCopilotIds/removeCopilotIds/update/delete/get 完整流程：依赖
- *   RedisCache(StringRedisTemplate)、UserService、MapStruct CopilotSetConverter，且 get() 走 redis 计数 + 虚拟线程。
+ *   RedisCache(StringRedisTemplate)、UserService，且 get() 走 redis 计数 + 虚拟线程。
  *   其中 setCopilotIdsWithCheck 的 ≤1000 断言属服务层纯逻辑（本测试以 insertEntity 大列表用例记录 repository 层不拦的基线）。
  * - CopilotSetScoreRefreshTask.refresh() 主流程与 score() 公式：定时任务编排 + 时间衰减公式，非 DB 行为。
  * - CopilotSetService.query 中 userId==null 时 ME 特判与"关注子查询不生效"分支已含在 querySets 复刻逻辑内。

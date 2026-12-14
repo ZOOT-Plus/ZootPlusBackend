@@ -1,7 +1,5 @@
 package plus.maa.backend.controller.request.copilot
 
-import com.fasterxml.jackson.module.kotlin.jacksonObjectMapper
-import com.fasterxml.jackson.module.kotlin.readValue
 import kotlinx.serialization.ExperimentalSerializationApi
 import kotlinx.serialization.json.Json
 import kotlinx.serialization.json.JsonNamingStrategy
@@ -9,6 +7,7 @@ import org.junit.jupiter.api.Assertions.assertEquals
 import org.junit.jupiter.api.Assertions.assertTrue
 import org.junit.jupiter.api.Test
 import plus.maa.backend.service.model.CopilotSetStatus
+import tools.jackson.databind.json.JsonMapper
 
 /**
  * Verifies the dual serialization contract of the sealed [CopilotCUDRequest]:
@@ -27,7 +26,7 @@ class CopilotCUDRequestSerializationTest {
         namingStrategy = JsonNamingStrategy.SnakeCase
     }
 
-    private val jackson = jacksonObjectMapper()
+    private val jackson = JsonMapper.builder().build()
 
     @Test
     fun `kotlinx decodes PRTS discriminator to PrtsCUDRequest`() {
@@ -81,8 +80,9 @@ class CopilotCUDRequestSerializationTest {
 
     @Test
     fun `jackson decodes PRTS discriminator to PrtsCUDRequest`() {
-        val req: CopilotCUDRequest = jackson.readValue(
+        val req = jackson.readValue(
             """{"type":"PRTS","content":"{}","id":7,"status":"PUBLIC"}""",
+            CopilotCUDRequest::class.java,
         )
         assertTrue(req is PrtsCUDRequest)
         assertEquals(7L, req.id)
@@ -90,8 +90,9 @@ class CopilotCUDRequestSerializationTest {
 
     @Test
     fun `jackson decodes VIDEO discriminator to VideoCUDRequest`() {
-        val req: CopilotCUDRequest = jackson.readValue(
+        val req = jackson.readValue(
             """{"type":"VIDEO","content":"{}","id":8,"status":"PUBLIC"}""",
+            CopilotCUDRequest::class.java,
         )
         assertTrue(req is VideoCUDRequest)
         assertEquals(8L, req.id)

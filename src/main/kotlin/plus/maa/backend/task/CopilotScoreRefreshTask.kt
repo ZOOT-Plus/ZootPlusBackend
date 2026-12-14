@@ -53,7 +53,7 @@ class CopilotScoreRefreshTask(
         }
 
         // 移除首页热度缓存
-        redisCache.syncRemoveCacheByPattern("home:hot:*")
+        redisCache.removeCacheByPattern("home:hot:*")
     }
 
     /**
@@ -78,7 +78,7 @@ class CopilotScoreRefreshTask(
         // 移除近期评分变化量缓存
         redisCache.removeCache("rate:hot:copilotIds")
         // 移除首页热度缓存
-        redisCache.syncRemoveCacheByPattern("home:hot:*")
+        redisCache.removeCacheByPattern("home:hot:*")
     }
 
     private fun refresh(copilotIds: Collection<Long>, copilots: Iterable<CopilotEntity>) {

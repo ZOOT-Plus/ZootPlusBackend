@@ -7,7 +7,8 @@ import plus.maa.backend.common.Constants.COPILOT_SET_VIEW_KEY
 import plus.maa.backend.common.Constants.ME
 import plus.maa.backend.common.Constants.VISITED_FLAG
 import plus.maa.backend.common.controller.PagedDTO
-import plus.maa.backend.common.utils.converter.CopilotSetConverter
+import plus.maa.backend.common.utils.converter.toDetailRes
+import plus.maa.backend.common.utils.converter.toListRes
 import plus.maa.backend.controller.request.copilotset.CopilotSetCreateReq
 import plus.maa.backend.controller.request.copilotset.CopilotSetModCopilotsReq
 import plus.maa.backend.controller.request.copilotset.CopilotSetQuery
@@ -28,7 +29,6 @@ import kotlin.time.Duration.Companion.hours
 @Service
 class CopilotSetService(
     private val copilotSetRepository: CopilotSetRepository,
-    private val converter: CopilotSetConverter,
     private val redisCache: RedisCache,
     private val userService: UserService,
 ) {
@@ -158,7 +158,7 @@ class CopilotSetService(
 
         val results = copilotSets.map { cs ->
             val user = userService.findByUserIdOrDefaultInCache(cs.creatorId)
-            converter.convert(cs, user.userName)
+            cs.toListRes(user.userName)
         }
 
         return PagedDTO(hasNext, totalPages, totalCount, results)
@@ -182,6 +182,6 @@ class CopilotSetService(
             }
         }
         val userName = userService.findByUserIdOrDefaultInCache(copilotSet.creatorId).userName
-        return converter.convertDetail(copilotSet, userName)
+        return copilotSet.toDetailRes(userName)
     }
 }

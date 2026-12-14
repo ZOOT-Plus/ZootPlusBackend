@@ -36,7 +36,6 @@ class ArkGameDataHolderTest {
         defaultJson,
         mockk(),
         mockk(),
-        mockk(),
     )
 
     @Test

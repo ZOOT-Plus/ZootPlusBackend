@@ -177,7 +177,7 @@ data class LevelSnapshot(val version: String, val rows: List<ArkLevelEntity>) {
     )
 
     private fun ArkLevelEntity.toDto(withSize: Boolean): ArkLevelInfoV2 = ArkLevelInfoV2(
-        // 与 v1 的 ArkLevelConverter 一致：库里可空的列在响应里退化为空串
+        // 与 v1 的 toArkLevelInfo 一致：库里可空的列在响应里退化为空串
         levelId = levelId ?: "",
         stageId = stageId ?: "",
         catOne = catOne ?: "",

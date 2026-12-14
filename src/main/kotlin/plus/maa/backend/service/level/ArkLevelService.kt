@@ -22,8 +22,8 @@ import org.springframework.web.util.DefaultUriBuilderFactory
 import plus.maa.backend.common.extensions.awaitString
 import plus.maa.backend.common.extensions.meetAll
 import plus.maa.backend.common.extensions.traceRun
-import plus.maa.backend.common.utils.converter.ArkLevelConverter
 import plus.maa.backend.common.utils.converter.ArkLevelEntityConverter
+import plus.maa.backend.common.utils.converter.toArkLevelInfo
 import plus.maa.backend.config.external.MaaCopilotProperties
 import plus.maa.backend.controller.response.copilot.ArkLevelInfo
 import plus.maa.backend.repository.GithubRepository
@@ -55,7 +55,6 @@ class ArkLevelService(
     private val redisCache: RedisCache,
     private val arkLevelRepo: ArkLevelRepository,
     json: Json,
-    private val arkLevelConverter: ArkLevelConverter,
     private val arkLevelEntityConverter: ArkLevelEntityConverter,
     private val eventPublisher: ApplicationEventPublisher,
 ) {
@@ -131,7 +130,7 @@ class ArkLevelService(
     val arkLevelInfos: List<ArkLevelInfo>
         get() {
             val entities = arkLevelRepo.findAll()
-            return arkLevelConverter.convert(entities)
+            return entities.map(ArkLevelEntity::toArkLevelInfo)
         }
 
     @Cacheable("arkLevel")
@@ -142,7 +141,7 @@ class ArkLevelService(
 
     fun queryLevelInfosByKeyword(keyword: String): List<ArkLevelInfo> {
         val entities = arkLevelRepo.queryLevelByKeyword(keyword)
-        return arkLevelConverter.convert(entities)
+        return entities.map(ArkLevelEntity::toArkLevelInfo)
     }
 
     /**

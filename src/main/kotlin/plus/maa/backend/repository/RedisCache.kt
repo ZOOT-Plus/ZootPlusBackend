@@ -10,7 +10,6 @@ import org.springframework.data.redis.RedisSystemException
 import org.springframework.data.redis.core.ScanOptions
 import org.springframework.data.redis.core.StringRedisTemplate
 import org.springframework.data.redis.core.script.RedisScript
-import org.springframework.scheduling.annotation.Async
 import org.springframework.stereotype.Component
 import plus.maa.backend.common.serialization.defaultJson
 import java.util.concurrent.atomic.AtomicBoolean
@@ -260,27 +259,8 @@ class RedisCache(
         return redisTemplate.execute(removeKVIfEqualsScript, listOf(key), json) == true
     }
 
-    /**
-     * 模糊删除缓存。不保证立即删除，不保证完全删除。<br></br>
-     * 异步，因为 Scan 虽然不会阻塞 Redis，但客户端会阻塞
-     *
-     * @param pattern 待删除的 Key 表达式，例如 "home:*" 表示删除 Key 以 "home:" 开头的所有缓存
-     * @author Lixuhuilll
-     */
-    @Async
+    // SCAN 会阻塞调用线程；并发写入的键可能不在扫描结果中。
     fun removeCacheByPattern(pattern: String) {
-        syncRemoveCacheByPattern(pattern)
-    }
-
-    /**
-     * 模糊删除缓存。不保证立即删除，不保证完全删除。<br></br>
-     * 同步调用 Scan，不会长时间阻塞 Redis，但会阻塞客户端，阻塞时间视 Redis 中 key 的数量而定。
-     * 删除期间，其他线程或客户端可对 Redis 进行 CURD（因为不阻塞 Redis），因此不保证删除的时机，也不保证完全删除干净
-     *
-     * @param pattern 待删除的 Key 表达式，例如 "home:*" 表示删除 Key 以 "home:" 开头的所有缓存
-     * @author Lixuhuilll
-     */
-    fun syncRemoveCacheByPattern(pattern: String) {
         // 批量删除的阈值
         val batchSize = 2000
         // 构造 ScanOptions
