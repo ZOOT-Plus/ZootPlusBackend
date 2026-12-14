@@ -12,7 +12,6 @@ import org.junit.jupiter.api.Assertions.assertSame
 import org.junit.jupiter.api.Assertions.assertTrue
 import org.junit.jupiter.api.Test
 import org.springframework.context.ApplicationEventPublisher
-import plus.maa.backend.common.serialization.defaultJson
 import plus.maa.backend.common.utils.converter.ArkLevelEntityConverter
 import plus.maa.backend.config.external.MaaCopilotProperties
 import plus.maa.backend.repository.TestDbSupport
@@ -54,7 +53,6 @@ class ArkLevelOpenStatusTest : TestDbSupport() {
         githubRepo = mockk(),
         redisCache = mockk(),
         arkLevelRepo = repository,
-        json = defaultJson,
         arkLevelEntityConverter = ArkLevelEntityConverter(),
         eventPublisher = publisher,
     )

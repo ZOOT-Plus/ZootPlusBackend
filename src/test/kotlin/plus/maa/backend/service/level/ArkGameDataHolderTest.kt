@@ -13,15 +13,11 @@ import kotlinx.coroutines.test.runTest
 import org.junit.jupiter.api.Assertions.assertEquals
 import org.junit.jupiter.api.Assertions.assertSame
 import org.junit.jupiter.api.Test
-import org.springframework.http.HttpStatus
 import org.springframework.test.util.ReflectionTestUtils
-import org.springframework.web.reactive.function.client.ClientResponse
-import org.springframework.web.reactive.function.client.WebClient
-import plus.maa.backend.common.serialization.defaultJson
 import plus.maa.backend.config.external.MaaCopilotProperties
+import plus.maa.backend.repository.GithubRepository
 import plus.maa.backend.service.recommendation.RecommendationOperator
 import plus.maa.backend.service.recommendation.recommendationOperators
-import reactor.core.publisher.Mono
 import java.time.Duration
 import kotlin.test.assertFailsWith
 
@@ -33,7 +29,6 @@ class ArkGameDataHolderTest {
         mockk(),
         mockk(),
         mockk(),
-        defaultJson,
         mockk(),
         mockk(),
     )
@@ -63,14 +58,11 @@ class ArkGameDataHolderTest {
                 "duplicate":{"charId":"char_103_angel","typeName1":"MAR","typeName2":"X","charEquipOrder":4}
             }}""",
         )
-        val client = WebClient.builder().exchangeFunction { request ->
-            Mono.just(
-                ClientResponse.create(
-                    HttpStatus.OK,
-                ).header("Content-Type", "application/json").body(tables.getValue(request.url().path.substringAfterLast('/'))).build(),
-            )
-        }.build()
-        val data = ArkGameDataHolder.fetch(client)
+        val github = mockk<GithubRepository>()
+        coEvery { github.getRaw(any(), any()) } answers {
+            tables.getValue(firstArg<String>().substringAfterLast('/')).encodeToByteArray()
+        }
+        val data = ArkGameDataHolder.fetch(github)
         assertEquals("能天使", data.findCharacter("mem_angel")?.name)
         assertEquals(
             listOf(

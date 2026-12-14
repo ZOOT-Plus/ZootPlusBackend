@@ -5,10 +5,7 @@ import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.async
 import kotlinx.coroutines.coroutineScope
 import kotlinx.serialization.Serializable
-import kotlinx.serialization.json.Json
-import org.springframework.web.reactive.function.client.WebClient
-import plus.maa.backend.common.extensions.awaitString
-import plus.maa.backend.common.serialization.defaultJson
+import plus.maa.backend.repository.GithubRepository
 import plus.maa.backend.repository.entity.gamedata.ArkActivity
 import plus.maa.backend.repository.entity.gamedata.ArkCharacter
 import plus.maa.backend.repository.entity.gamedata.ArkCrisisV2Info
@@ -94,16 +91,16 @@ class ArkGameDataHolder internal constructor(
         private const val ARK_TOWER = "$ARK_RESOURCE_BASE/climb_tower_table.json"
         private const val ARK_CRISIS_V2 = "$ARK_RESOURCE_BASE/crisis_v2_table.json"
         private val log = KotlinLogging.logger {}
-        private val json: Json = defaultJson
+        private const val MAX_TABLE_BYTES = 32L * 1024 * 1024
 
-        suspend fun fetch(webClient: WebClient) = coroutineScope {
-            val dStageMap = async { webClient.fetchStages() }
-            val dZoneMap = async { webClient.fetchZones() }
-            val dZoneToActivity = async { webClient.fetchActivities() }
-            val dCharacterMap = async { webClient.fetchChars() }
-            val dEquipMap = async { webClient.fetchEquips() }
-            val dTowerMap = async { webClient.fetchTowers() }
-            val dKeyInfoToCrisisV2Info = async { webClient.fetchCrisisV2Info() }
+        suspend fun fetch(github: GithubRepository) = coroutineScope {
+            val dStageMap = async { github.fetchStages() }
+            val dZoneMap = async { github.fetchZones() }
+            val dZoneToActivity = async { github.fetchActivities() }
+            val dCharacterMap = async { github.fetchChars() }
+            val dEquipMap = async { github.fetchEquips() }
+            val dTowerMap = async { github.fetchTowers() }
+            val dKeyInfoToCrisisV2Info = async { github.fetchCrisisV2Info() }
 
             ArkGameDataHolder(
                 stageMap = dStageMap.await(),
@@ -116,37 +113,38 @@ class ArkGameDataHolder internal constructor(
             )
         }
 
-        suspend fun updateCrisisV2Info(ins: ArkGameDataHolder, webClient: WebClient) = ins.apply {
-            arkCrisisV2InfoMap = webClient.fetchCrisisV2Info()
+        suspend fun updateCrisisV2Info(ins: ArkGameDataHolder, github: GithubRepository) = ins.apply {
+            arkCrisisV2InfoMap = github.fetchCrisisV2Info()
         }
 
-        private suspend fun WebClient.fetchStages() = fetchMapRes<ArkStageTable, ArkStage>("stages", ARK_STAGE) { it.stages }
+        private suspend fun GithubRepository.fetchStages() = fetchMapRes<ArkStageTable, ArkStage>("stages", ARK_STAGE) { it.stages }
 
         @Serializable
         private data class ArkStageTable(val stages: Map<String, ArkStage>)
 
-        private suspend fun WebClient.fetchChars() = fetchMapRes<Map<String, ArkCharacter>, ArkCharacter>("characters", ARK_CHARACTER) {
-            val tmp = mutableMapOf<String, ArkCharacter>()
-            it.forEach { (id, c) ->
-                val ids = id.split("_")
-                if (ids.size != 3) return@forEach
-                c.id = id
-                tmp[ids[2]] = c
+        private suspend fun GithubRepository.fetchChars() =
+            fetchMapRes<Map<String, ArkCharacter>, ArkCharacter>("characters", ARK_CHARACTER) {
+                val tmp = mutableMapOf<String, ArkCharacter>()
+                it.forEach { (id, c) ->
+                    val ids = id.split("_")
+                    if (ids.size != 3) return@forEach
+                    c.id = id
+                    tmp[ids[2]] = c
+                }
+                tmp
             }
-            tmp
-        }
 
-        private suspend fun WebClient.fetchEquips() = fetchMapRes<ArkEquipTable, ArkEquip>("equipment", ARK_EQUIP) { it.equipDict }
+        private suspend fun GithubRepository.fetchEquips() = fetchMapRes<ArkEquipTable, ArkEquip>("equipment", ARK_EQUIP) { it.equipDict }
 
         @Serializable
         private data class ArkEquipTable(val equipDict: Map<String, ArkEquip>)
 
-        private suspend fun WebClient.fetchZones() = fetchMapRes<ArkZoneTable, ArkZone>("zones", ARK_ZONE) { it.zones }
+        private suspend fun GithubRepository.fetchZones() = fetchMapRes<ArkZoneTable, ArkZone>("zones", ARK_ZONE) { it.zones }
 
         @Serializable
         private data class ArkZoneTable(val zones: Map<String, ArkZone>)
 
-        private suspend fun WebClient.fetchActivities() = fetchMapRes<ArkActivityTable, ArkActivity>("activities", ARK_ACTIVITY) {
+        private suspend fun GithubRepository.fetchActivities() = fetchMapRes<ArkActivityTable, ArkActivity>("activities", ARK_ACTIVITY) {
             val ret = mutableMapOf<String, ArkActivity>()
             it.zoneToActivity.forEach { (zoneId, actId) ->
                 it.basicInfo[actId]?.let { act -> ret[zoneId] = act }
@@ -157,25 +155,25 @@ class ArkGameDataHolder internal constructor(
         @Serializable
         private data class ArkActivityTable(val zoneToActivity: Map<String, String>, val basicInfo: Map<String, ArkActivity>)
 
-        private suspend fun WebClient.fetchTowers() = fetchMapRes<ArkTowerTable, ArkTower>("towers", ARK_TOWER) { it.towers }
+        private suspend fun GithubRepository.fetchTowers() = fetchMapRes<ArkTowerTable, ArkTower>("towers", ARK_TOWER) { it.towers }
 
         @Serializable
         private data class ArkTowerTable(val towers: Map<String, ArkTower>)
 
-        private suspend fun WebClient.fetchCrisisV2Info() = fetchMapRes<CrisisV2Table, ArkCrisisV2Info>("crisis v2 info", ARK_CRISIS_V2) {
-            it.seasonInfoDataMap.mapKeys { entry -> ArkLevelUtil.getKeyInfoById(entry.key) }
-        }
+        private suspend fun GithubRepository.fetchCrisisV2Info() =
+            fetchMapRes<CrisisV2Table, ArkCrisisV2Info>("crisis v2 info", ARK_CRISIS_V2) {
+                it.seasonInfoDataMap.mapKeys { entry -> ArkLevelUtil.getKeyInfoById(entry.key) }
+            }
 
         @Serializable
         private data class CrisisV2Table(val seasonInfoDataMap: Map<String, ArkCrisisV2Info>)
 
-        private suspend inline fun <reified T, S> WebClient.fetchMapRes(
+        private suspend inline fun <reified T, S> GithubRepository.fetchMapRes(
             label: String,
             uri: String,
             crossinline extract: (T) -> Map<String, S>,
         ): Map<String, S> = try {
-            val text = get().uri(uri).retrieve().awaitString()
-            val v = json.decodeFromString<T>(text)
+            val v = getRawJson<T>(uri, MAX_TABLE_BYTES)
             extract(v).apply { log.info { "获取 $label 数据成功，共 ${this.size} 条" } }
         } catch (e: CancellationException) {
             throw e

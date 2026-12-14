@@ -7,7 +7,6 @@ import kotlinx.coroutines.test.runTest
 import org.junit.jupiter.api.Assertions.assertEquals
 import org.junit.jupiter.api.Test
 import org.springframework.context.ApplicationEventPublisher
-import plus.maa.backend.common.serialization.defaultJson
 import plus.maa.backend.common.utils.converter.ArkLevelEntityConverter
 import plus.maa.backend.config.external.MaaCopilotProperties
 import plus.maa.backend.repository.GithubRepository
@@ -41,7 +40,6 @@ class ArkLevelNameRepairTest : TestDbSupport() {
         githubRepo = mockk<GithubRepository>(relaxed = true),
         redisCache = redisCache,
         arkLevelRepo = repository,
-        json = defaultJson,
         arkLevelEntityConverter = ArkLevelEntityConverter(),
         eventPublisher = eventPublisher,
     )
@@ -210,7 +208,6 @@ class ArkLevelNameRepairTest : TestDbSupport() {
             githubRepo = mockk<GithubRepository>(relaxed = true),
             redisCache = mockk<RedisCache>(relaxed = true),
             arkLevelRepo = racedRepository,
-            json = defaultJson,
             arkLevelEntityConverter = ArkLevelEntityConverter(),
             eventPublisher = eventPublisher,
         )
@@ -278,7 +275,6 @@ class ArkLevelNameRepairTest : TestDbSupport() {
         githubRepo = mockk<GithubRepository>(relaxed = true),
         redisCache = redisCache,
         arkLevelRepo = repository,
-        json = defaultJson,
         arkLevelEntityConverter = ArkLevelEntityConverter(),
         eventPublisher = eventPublisher,
     )

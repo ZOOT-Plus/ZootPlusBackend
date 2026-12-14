@@ -8,8 +8,13 @@ import org.junit.jupiter.api.Test
 import org.springframework.http.HttpStatus
 import org.springframework.mock.web.MockHttpServletRequest
 import org.springframework.test.util.ReflectionTestUtils
+import org.springframework.test.web.servlet.request.MockMvcRequestBuilders.asyncDispatch
+import org.springframework.test.web.servlet.request.MockMvcRequestBuilders.post
+import org.springframework.test.web.servlet.result.MockMvcResultMatchers.status
+import org.springframework.test.web.servlet.setup.MockMvcBuilders
 import org.springframework.web.server.ResponseStatusException
 import plus.maa.backend.config.external.MaaCopilotProperties
+import plus.maa.backend.task.ArkLevelSyncTask
 import plus.maa.backend.task.CopilotBackupTask
 import java.util.concurrent.CountDownLatch
 import java.util.concurrent.LinkedBlockingQueue
@@ -21,6 +26,18 @@ import kotlin.test.assertFalse
 class WebhookControllerTest {
     private val properties = MaaCopilotProperties().apply { webhook.levelSyncApiKey = "test" }
     private val request = MockHttpServletRequest("POST", "/webhook/copilots/sync")
+
+    @Test
+    fun `MVC dispatches suspend level webhooks without WebFlux`() {
+        val levels = mockk<ArkLevelSyncTask>(relaxed = true)
+        val mvc = MockMvcBuilders.standaloneSetup(WebhookController(properties, levels, mockk())).build()
+        for (path in listOf("/webhook/levels/sync", "/webhook/levels/open-status/sync")) {
+            val result = mvc.perform(post(path).header("X-API-Key", "test")).andReturn()
+            mvc.perform(asyncDispatch(result)).andExpect(status().isOk)
+        }
+        verify(exactly = 1) { levels.syncArkLevels() }
+        verify(exactly = 1) { levels.updateOpenStatus() }
+    }
 
     @Test
     fun `invalid key cannot trigger backup`() {

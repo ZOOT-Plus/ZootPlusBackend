@@ -1,5 +1,7 @@
 package plus.maa.backend.service.level
 
+import io.mockk.coEvery
+import io.mockk.coVerify
 import io.mockk.every
 import io.mockk.mockk
 import io.mockk.verify
@@ -8,11 +10,6 @@ import kotlinx.coroutines.test.runTest
 import org.junit.jupiter.api.Test
 import org.springframework.context.ApplicationEventPublisher
 import org.springframework.data.redis.core.ValueOperations
-import org.springframework.http.HttpStatus
-import org.springframework.test.util.ReflectionTestUtils
-import org.springframework.web.reactive.function.client.ClientResponse
-import org.springframework.web.reactive.function.client.WebClient
-import plus.maa.backend.common.serialization.defaultJson
 import plus.maa.backend.common.utils.converter.ArkLevelEntityConverter
 import plus.maa.backend.config.external.MaaCopilotProperties
 import plus.maa.backend.repository.GithubRepository
@@ -24,7 +21,6 @@ import plus.maa.backend.repository.entity.github.GithubContent
 import plus.maa.backend.repository.entity.github.GithubTree
 import plus.maa.backend.repository.entity.github.GithubTrees
 import plus.maa.backend.repository.ktorm.ArkLevelRepository
-import reactor.core.publisher.Mono
 import java.time.LocalDateTime
 import kotlin.test.assertEquals
 import kotlin.test.assertFailsWith
@@ -45,7 +41,6 @@ class ArkLevelServiceTest : TestDbSupport() {
         github,
         cache,
         levels,
-        defaultJson,
         ArkLevelEntityConverter(),
         events,
     )
@@ -61,22 +56,19 @@ class ArkLevelServiceTest : TestDbSupport() {
     )
 
     init {
-        val client = WebClient.builder().exchangeFunction { request ->
-            val body = files.getValue(request.url().path.substringAfterLast('/'))
-            Mono.just(ClientResponse.create(HttpStatus.OK).body(body).build())
-        }.build()
-        ReflectionTestUtils.setField(service, "webClient", client)
+        coEvery { github.getRaw(any(), any()) } answers {
+            files.getValue(firstArg<String>().substringAfterLast('/')).encodeToByteArray()
+        }
     }
 
     private fun prepareSync(vararg extra: GithubTree) {
-        fun tree(sha: String, path: String, next: String, type: String = "tree") =
-            GithubTrees(sha, "", listOf(GithubTree(path, "", type, next, null)))
+        fun tree(sha: String, path: String, next: String) = GithubTrees(sha, "", listOf(GithubTree(path, "", "tree", next, null)))
 
-        every { github.getCommits(any()) } returns listOf(GithubCommit("root"))
-        every { github.getTrees(any(), "root") } returns tree("root", "resource", "dir")
-        every { github.getTrees(any(), "dir") } returns tree("dir", "Arknights-Tile-Pos", "tiles")
+        coEvery { github.getCommits(any()) } returns listOf(GithubCommit("root"))
+        coEvery { github.getTrees(any(), "root") } returns tree("root", "resource", "dir")
+        coEvery { github.getTrees(any(), "dir") } returns tree("dir", "Arknights-Tile-Pos", "tiles")
         val tiles = listOf(GithubTree("camp.json", "", "blob", "new-sha", null)) + extra
-        every { github.getTrees(any(), "tiles") } returns GithubTrees("tiles", "", tiles)
+        coEvery { github.getTrees(any(), "tiles") } returns GithubTrees("tiles", "", tiles)
         files["camp.json"] = """{"levelId":"obt/campaign/level_camp_02","stageId":"camp_02","code":"炎国","name":"龙门外环"}"""
     }
 
@@ -88,29 +80,31 @@ class ArkLevelServiceTest : TestDbSupport() {
 
         assertEquals("new-sha", levels.findByStageId("camp_02")?.sha)
         assertEquals("root", cache.getCache<String>("level:commit"))
-        verify(exactly = 1) { github.getTrees(any(), "root") }
+        coVerify(exactly = 1) { github.getTrees(any(), "root") }
     }
 
     @Test
     fun partialSyncInvalidatesSnapshotsAndRetriesFailedTiles() = runTest {
-        prepareSync(GithubTree("retry.json", "", "blob", "retry-sha", null))
-        files["retry.json"] = "invalid"
+        prepareSync(GithubTree("retry +#.json", "", "blob", "retry-sha", null))
+        val encoded = "retry%20%2B%23.json"
+        files[encoded] = "invalid"
         service.syncLevelData()
 
         assertEquals("new-sha", levels.findByStageId("camp_02")?.sha)
         verify { events.publishEvent(ArkLevelsSyncedEvent) }
         assertNull(cache.getCache<String>("level:commit"))
 
-        files["retry.json"] = files.getValue("camp.json").replace("camp_02", "camp_03")
+        files[encoded] = files.getValue("camp.json").replace("camp_02", "camp_03")
         service.syncLevelData()
         assertEquals("retry-sha", levels.findByStageId("camp_03")?.sha)
         assertEquals("root", cache.getCache<String>("level:commit"))
+        coVerify(exactly = 1) { github.getRaw(match { it.endsWith("/camp.json") }, any()) }
     }
 
     @Test
     fun cancelledSyncDoesNotAdvanceCommit() = runTest {
         prepareSync()
-        every { github.getTrees(any(), "root") } throws CancellationException()
+        coEvery { github.getRaw(match { it.endsWith("/camp.json") }, any()) } throws CancellationException()
         assertFailsWith<CancellationException> { service.syncLevelData() }
         assertNull(cache.getCache<String>("level:commit"))
     }
@@ -118,7 +112,7 @@ class ArkLevelServiceTest : TestDbSupport() {
     @Test
     fun testUpdateActivitiesOpenStatus() = runTest {
         levels.insertEntity(ArkLevelEntity(stageId = "act5d0_01", catOne = ArkLevelType.ACTIVITIES.display, isOpen = false))
-        every { github.getContents(any(), "resource") } returns listOf(
+        coEvery { github.getContents(any(), "resource") } returns listOf(
             GithubContent("stages.json", "resource/stages.json", "sha", 42, "file", "https://example.org/stages.json", "", ""),
         )
         files["stages.json"] = """[{"code":"CB-EX8","stageId":"act5d0_ex08"}]"""

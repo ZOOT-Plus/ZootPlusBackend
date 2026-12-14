@@ -1,43 +1,99 @@
 package plus.maa.backend.repository
 
-import org.springframework.web.bind.annotation.PathVariable
-import org.springframework.web.bind.annotation.RequestHeader
-import org.springframework.web.bind.annotation.RequestParam
-import org.springframework.web.service.annotation.GetExchange
+import kotlinx.coroutines.coroutineScope
+import kotlinx.coroutines.delay
+import kotlinx.coroutines.future.await
+import kotlinx.coroutines.launch
+import kotlinx.serialization.ExperimentalSerializationApi
+import kotlinx.serialization.json.Json
+import kotlinx.serialization.json.decodeFromStream
+import plus.maa.backend.common.serialization.defaultJson
 import plus.maa.backend.repository.entity.github.GithubCommit
 import plus.maa.backend.repository.entity.github.GithubContent
 import plus.maa.backend.repository.entity.github.GithubTrees
+import java.io.IOException
+import java.net.URI
+import java.net.URLEncoder
+import java.net.http.HttpClient
+import java.net.http.HttpRequest
+import java.net.http.HttpResponse.BodySubscriber
+import java.net.http.HttpResponse.BodySubscribers
+import java.net.http.HttpTimeoutException
+import java.nio.ByteBuffer
+import java.nio.charset.StandardCharsets
+import java.time.Duration
+import java.util.concurrent.atomic.AtomicLong
+import kotlin.time.Duration.Companion.nanoseconds
 
-/**
- * @author dragove
- * created on 2022/12/23
- */
-interface GithubRepository {
-    /**
-     * api doc: [git trees api](https://docs.github.com/en/rest/git/trees?apiVersion=2022-11-28#get-a-tree)
-     */
-    @GetExchange(value = "/repos/MaaAssistantArknights/MaaAssistantArknights/git/trees/{sha}")
-    fun getTrees(@RequestHeader("Authorization") token: String, @PathVariable("sha") sha: String): GithubTrees
+@OptIn(ExperimentalSerializationApi::class)
+class GithubRepository(
+    private val json: Json,
+    private val apiBase: String = "https://api.github.com",
+    private val timeout: Duration = Duration.ofSeconds(30),
+) : AutoCloseable {
+    private val client = HttpClient.newBuilder().connectTimeout(timeout).build()
 
-    @GetExchange(value = "/repos/MaaAssistantArknights/MaaAssistantArknights/commits")
-    fun getCommits(@RequestHeader("Authorization") token: String): List<GithubCommit>
+    override fun close() = client.close()
 
-    /**
-     * 指定路径在 `until` 之前（含）的提交，**按时间倒序**，最新的一条在 `[0]`。
-     *
-     * 供 [plus.maa.backend.service.level.ArkLevelService.backfillUpdatedAt] 定位「3 个月前」的历史 tree：
-     * 配合 [getTrees] 逐级下钻即可拿到那一刻的地图文件清单，无需遍历整个提交历史。
-     *
-     * @param path 仓库内路径（目录亦可，GitHub 会返回改动过该目录下任意文件的提交）
-     * @param until ISO-8601 时间戳（如 `2026-06-25T14:30:00Z`），GitHub 侧按提交时间过滤
-     */
-    @GetExchange(value = "/repos/MaaAssistantArknights/MaaAssistantArknights/commits")
-    fun getCommitsOfPath(
-        @RequestHeader("Authorization") token: String,
-        @RequestParam("path") path: String,
-        @RequestParam("until") until: String,
-    ): List<GithubCommit>
+    suspend fun getTrees(token: String, sha: String): GithubTrees {
+        val result = api<GithubTrees>(token, "git/trees/${encode(sha)}")
+        if (result.truncated) throw IOException("GitHub 目录被截断: $sha")
+        return result
+    }
 
-    @GetExchange(value = "/repos/MaaAssistantArknights/MaaAssistantArknights/contents/{path}")
-    fun getContents(@RequestHeader("Authorization") token: String, @PathVariable("path") path: String): List<GithubContent>
+    suspend fun getCommits(token: String): List<GithubCommit> = api(token, "commits")
+
+    suspend fun getCommitsOfPath(token: String, path: String, until: String): List<GithubCommit> =
+        api(token, "commits?path=${encode(path)}&until=${encode(until)}")
+
+    suspend fun getContents(token: String, path: String): List<GithubContent> =
+        api(token, "contents/" + path.split('/').joinToString("/", transform = ::encode))
+
+    private suspend inline fun <reified T> api(token: String, path: String): T {
+        val uri = URI.create("$apiBase/repos/MaaAssistantArknights/MaaAssistantArknights/$path")
+        val request = HttpRequest.newBuilder(uri)
+            .header("Accept", "application/vnd.github+json")
+            .header("X-GitHub-Api-Version", "2022-11-28")
+            .header("Authorization", token)
+            .build()
+        return json.decodeFromStream(get(request, 20L * 1024 * 1024).inputStream())
+    }
+
+    // 原始游戏文件用 camelCase，不继承 GitHub API 的 snake_case 和鉴权头。
+    internal suspend inline fun <reified T> getRawJson(url: String, maxBytes: Long): T =
+        defaultJson.decodeFromStream(getRaw(url, maxBytes).inputStream())
+
+    internal suspend fun getRaw(url: String, maxBytes: Long): ByteArray = get(HttpRequest.newBuilder(URI.create(url)).build(), maxBytes)
+
+    private suspend fun get(request: HttpRequest, maxBytes: Long): ByteArray = coroutineScope {
+        // JDK 25 的请求超时只管到响应头；大文件持续有数据时不应被 30 秒总时限截断。
+        val lastRead = AtomicLong(System.nanoTime())
+        val timer = launch {
+            var remaining = timeout.toNanos()
+            while (remaining > 0) {
+                delay(remaining.nanoseconds)
+                remaining = timeout.toNanos() - (System.nanoTime() - lastRead.get())
+            }
+            throw HttpTimeoutException("GitHub 响应超时")
+        }
+        try {
+            client.sendAsync(request) { response ->
+                if (response.statusCode() !in 200..299) throw IOException("GitHub HTTP ${response.statusCode()}")
+                lastRead.set(System.nanoTime())
+                val body = BodySubscribers.limiting(BodySubscribers.ofByteArray(), maxBytes)
+                object : BodySubscriber<ByteArray> by body {
+                    override fun onNext(item: List<ByteBuffer>) {
+                        lastRead.set(System.nanoTime())
+                        body.onNext(item)
+                    }
+                }
+            }.await().body()
+        } finally {
+            timer.cancel()
+        }
+    }
+
+    companion object {
+        internal fun encode(value: String) = URLEncoder.encode(value, StandardCharsets.UTF_8).replace("+", "%20")
+    }
 }

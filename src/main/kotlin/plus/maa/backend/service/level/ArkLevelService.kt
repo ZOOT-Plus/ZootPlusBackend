@@ -11,16 +11,10 @@ import kotlinx.coroutines.sync.Semaphore
 import kotlinx.coroutines.sync.withLock
 import kotlinx.coroutines.sync.withPermit
 import kotlinx.coroutines.withContext
-import kotlinx.serialization.ExperimentalSerializationApi
-import kotlinx.serialization.json.Json
 import org.springframework.cache.annotation.Cacheable
 import org.springframework.context.ApplicationEventPublisher
 import org.springframework.data.domain.Pageable
-import org.springframework.http.client.reactive.ReactorClientHttpConnector
 import org.springframework.stereotype.Service
-import org.springframework.web.reactive.function.client.WebClient
-import org.springframework.web.util.DefaultUriBuilderFactory
-import plus.maa.backend.common.extensions.awaitString
 import plus.maa.backend.common.extensions.meetAll
 import plus.maa.backend.common.extensions.traceRun
 import plus.maa.backend.common.utils.converter.ArkLevelEntityConverter
@@ -36,9 +30,6 @@ import plus.maa.backend.repository.entity.gamedata.MaaArkStage
 import plus.maa.backend.repository.entity.github.GithubCommit
 import plus.maa.backend.repository.entity.github.GithubTree
 import plus.maa.backend.repository.ktorm.ArkLevelRepository
-import reactor.netty.http.client.HttpClient
-import java.net.URLEncoder
-import java.nio.charset.StandardCharsets
 import java.time.Duration
 import java.time.LocalDateTime
 import java.time.ZoneOffset
@@ -55,29 +46,11 @@ class ArkLevelService(
     private val githubRepo: GithubRepository,
     private val redisCache: RedisCache,
     private val arkLevelRepo: ArkLevelRepository,
-    json: Json,
     private val arkLevelEntityConverter: ArkLevelEntityConverter,
     private val eventPublisher: ApplicationEventPublisher,
 ) {
-    @OptIn(ExperimentalSerializationApi::class)
-    private val json = Json(from = json) {
-        namingStrategy = null
-    }
     private val log = KotlinLogging.logger { }
     private val github = properties.github
-    private val webClient =
-        WebClient.builder().uriBuilderFactory(
-            DefaultUriBuilderFactory().apply {
-                encodingMode = DefaultUriBuilderFactory.EncodingMode.NONE
-            },
-        )
-            .clientConnector(
-                ReactorClientHttpConnector(
-                    HttpClient.create().proxyWithSystemProperties()
-                        .responseTimeout(Duration.ofSeconds(30)),
-                ),
-            )
-            .build()
 
     /**
      * 游戏数据快照的当前值。null 表示尚未成功抓取过。
@@ -92,7 +65,7 @@ class ArkLevelService(
      * 快照抓取锁。同步任务、每日任务、启动回填和推荐查询共用，
      * 串行化以避免并发重复下载。
      *
-     * 持锁期间会发起网络请求（单请求 30s 超时），未过期的快照读取不取锁。
+     * 持锁期间会发起网络请求，未过期的快照读取不取锁。
      */
     private val dataHolderMutex = Mutex()
 
@@ -111,7 +84,7 @@ class ArkLevelService(
             // 双重检查：并发进入时，先到者已抓取完成则直接复用
             if (cached != null && !refresh && System.nanoTime() - dataHolderLoadedAt < Duration.ofDays(1).toNanos()) return@withLock cached
             try {
-                ArkGameDataHolder.fetch(webClient).also {
+                ArkGameDataHolder.fetch(githubRepo).also {
                     dataHolder = it
                     dataHolderLoadedAt = System.nanoTime()
                 }
@@ -152,7 +125,7 @@ class ArkLevelService(
         try {
             logI { "开始同步地图数据" }
             // 获取地图文件夹最新的 commit, 与缓存的 commit 比较，如果相同则不更新
-            val commit = getGithubCommits().firstOrNull()
+            val commit = githubRepo.getCommits(github.token).firstOrNull()
             checkNotNull(commit) { "获取地图数据最新 commit 失败" }
 
             val stale = workIfStale("level:commit", commit.sha) {
@@ -189,11 +162,11 @@ class ArkLevelService(
 
     private suspend fun fetchTilePosGithubTreesToUpdate(commit: GithubCommit): List<GithubTree> {
         val segments = github.tilePosPath.split("/").filter(String::isNotEmpty)
-        var folder = getGithubTree(commit.sha)
+        var folder = githubRepo.getTrees(github.token, commit.sha)
         for (s in segments) {
             val targetTree = folder.tree.firstOrNull { it.path == s && it.type == "tree" }
                 ?: throw Exception("地图数据获取失败, 未找到文件夹 ${github.tilePosPath}")
-            folder = getGithubTree(targetTree.sha)
+            folder = githubRepo.getTrees(github.token, targetTree.sha)
         }
         // 根据后缀筛选地图文件列表,排除 overview 文件、肉鸽、训练关卡和 Guide? 不知道是啥
         return folder.tree.filter {
@@ -223,9 +196,9 @@ class ArkLevelService(
 
         val semaphore = Semaphore(20)
         suspend fun downloadAndSave(tree: GithubTree) = try {
-            val fileName = URLEncoder.encode(tree.path, StandardCharsets.UTF_8)
+            val fileName = GithubRepository.encode(tree.path)
             val url = "https://raw.githubusercontent.com/${github.repoAndBranch}/${github.tilePosPath}/$fileName"
-            val tilePos = getTextAsEntity<ArkTilePos>(url)
+            val tilePos = githubRepo.getRawJson<ArkTilePos>(url, MAX_LEVEL_BYTES)
             val level = parser.parseLevel(tilePos, tree.sha)
             checkNotNull(level) {
                 "地图数据解析失败, code: ${tilePos.code}, levelId: ${tilePos.levelId}," +
@@ -258,12 +231,12 @@ class ArkLevelService(
     suspend fun updateActivitiesOpenStatus() = log.traceRun("ACTIVITIES-OPEN-STATUS") {
         try {
             logI { "准备更新" }
-            val content = getGithubContent("resource").firstOrNull { it.isFile && "stages.json" == it.name }
+            val content = githubRepo.getContents(github.token, "resource").firstOrNull { it.isFile && "stages.json" == it.name }
             val downloadUrl = checkNotNull(content?.downloadUrl) { "数据不存在" }
 
             val stale = workIfStale("level:stages:sha", content.sha) {
                 logI { "开始下载数据" }
-                val openStages = getTextAsEntity<List<MaaArkStage>>(downloadUrl)
+                val openStages = githubRepo.getRawJson<List<MaaArkStage>>(downloadUrl, MAX_LEVEL_BYTES)
                 val openStageKeys = openStages.map { ArkLevelUtil.getKeyInfoById(it.stageId) }.toSet()
                 val now = LocalDateTime.now()
 
@@ -289,7 +262,7 @@ class ArkLevelService(
     suspend fun updateCrisisV2OpenStatus() = log.traceRun("CRISIS-V2-OPEN-STATUS") {
         logI { "准备更新开放状态" }
         val holder = dataHolder() ?: error("游戏数据快照不可用，无法更新危机合约开放状态")
-        ArkGameDataHolder.updateCrisisV2Info(holder, webClient)
+        ArkGameDataHolder.updateCrisisV2Info(holder, githubRepo)
         val nowTime = LocalDateTime.now()
 
         updateLevelsOfTypeInBatch(ArkLevelType.RUNE) { entity ->
@@ -448,7 +421,8 @@ class ArkLevelService(
 
         try {
             val windowStart = ArkLevelV2Service.liteWindowStart()
-            val boundaryCommit = getGithubCommitsOfPath(windowStart).firstOrNull()
+            val until = windowStart.toInstant(ZoneOffset.UTC).toString()
+            val boundaryCommit = githubRepo.getCommitsOfPath(github.token, github.tilePosPath, until).firstOrNull()
             if (boundaryCommit == null) {
                 logI { "未取到 $windowStart 之前的提交，$pending 行留待下次执行" }
                 return@traceRun UpdatedAtBackfillStat(scanned = pending.toInt())
@@ -507,25 +481,6 @@ class ArkLevelService(
         } while (page.hasNext())
     }
 
-    private suspend fun getGithubCommits() = withContext(Dispatchers.IO) { githubRepo.getCommits(github.token) }
-    private suspend fun getGithubTree(sha: String) = withContext(Dispatchers.IO) { githubRepo.getTrees(github.token, sha) }
-    private suspend fun getGithubContent(path: String) = withContext(Dispatchers.IO) { githubRepo.getContents(github.token, path) }
-
-    /** 地图目录在 [until] 之前（含）的最新一次提交，供 [backfillUpdatedAt] 定位历史 tree。 */
-    private suspend fun getGithubCommitsOfPath(until: LocalDateTime) = withContext(Dispatchers.IO) {
-        githubRepo.getCommitsOfPath(github.token, github.tilePosPath, until.toInstant(ZoneOffset.UTC).toString())
-    }
-
-    /**
-     * Fetch a resource as text, parse as JSON and convert it to entity.
-     *
-     * GithubContents returns responses of `text/html` normally
-     */
-    private suspend inline fun <reified T> getTextAsEntity(uri: String): T {
-        val text = webClient.get().uri(uri).retrieve().awaitString()
-        return json.decodeFromString(text)
-    }
-
     /** 返回是否执行过同步；只有整批完成才推进 SHA，失败项下次重试。 */
     private suspend fun workIfStale(key: String, requiredValue: String, block: suspend () -> Boolean): Boolean {
         val c = redisCache.getCache<String>(key)
@@ -535,6 +490,8 @@ class ArkLevelService(
     }
 
     companion object {
+        private const val MAX_LEVEL_BYTES = 2L * 1024 * 1024
+
         /**
          * 活动名回填的启动节流键。应用频繁重启时避免反复触发全量回填。
          */

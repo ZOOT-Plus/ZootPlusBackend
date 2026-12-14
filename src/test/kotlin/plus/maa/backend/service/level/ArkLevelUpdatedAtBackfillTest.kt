@@ -12,7 +12,6 @@ import org.junit.jupiter.api.Assertions.assertNull
 import org.junit.jupiter.api.Assertions.assertTrue
 import org.junit.jupiter.api.Test
 import org.springframework.context.ApplicationEventPublisher
-import plus.maa.backend.common.serialization.defaultJson
 import plus.maa.backend.common.utils.converter.ArkLevelEntityConverter
 import plus.maa.backend.config.external.MaaCopilotProperties
 import plus.maa.backend.repository.GithubRepository
@@ -44,7 +43,6 @@ class ArkLevelUpdatedAtBackfillTest : TestDbSupport() {
         githubRepo = githubRepo,
         redisCache = mockk<RedisCache>(relaxed = true),
         arkLevelRepo = repository,
-        json = defaultJson,
         arkLevelEntityConverter = ArkLevelEntityConverter(),
         eventPublisher = eventPublisher,
     )
@@ -311,7 +309,6 @@ class ArkLevelUpdatedAtBackfillTest : TestDbSupport() {
         githubRepo = githubRepo,
         redisCache = mockk<RedisCache>(relaxed = true),
         arkLevelRepo = repository,
-        json = defaultJson,
         arkLevelEntityConverter = ArkLevelEntityConverter(),
         eventPublisher = eventPublisher,
     )
