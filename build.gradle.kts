@@ -88,7 +88,6 @@ dependencies {
 
     implementation("org.springframework.boot:spring-boot-starter-web")
     implementation("org.springframework.boot:spring-boot-starter-security")
-    implementation("org.springframework.boot:spring-boot-starter-data-redis")
     implementation("org.springframework.boot:spring-boot-starter-validation")
 
     implementation("org.springdoc:springdoc-openapi-starter-webmvc-scalar:3.2.1")
@@ -122,6 +121,7 @@ dependencies {
 
     implementation("org.freemarker:freemarker:2.3.35")
     implementation("com.github.ben-manes.caffeine:caffeine:3.3.1")
+    implementation("io.valkey:valkey-java:5.5.0")
     implementation("com.networknt:json-schema-validator:3.0.9")
 
     testImplementation(kotlin("test"))

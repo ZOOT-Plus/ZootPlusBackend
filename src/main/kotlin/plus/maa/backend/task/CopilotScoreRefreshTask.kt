@@ -45,10 +45,8 @@ class CopilotScoreRefreshTask(
     /** 按近期评分变动次数选取前 100 份作业，不按总评分排序。 */
     @Scheduled(cron = "0 0 8-20/3 * * ?", zone = "Asia/Shanghai")
     fun refreshTop100HotScores() {
-        val copilotIds = redisCache.getZSetReverse("rate:hot:copilotIds", 0, 99)?.map {
-            it.toLong()
-        }
-        if (copilotIds.isNullOrEmpty()) {
+        val copilotIds = redisCache.getZSetReverse("rate:hot:copilotIds", 0, 99).map(String::toLong)
+        if (copilotIds.isEmpty()) {
             return
         }
 

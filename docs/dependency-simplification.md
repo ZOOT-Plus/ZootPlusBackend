@@ -5,9 +5,10 @@
 ## 当前进度
 
 - **已完成：依赖清理和出站 HTTP。** 已移除 MapStruct、pinyin4j、jdbi3-spring、Jackson 2 数据绑定、AspectJ 织入和 WebFlux。出站请求共用 JDK `HttpClient`，保留系统代理、30 秒读空闲超时和最多 20 个并发地图下载。
-- **已完成：分页、工具和进程内缓存。** 分页使用 Kotlin 类型，关卡缓存直接使用 Caffeine。Spring Data Commons 仍由 Spring Data Redis 引入。
+- **已完成：分页、工具和进程内缓存。** 分页使用 Kotlin 类型，关卡缓存直接使用 Caffeine。
 - **已完成：作业备份。** 改用 GitHub REST，移除 JGit、SSH Agent 和 Bouncy Castle。
-- **下一步：评估共享状态。** 随后处理错误契约、认证与文档生成。
+- **已完成：共享状态。** 保留 Valkey，使用阻塞式 `valkey-java` 连接池，移除 Spring Data Redis、Spring Data Commons、Lettuce 和 Netty。
+- **下一步：错误契约。** 先用 MockMvc 固定现有响应，再处理 Hutool、认证与文档生成。
 
 ### 仍需保留的行为
 
@@ -23,6 +24,7 @@
 - `level_keyword` 未命中时，`CopilotService.queriesCopilot` 用 `document` 筛选 `stage_name`。未传 `document` 会丢失关卡筛选。需决定返回空页还是按原关卡词查询。
 - 客户端中断下载关卡列表时，是否降低 `AsyncRequestNotUsableException` 的日志级别？
 - 删除或转私有时最多扫描三遍 Redis 键空间。按实际键数测量写请求延迟后再决定是否调整。
+- **限流另议。** 原 `@AccessLimit` 没有接口使用，移除后应用层仍无通用请求限流。验证码重发按邮箱冷却，校验原密码的改密操作间隔至少 10 分钟；浏览去重不限制请求。先核对 CDN 和 nginx 的实际规则，再评估登录失败及验证码错误尝试的次数限制。
 
 ## 作业备份：GitHub Git 数据 REST 接口
 
@@ -50,7 +52,7 @@
 
 [UNLOGGED 表](https://www.postgresql.org/docs/18/sql-createtable.html)不是内存表。异常停机后会被清空，不复制到备用节点，仍需主动处理过期、清理、VACUUM 和连接池压力。只有确认 Valkey 可整体下线、可接受相应丢失语义且实测有收益时，才考虑新增持久化结构。
 
-若只换客户端，先比较现有 Lettuce 和阻塞式 [valkey-java](https://valkey.io/clients/)。[GLIDE Java](https://github.com/valkey-io/valkey-glide/tree/main/java) 依赖原生库，需要在目标容器上验证架构、musl 兼容性、RSS 和延迟。
+当前调用均为同步操作，直接使用 Lettuce 仍需 Netty。[valkey-java](https://valkey.io/clients/) 连接单机实例，沿用 `spring.data.redis` 下的 `host`、`port`、`username`、`password`、`database` 和 `ssl.enabled`。设置 `url` 时从 `redis://` 或 `rediss://` 地址读取主机、端口、凭据和库号。连接池最多 8 个连接，`connect-timeout` 和 `timeout` 默认均为 2 秒，后者也限制等待连接的时间。
 
 ## 错误契约与 Hutool
 

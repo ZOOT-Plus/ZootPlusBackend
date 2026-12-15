@@ -17,7 +17,7 @@ services:
     image: ghcr.io/zoot-plus/zootplusbackend:latest
     container_name: maa-backend
     environment:
-      - SPRING_DATA_REDIS_URI=redis://redis/1
+      - SPRING_DATA_REDIS_URL=redis://redis/1
     ports:
       - "8848:8848"
     restart: always

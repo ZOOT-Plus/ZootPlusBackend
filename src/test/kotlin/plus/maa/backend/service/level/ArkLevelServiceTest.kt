@@ -6,11 +6,11 @@ import io.mockk.every
 import io.mockk.mockk
 import io.mockk.spyk
 import io.mockk.verify
+import io.valkey.params.SetParams
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.test.runTest
 import org.junit.jupiter.api.Test
 import org.springframework.context.ApplicationEventPublisher
-import org.springframework.data.redis.core.ValueOperations
 import plus.maa.backend.common.utils.converter.ArkLevelEntityConverter
 import plus.maa.backend.config.external.MaaCopilotProperties
 import plus.maa.backend.repository.GithubRepository
@@ -32,11 +32,16 @@ class ArkLevelServiceTest : TestDbSupport() {
     private val github = mockk<GithubRepository>()
     private val events = mockk<ApplicationEventPublisher>(relaxed = true)
     private val stored = mutableMapOf<String, String>()
-    private val values = mockk<ValueOperations<String, String>>().also { ops ->
-        every { ops[any()] } answers { stored[firstArg()] }
-        every { ops.set(any(), any()) } answers { stored[firstArg()] = secondArg() }
-    }
-    private val cache = RedisCache(60, mockk { every { opsForValue() } returns values })
+    private val cache = RedisCache(
+        60,
+        mockk {
+            every { this@mockk.get(any()) } answers { stored[firstArg()] }
+            every { set(any(), any(), SetParams()) } answers {
+                stored[firstArg()] = secondArg()
+                "OK"
+            }
+        },
+    )
     private val service = serviceWith(levels)
 
     private fun serviceWith(repository: ArkLevelRepository) = ArkLevelService(
@@ -84,7 +89,7 @@ class ArkLevelServiceTest : TestDbSupport() {
         service.syncLevelData()
 
         assertEquals("new-sha", levels.findByStageId("camp_02")?.sha)
-        assertEquals("root", cache.getCache<String>("level:commit"))
+        assertEquals("\"root\"", stored["level:commit"])
         coVerify(exactly = 1) { github.getTrees(any(), "root") }
     }
 

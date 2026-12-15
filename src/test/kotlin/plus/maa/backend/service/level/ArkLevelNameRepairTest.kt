@@ -18,7 +18,6 @@ import plus.maa.backend.repository.entity.gamedata.ArkStage
 import plus.maa.backend.repository.ktorm.ArkLevelRepository
 import kotlin.time.Duration.Companion.hours
 
-@OptIn(RedisCache.RedisCacheInternalApi::class)
 class ArkLevelNameRepairTest : TestDbSupport() {
     private val repository = ArkLevelRepository(jdbi)
     private val redisCache = mockk<RedisCache>(relaxed = true)
@@ -83,7 +82,7 @@ class ArkLevelNameRepairTest : TestDbSupport() {
         val repo = mockk<ArkLevelRepository> {
             every { countBlankCatTwoByCatOne(any()) } returns 0
         }
-        every { redisCache.setCacheStringIfAbsent("level:name-repair:last-run", any(), 24.hours) } returnsMany listOf(true, false, true)
+        every { redisCache.setCacheString("level:name-repair:last-run", any(), 24.hours, true) } returnsMany listOf(true, false, true)
         val service = serviceWith(repo)
 
         for (calls in listOf(1, 1, 2)) {
@@ -97,7 +96,7 @@ class ArkLevelNameRepairTest : TestDbSupport() {
         val repo = mockk<ArkLevelRepository> {
             every { countBlankCatTwoByCatOne(any()) } returns 0
         }
-        every { redisCache.setCacheStringIfAbsent(any(), any(), any()) } throws IllegalStateException("offline")
+        every { redisCache.setCacheString(any(), any(), any(), true) } throws IllegalStateException("offline")
         val proceeding = serviceWith(repo)
 
         val stat = proceeding.repairMissingActivityNames(LevelNameRepairSource.STARTUP)
