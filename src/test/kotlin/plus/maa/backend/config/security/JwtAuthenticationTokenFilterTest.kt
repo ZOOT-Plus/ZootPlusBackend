@@ -1,38 +1,33 @@
 package plus.maa.backend.config.security
 
-import io.mockk.every
-import io.mockk.spyk
-import jakarta.servlet.FilterChain
-import jakarta.servlet.http.HttpServletRequest
-import jakarta.servlet.http.HttpServletResponse
 import org.junit.jupiter.api.Test
+import org.springframework.mock.web.MockFilterChain
+import org.springframework.mock.web.MockHttpServletRequest
+import org.springframework.mock.web.MockHttpServletResponse
 import org.springframework.security.core.context.SecurityContextHolder
 import plus.maa.backend.config.external.Jwt
 import plus.maa.backend.config.external.MaaCopilotProperties
 import plus.maa.backend.service.jwt.JwtService
+import kotlin.test.assertEquals
+import kotlin.test.assertSame
 
 class JwtAuthenticationTokenFilterTest {
     @Test
-    fun testValidToken() {
-        val properties = MaaCopilotProperties()
-        val jwtSettings = Jwt()
-        jwtSettings.secret = "whatever you want"
-        jwtSettings.expire = 86400
-        properties.jwt = jwtSettings
+    fun validBearerTokenAuthenticatesTheSubjectAndContinuesTheChain() {
+        val properties = MaaCopilotProperties(jwt = Jwt(secret = "test-secret"))
+        val service = JwtService(properties)
+        val token = service.issueAuthToken("42", null, emptyList())
+        val helper = AuthenticationHelper()
+        val filter = JwtAuthenticationTokenFilter(helper, properties, service)
+        val request = MockHttpServletRequest().apply { addHeader(properties.jwt.header, "Bearer ${token.value}") }
+        val chain = MockFilterChain()
 
-        val jwtService = JwtService(properties)
-        val userId = "some user id"
-        val authToken = jwtService.issueAuthToken(userId, null, ArrayList())
-        val jwt = authToken.value
-
-        val filter = JwtAuthenticationTokenFilter(AuthenticationHelper(), properties, jwtService)
-        val request = spyk<HttpServletRequest>()
-        every { request.getHeader(properties.jwt.header) } returns "Bearer $jwt"
-        val filterChain = spyk<FilterChain>()
         try {
-            filter.doFilter(request, spyk<HttpServletResponse>(), filterChain)
-        } catch (ignored: Exception) {
+            filter.doFilter(request, MockHttpServletResponse(), chain)
+            assertEquals("42", helper.requireUserId())
+            assertSame(request, chain.request)
+        } finally {
+            SecurityContextHolder.clearContext()
         }
-        requireNotNull(SecurityContextHolder.getContext().authentication)
     }
 }

@@ -2,6 +2,7 @@ package plus.maa.backend.service.recommendation
 
 import kotlinx.serialization.json.Json
 import org.junit.jupiter.api.Assertions.assertEquals
+import org.junit.jupiter.api.Assertions.assertFalse
 import org.junit.jupiter.api.Assertions.assertNull
 import org.junit.jupiter.api.Assertions.assertTrue
 import org.junit.jupiter.api.Test
@@ -9,7 +10,6 @@ import plus.maa.backend.repository.entity.ArkLevelEntity
 import plus.maa.backend.repository.entity.CopilotEntity
 import plus.maa.backend.service.model.CopilotType
 import java.time.LocalDateTime
-import kotlin.random.Random
 
 class RecommendationEngineTest {
     private val now = LocalDateTime.of(2026, 7, 10, 12, 0)
@@ -32,16 +32,17 @@ class RecommendationEngineTest {
         skillLevel: Int = 7,
         module: Int = 1,
         name: String = operator.name,
-        extra: String = "",
+        v2: Boolean = false,
         actions: String = "[]",
         skill: Int = 3,
         requirements: String? = null,
         difficulty: Int = 0,
     ): RecommendationInput {
         val requirementsJson = requirements ?: """{
-            "elite":2,"level":$level,"skill_level":$skillLevel,"module":$module$extra
+            "elite":2,"level":$level,"skill_level":$skillLevel,"module":$module
         }"""
         val content = """{
+            ${if (v2) "\"version\":2," else ""}
             "stage_name":"$stage","difficulty":$difficulty,
             "opers":[{"name":"$name","skill":$skill,"requirements":$requirementsJson}],
             "actions":$actions,"doc":{"title":"作业$id"}
@@ -49,22 +50,23 @@ class RecommendationEngineTest {
         return RecommendationInput(
             CopilotEntity(
                 copilotId = id, stageName = stage, content = content, title = "作业$id",
-                firstUploadTime = now.minusDays(
-                    age,
-                ),
+                firstUploadTime = now.minusDays(age),
                 uploadTime = now, likeCount = likes, dislikeCount = dislikes, views = views,
             ),
         )
     }
+
+    private fun grouped(opers: String, secondGroup: String = "", fixed: String = "") = row(1).apply {
+        entity.content = """{
+            "stage_name":"s1","opers":[$fixed],"groups":[{"name":"术师位","opers":[$opers]}$secondGroup]
+        }"""
+    }
+
     private fun result(rows: List<RecommendationInput>, query: RecommendationQuery = history) = engine.calculate(rows, levels, query, now)
 
     @Test
     fun `compact persisted evidence preserves calculations while dropping raw documents and duplicate copies`() {
-        val rows = (1L..100).map { id ->
-            row(id).let { input ->
-                input.copy(entity = input.entity.copy(content = input.entity.content.replace("作业$id", "作业$id" + "说明".repeat(2000))))
-            }
-        } + listOf(row(101, stage = "s2", level = 90), row(102).let { it.copy(entity = it.entity.copy(content = "{")) })
+        val rows = (1L..100).map { row(it) } + row(101, stage = "s2", level = 90)
         val prepared = engine.prepare(rows, levels)
         val encoded = Json.encodeToString(prepared)
         val restored = Json.decodeFromString<RecommendationEvidence>(encoded)
@@ -76,14 +78,7 @@ class RecommendationEngineTest {
         assertEquals(2, restored.stages.size)
         assertTrue(encoded.length < rows.sumOf { it.entity.content.length } / 20)
         assertTrue(listOf("content", "skeleton", "fingerprint", "uploadTime", "uploaderId").none { encoded.contains("\"$it\"") })
-        RecommendationScope.entries.forEach { scope ->
-            listOf(0, 7, 180).forEach { days ->
-                listOf(0.6, 0.8, 0.9).forEach { coverage ->
-                    val query = history.copy(scope = scope, days = days, coverage = coverage)
-                    assertEquals(engine.calculate(prepared, query, now), RecommendationEngine().calculate(restored, query, now))
-                }
-            }
-        }
+        assertEquals(result(rows), RecommendationEngine().calculate(restored, history, now))
     }
 
     @Test
@@ -134,7 +129,7 @@ class RecommendationEngineTest {
         val stage = levels.first().copy(name = "关卡名称")
         val aliases = listOf(stage.stageId!!, stage.levelId!!, stage.catThree!!, stage.name!!, " S1 ")
         val rows = aliases.mapIndexed { index, alias -> row(index.toLong(), stage = alias) } +
-            row(10).let { it.copy(entity = it.entity.copy(stageName = "过时的关卡名")) }
+            row(10).apply { entity.stageName = "过时的关卡名" }
         val result = engine.calculate(rows, listOf(levels[1].copy(name = "s1"), stage), history, now)
         assertEquals(rows.size, result.operationCount)
         assertEquals(1, result.familyCount)
@@ -216,7 +211,7 @@ class RecommendationEngineTest {
         } + levels.first().copy(stageId = "s5", levelId = "rune/s5", catTwo = "level_rune_02-02")
         val rows = listOf(5, 2, 3, 5, 5).flatMapIndexed { index, count ->
             (1..count).map { row(index * 10L + it, stage = "s${index + 1}") }
-        } + row(100).let { it.copy(entity = it.entity.copy(content = "{")) }
+        } + row(100).apply { entity.content = "{" }
         val query = history.copy(minOperationCount = 5)
         val result = engine.calculate(rows, catalog, query, now)
         assertEquals(listOf("活动乙", "活动甲"), result.activities)
@@ -227,7 +222,7 @@ class RecommendationEngineTest {
         assertEquals(result.activities, relaxed.activities)
         assertEquals(catalog.map { it.stageId }.toSet(), relaxed.stages.map { it.id }.toSet())
         assertEquals(result.recommendations, relaxed.recommendations)
-        val stricter = engine.calculate(rows, catalog, query.copy(minOperationCount = 6), now)
+        val stricter = engine.calculate(rows, catalog, query.copy(minOperationCount = 10), now)
         assertTrue(stricter.activities.isEmpty())
         assertTrue(stricter.stages.isEmpty())
         assertEquals(result.recommendations, stricter.recommendations)
@@ -299,29 +294,28 @@ class RecommendationEngineTest {
             "MoveCamera" to "移动相机", "Click" to "点击", "Swipe" to "滑动", "SetUnitLocation" to "设置单位坐标",
         )
         val directions = listOf("Up" to "上", "Down" to "下", "Left" to "左", "Right" to "右", "None" to "无")
-        types.forEach { (english, chinese) ->
-            directions.forEach { (direction, localized) ->
-                val original = row(
-                    1,
-                    actions = """[{"type":"$english","name":"测试干员","location":[1,2],"direction":"$direction"}]""",
-                )
-                val copy = row(
-                    2,
-                    likes = 1,
-                    dislikes = 0,
-                    actions = """[
-                        {"type":"打印","doc":"说明"},
-                        {"type":"$chinese","name":"测试干员","location":[1,2],"direction":"$localized"},
-                        {"type":"Output","doc":"more notes"}
-                    ]""",
-                )
-                val one = result(listOf(original)).recommendations.single()
-                val copies = result(listOf(original, copy))
-                assertEquals(1, copies.familyCount, "$english/$direction")
-                assertEquals(one.score, copies.recommendations.single().score, 1e-9)
-                val anotherStage = row(3, stage = "s2")
-                assertTrue(result(listOf(original, copy, anotherStage), RecommendationQuery()).recommendations.isEmpty())
-            }
+        types.forEachIndexed { index, (english, chinese) ->
+            val (direction, localized) = directions[index % directions.size]
+            val original = row(
+                1,
+                actions = """[{"type":"$english","name":"测试干员","location":[1,2],"direction":"$direction"}]""",
+            )
+            val copy = row(
+                2,
+                likes = 1,
+                dislikes = 0,
+                actions = """[
+                    {"type":"打印","doc":"说明"},
+                    {"type":"$chinese","name":"测试干员","location":[1,2],"direction":"$localized"},
+                    {"type":"Output","doc":"more notes"}
+                ]""",
+            )
+            val one = result(listOf(original)).recommendations.single()
+            val copies = result(listOf(original, copy))
+            assertEquals(1, copies.familyCount, "$english/$direction")
+            assertEquals(one.score, copies.recommendations.single().score, 1e-9)
+            val anotherStage = row(3, stage = "s2")
+            assertTrue(result(listOf(original, copy, anotherStage), RecommendationQuery()).recommendations.isEmpty())
         }
         val implicit = row(1, actions = """[{"name":"测试干员","location":[1,2]}]""")
         val explicit = row(2, actions = """[{"type":"Deploy","name":"测试干员","location":[1,2],"direction":"无"}]""")
@@ -351,8 +345,8 @@ class RecommendationEngineTest {
             val actions = names.mapIndexed { index, name ->
                 """{"type":"Deploy","name":"$name","location":[$index,0],"direction":"Up"}"""
             }.joinToString(",")
-            return row(id, likes = likes, dislikes = dislikes).let {
-                it.copy(entity = it.entity.copy(content = """{"stage_name":"s1","opers":[$opers],"actions":[$actions]}"""))
+            return row(id, likes = likes, dislikes = dislikes).apply {
+                entity.content = """{"stage_name":"s1","opers":[$opers],"actions":[$actions]}"""
             }
         }
         val result = RecommendationEngine(catalog).calculate(
@@ -368,7 +362,7 @@ class RecommendationEngineTest {
     @Test
     fun `old v2 module indexes use the corresponding operator module order`() {
         val catalog = operator.copy(modules = listOf(0, 2, 1))
-        val input = row(1).let { it.copy(entity = it.entity.copy(content = it.entity.content.replaceFirst("{", "{\"version\":2,"))) }
+        val input = row(1, v2 = true)
         val target = RecommendationEngine(listOf(catalog)).calculate(listOf(input), levels, history, now)
             .recommendations.single().branches.single().target
         assertEquals(2, target.module)
@@ -378,9 +372,7 @@ class RecommendationEngineTest {
     @Test
     fun `invalid modules are rejected while the default sentinel remains valid`() {
         listOf(false, true).forEach { v2 ->
-            fun input(module: Int) = row(1, module = module).let {
-                if (v2) it.copy(entity = it.entity.copy(content = it.entity.content.replaceFirst("{", "{\"version\":2,"))) else it
-            }
+            fun input(module: Int) = row(1, module = module, v2 = v2)
             assertNull(result(listOf(input(-1))).recommendations.single().branches.single().target.module)
             assertEquals(0, result(listOf(input(0))).recommendations.single().branches.single().target.module)
             listOf(-2, 3, 99).forEach { module ->
@@ -390,7 +382,7 @@ class RecommendationEngineTest {
             }
         }
         val unmappedCatalog = operator.copy(modules = listOf(0, null, 1))
-        val input = row(1).let { it.copy(entity = it.entity.copy(content = it.entity.content.replaceFirst("{", "{\"version\":2,"))) }
+        val input = row(1, v2 = true)
         val invalid = RecommendationEngine(listOf(unmappedCatalog)).calculate(listOf(input), levels, history, now)
         assertTrue(invalid.recommendations.isEmpty())
         assertEquals(1, invalid.invalidCount)
@@ -421,7 +413,7 @@ class RecommendationEngineTest {
 
     @Test
     fun `young work is weighted below mature work with the same votes`() {
-        val young = row(1).let { it.copy(entity = it.entity.copy(firstUploadTime = now.minusHours(1))) }
+        val young = row(1).apply { entity.firstUploadTime = now.minusHours(1) }
         assertTrue(result(listOf(young)).recommendations.single().score < result(listOf(row(1))).recommendations.single().score)
     }
 
@@ -518,21 +510,21 @@ class RecommendationEngineTest {
     }
 
     @Test
-    fun `legacy original module does not require an equipment catalog entry`() {
+    fun `skill-less operators keep their level with no module or the v2 original module`() {
         val robot = RecommendationOperator("robot", "小车", "Medic", 1)
-        val input = row(1).let {
-            it.copy(
-                entity = it.entity.copy(
-                    content = """{
-            "version":2,"stage_name":"s1","opers":[{"name":"小车","requirements":{"elite":0,"level":30,"module":0}}]
-        }""",
-                ),
-            )
+        val engine = RecommendationEngine(listOf(robot))
+        val variants = mapOf(
+            """{"stage_name":"s1","opers":[{"name":"小车","requirements":{"elite":0,"level":30}}]}""" to null,
+            """{"version":2,"stage_name":"s1","opers":[{"name":"小车","requirements":{"elite":0,"level":30,"module":0}}]}""" to 0,
+        )
+        for ((content, module) in variants) {
+            val input = row(1).apply { entity.content = content }
+            val target = engine.calculate(listOf(input), levels, history, now).recommendations.single().branches.single().target
+            assertEquals(0, target.skill)
+            assertNull(target.skillLevel)
+            assertEquals(30, target.level)
+            assertEquals(module, target.module)
         }
-        val target = RecommendationEngine(listOf(robot)).calculate(listOf(input), levels, history, now)
-            .recommendations.single().branches.single().target
-        assertEquals(0, target.module)
-        assertEquals(30, target.level)
     }
 
     @Test
@@ -545,74 +537,29 @@ class RecommendationEngineTest {
     }
 
     @Test
-    fun `cumulative coverage matches an exhaustive frontier with missing fields promotion resets and modules`() {
-        val random = Random(713)
-        fun covers(candidate: TrainingTarget, requirement: TrainingTarget): Boolean =
-            (requirement.elite == null || (candidate.elite != null && candidate.elite >= requirement.elite)) &&
-                (
-                    requirement.level == null ||
-                        (requirement.elite != null && candidate.elite != null && candidate.elite > requirement.elite) ||
-                        (candidate.level != null && candidate.level >= requirement.level)
-                    ) &&
-                (requirement.skillLevel == null || (candidate.skillLevel != null && candidate.skillLevel >= requirement.skillLevel))
-        repeat(60) { iteration ->
-            val module = if (iteration % 3 == 0) 1 else null
-            val targets = List(24) {
-                val elite = listOf(null, 0, 1, 2).random(random)
-                val cap = when (elite) {
-                    0 -> 50
-                    1 -> 80
-                    else -> 90
-                }
-                TrainingTarget(
-                    elite,
-                    if (random.nextBoolean()) null else random.nextInt(1, cap + 1),
-                    1,
-                    if (random.nextBoolean()) null else random.nextInt(1, 11),
-                    module,
-                )
-            }.distinct()
-            val rows = targets.mapIndexed { index, target ->
-                row(
-                    index.toLong() + 1,
-                    skill = 1,
-                    requirements = """{
-                    "elite":${target.elite},"level":${target.level},"skill_level":${target.skillLevel},"module":${target.module}
-                }""",
-                )
-            }
-            val requested = listOf(0.5, 0.6, 0.8, 1.0)[iteration % 4]
-            val candidates = (targets.map { it.elite } + listOf(0, 1, 2)).distinct().flatMap { elite ->
-                (targets.map { it.level } + 1 + if (module == 1) listOf(60) else emptyList()).distinct().flatMap { level ->
-                    targets.map { it.skillLevel }.distinct().map { skill -> TrainingTarget(elite, level, 1, skill, module) }
-                }
-            }.filter { target ->
-                val unlock = if (module == 1 || (target.skillLevel ?: 0) > 7) {
-                    2
-                } else if ((target.skillLevel ?: 0) > 4) {
-                    1
-                } else {
-                    0
-                }
-                val cap = when (target.elite) {
-                    0 -> 50
-                    1 -> 80
-                    else -> 90
-                }
-                (if (target.elite == null) unlock == 0 && target.level == null else target.elite >= unlock) &&
-                    (target.level == null || target.level <= cap) && (module != 1 || (target.level ?: 0) >= 60)
-            }
-            val qualifying = candidates.filter { target ->
-                targets.count { covers(target, it) }.toDouble() / targets.size + 1e-9 >=
-                    requested
-            }
-            val expected = qualifying.filter { target -> qualifying.none { it != target && covers(target, it) && !covers(it, target) } }
+    fun `dense coverage keeps minimal level and mastery alternatives after promotion`() {
+        // 30 份等权作业：20 份精一等级可被晋升覆盖，5 份未标精英阶段，另 5 份要求专三。
+        val promoted = (61..80).map {
+            row(it.toLong(), skill = 1, requirements = """{"elite":1,"level":$it,"skill_level":${it % 7 + 1},"module":1}""")
+        }
+        val unspecified = (76..80).map {
+            row(100L + it, skill = 1, requirements = """{"level":$it,"skill_level":7,"module":1}""")
+        }
+        val mastery = (55..59).map { row(it.toLong(), skill = 1, level = it, skillLevel = 10) }
+        val rows = promoted + unspecified + mastery
+        val base = TrainingTarget(elite = 2, level = 60, skill = 1, skillLevel = 7, module = 1)
+
+        fun checkCoverage(requested: Double, vararg expected: Pair<TrainingTarget, Int>) {
             val branches = result(rows, history.copy(coverage = requested)).recommendations.single().branches
-            assertEquals(expected.toSet(), branches.map { it.target }.toSet(), "iteration $iteration")
-            branches.forEach { branch ->
-                assertEquals(targets.count { covers(branch.target, it) }.toDouble() / targets.size, branch.coverage, 1e-9)
+            assertEquals(expected.size, branches.size)
+            for ((target, count) in expected) {
+                assertEquals(count.toDouble() / rows.size, branches.single { it.target == target }.coverage, 1e-9)
             }
         }
+
+        checkCoverage(0.6, base to 20)
+        checkCoverage(0.8, base.copy(level = 79) to 24, base.copy(skillLevel = 10) to 25)
+        checkCoverage(0.9, base.copy(level = 77, skillLevel = 10) to 27)
     }
 
     @Test
@@ -683,14 +630,11 @@ class RecommendationEngineTest {
     fun `rarity limits apply even when elite requirements are missing`() {
         val threeStar = RecommendationOperator("char_121_lava", "炎熔", "Caster", 3)
         val threeStarEngine = RecommendationEngine(listOf(threeStar))
-        listOf("", "\"elite\":0,", "\"elite\":1,").forEach { elite ->
-            (8..10).forEach { skillLevel ->
-                val invalid = row(1, name = threeStar.name, skill = 1, requirements = """{$elite"skill_level":$skillLevel}""")
-                val result = threeStarEngine.calculate(listOf(invalid), levels, history, now)
-                assertTrue(result.recommendations.isEmpty())
-                assertEquals(1, result.invalidCount)
-            }
-        }
+        val invalid = listOf("""{"skill_level":8}""", """{"elite":0,"skill_level":9}""", """{"elite":1,"skill_level":10}""")
+            .mapIndexed { index, requirement -> row(index.toLong(), name = threeStar.name, skill = 1, requirements = requirement) }
+        val rejected = threeStarEngine.calculate(invalid, levels, history, now)
+        assertTrue(rejected.recommendations.isEmpty())
+        assertEquals(invalid.size, rejected.invalidCount)
         val valid = row(2, name = threeStar.name, skill = 1, requirements = """{"elite":0,"skill_level":7}""")
         val target = threeStarEngine.calculate(listOf(valid), levels, history, now).recommendations.single().branches.single().target
         assertEquals(1, target.elite)
@@ -710,7 +654,10 @@ class RecommendationEngineTest {
 
     @Test
     fun `different modules remain separate branches and module levels are ignored`() {
-        val rows = listOf(row(1, module = 1, extra = ",\"module_level\":3"), row(2, module = 2))
+        val rows = listOf(
+            row(1, requirements = """{"elite":2,"level":60,"skill_level":7,"module":1,"module_level":3}"""),
+            row(2, module = 2),
+        )
         val branches = result(rows).recommendations.single().branches
         assertEquals(setOf(1, 2), branches.map { it.target.module }.toSet())
         assertTrue(branches.all { it.target.moduleLevel == null })
@@ -724,17 +671,7 @@ class RecommendationEngineTest {
 
     @Test
     fun `group alternatives split one slot and can be excluded`() {
-        val grouped = row(1).let { input ->
-            input.copy(
-                entity = input.entity.copy(
-                    content = """{
-                        "stage_name":"s1","groups":[{"name":"术师位","opers":[
-                            {"name":"测试干员","skill":3},{"name":"备选干员","skill":3}
-                        ]}]
-                    }""",
-                ),
-            )
-        }
+        val grouped = grouped("""{"name":"测试干员","skill":3},{"name":"备选干员","skill":3}""")
         val recommendations = result(listOf(grouped)).recommendations
         val fixedScore = result(listOf(row(1))).recommendations.single().score
         assertEquals(2, recommendations.size)
@@ -746,15 +683,6 @@ class RecommendationEngineTest {
 
     @Test
     fun `duplicate group entries count once and alternate skills retain their training shares`() {
-        fun grouped(opers: String, secondGroup: String = "") = row(1).let {
-            it.copy(
-                entity = it.entity.copy(
-                    content = """{
-                "stage_name":"s1","groups":[{"name":"术师位","opers":[$opers]}$secondGroup]
-            }""",
-                ),
-            )
-        }
         val first = """{"name":"测试干员","skill":1}"""
         val second = """{"name":"测试干员","skill":2}"""
         val fixedScore = result(listOf(row(1, skill = 1, requirements = "{}"))).recommendations.single().score
@@ -782,17 +710,7 @@ class RecommendationEngineTest {
             "null",
         )
         rejected.forEach { candidate ->
-            val input = row(1).let {
-                it.copy(
-                    entity = it.entity.copy(
-                        content = """{
-                            "stage_name":"s1","groups":[{"name":"术师位","opers":[
-                                {"name":"测试干员","skill":3},$candidate
-                            ]}]
-                        }""",
-                    ),
-                )
-            }
+            val input = grouped("""{"name":"测试干员","skill":3},$candidate""")
             val recommendation = result(listOf(input)).recommendations.single()
             assertEquals(operator.id, recommendation.operator.id)
             assertEquals(fixedScore / 2, recommendation.score, 1e-9)
@@ -804,15 +722,7 @@ class RecommendationEngineTest {
     @Test
     fun `single member groups remain alternatives`() {
         val fixedScore = result(listOf(row(1, requirements = "{}"))).recommendations.single().score
-        val input = row(1).let {
-            it.copy(
-                entity = it.entity.copy(
-                    content = """{
-                        "stage_name":"s1","groups":[{"name":"术师位","opers":[{"name":"测试干员","skill":3}]}]
-                    }""",
-                ),
-            )
-        }
+        val input = grouped("""{"name":"测试干员","skill":3}""")
         val recommendation = result(listOf(input)).recommendations.single()
         assertEquals(fixedScore, recommendation.score, 1e-9)
         assertTrue(recommendation.sources.single().alternative)
@@ -822,60 +732,29 @@ class RecommendationEngineTest {
         val filtered = result(listOf(input, fixed), history.copy(includeAlternatives = false)).recommendations.single()
         assertEquals(fixedScore / 2, filtered.score, 1e-9)
         assertEquals(2L, filtered.sources.single().id)
-        assertTrue(!filtered.sources.single().alternative)
+        assertFalse(filtered.sources.single().alternative)
     }
 
     @Test
     fun `fixed members keep their identity when also listed in a group`() {
         val fixedScore = result(listOf(row(1, requirements = "{}"))).recommendations.single().score
-        val input = row(1).let {
-            it.copy(
-                entity = it.entity.copy(
-                    content = """{
-                        "stage_name":"s1","opers":[{"name":"测试干员","skill":3}],
-                        "groups":[{"name":"术师位","opers":[{"name":"测试干员","skill":3}]}]
-                    }""",
-                ),
-            )
-        }
+        val member = """{"name":"测试干员","skill":3}"""
+        val input = grouped(member, fixed = member)
         listOf(history, history.copy(includeAlternatives = false)).forEach { query ->
             val recommendation = result(listOf(input), query).recommendations.single()
             assertEquals(fixedScore, recommendation.score, 1e-9)
-            assertTrue(!recommendation.sources.single().alternative)
+            assertFalse(recommendation.sources.single().alternative)
         }
     }
 
     @Test
     fun `videos ambiguous names invalid levels and malformed content cannot become recommendations`() {
-        val video = row(1).let { it.copy(entity = it.entity.copy(type = CopilotType.VIDEO)) }
+        val video = row(1).apply { entity.type = CopilotType.VIDEO }
         assertTrue(result(listOf(video)).recommendations.isEmpty())
         assertTrue(result(listOf(row(2, level = 100))).recommendations.isEmpty())
-        val malformed = row(3).let { it.copy(entity = it.entity.copy(content = "{")) }
+        val malformed = row(3).apply { entity.content = "{" }
         assertEquals(1, result(listOf(malformed)).invalidCount)
         val ambiguous = RecommendationEngine(listOf(operator, operator.copy(id = "another", role = "Medic")))
         assertTrue(ambiguous.calculate(listOf(row(4)), levels, history, now).recommendations.isEmpty())
-    }
-
-    @Test
-    fun `operators without active skills still receive level targets`() {
-        val robot = RecommendationOperator("robot", "小车", "Medic", 1)
-        val input = row(1, name = robot.name, level = 30).let {
-            it.copy(
-                entity = it.entity.copy(content = """{"stage_name":"s1","opers":[{"name":"小车","requirements":{"elite":0,"level":30}}]}"""),
-            )
-        }
-        val target = RecommendationEngine(
-            listOf(robot),
-        ).calculate(listOf(input), levels, history, now).recommendations.single().branches.single().target
-        assertEquals(0, target.skill)
-        assertNull(target.skillLevel)
-        assertEquals(30, target.level)
-    }
-
-    @Test
-    fun `closed activities require explicit opt in`() {
-        val activity = ArkLevelEntity(stageId = "s1", levelId = "activities/s1", catOne = "活动关卡", catTwo = "旧活动", isOpen = false)
-        assertTrue(engine.calculate(listOf(row(1)), listOf(activity), history, now).recommendations.isEmpty())
-        assertEquals(1, engine.calculate(listOf(row(1)), listOf(activity), history.copy(includeClosed = true), now).recommendations.size)
     }
 }

@@ -58,22 +58,23 @@ class OperatorRecommendationControllerTest {
     }
 
     @Test
-    fun `minimum operation count binds and invalid counts are rejected`() {
-        mvc.perform(get("/copilot/recommendations").param("minOperationCount", "10"))
-            .andExpect(status().isOk)
-        verify { recommendations.recommend(RecommendationQuery(minOperationCount = 10)) }
-        mvc.perform(get("/copilot/recommendations").param("minOperationCount", "1"))
-            .andExpect(status().isOk)
-        verify { recommendations.recommend(RecommendationQuery(minOperationCount = 1)) }
-        listOf("0", "-1", "2", "6", "11", "1.5", "bad", "2147483648").forEach { count ->
-            mvc.perform(get("/copilot/recommendations").param("minOperationCount", count))
-                .andExpect(status().isBadRequest)
+    fun `valid presets and legacy default windows bind to the requested query`() {
+        for ((days, coverage, count) in listOf(Triple(0, 0.8, 5), Triple(90, 0.6, 1), Triple(180, 0.8, 5), Triple(365, 0.9, 10))) {
+            mvc.perform(
+                get("/copilot/recommendations")
+                    .param("days", days.toString())
+                    .param("coverage", coverage.toString())
+                    .param("minOperationCount", count.toString()),
+            ).andExpect(status().isOk)
+            verify { recommendations.recommend(RecommendationQuery(days = days, coverage = coverage, minOperationCount = count)) }
         }
-        verify(exactly = 2) { recommendations.recommend(any()) }
     }
 
     @Test
     fun `unsupported presets are rejected before calculation`() {
+        listOf("0", "-1", "2", "6", "11", "1.5", "bad", "2147483648").forEach { count ->
+            mvc.perform(get("/copilot/recommendations").param("minOperationCount", count)).andExpect(status().isBadRequest)
+        }
         listOf("0.1", "0.7", "0.81", "NaN", "Infinity").forEach {
             mvc.perform(get("/copilot/recommendations").param("coverage", it)).andExpect(status().isBadRequest)
         }
@@ -83,16 +84,5 @@ class OperatorRecommendationControllerTest {
         mvc.perform(get("/copilot/recommendations").param("scope", "bad")).andExpect(status().isBadRequest)
         mvc.perform(get("/copilot/recommendations").param("stageId", "s".repeat(201))).andExpect(status().isBadRequest)
         verify(exactly = 0) { recommendations.recommend(any()) }
-    }
-
-    @Test
-    fun `daily presets and legacy default windows remain supported`() {
-        listOf("90", "180", "365", "0").forEach { days ->
-            listOf("0.6", "0.8", "0.9").forEach { coverage ->
-                mvc.perform(get("/copilot/recommendations").param("days", days).param("coverage", coverage))
-                    .andExpect(status().isOk)
-            }
-        }
-        verify(exactly = 12) { recommendations.recommend(any()) }
     }
 }

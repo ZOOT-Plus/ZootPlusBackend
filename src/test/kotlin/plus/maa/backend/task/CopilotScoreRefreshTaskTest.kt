@@ -9,7 +9,6 @@ import plus.maa.backend.repository.TestDbSupport
 import plus.maa.backend.repository.ktorm.CopilotRepository
 import plus.maa.backend.repository.ktorm.RatingRepository
 import plus.maa.backend.service.level.ArkLevelService
-import java.time.LocalDateTime
 
 /** 数据量要跨过两次翻页，才能发现重复累加 offset 导致的跳页。 */
 class CopilotScoreRefreshTaskTest : TestDbSupport() {
@@ -25,25 +24,16 @@ class CopilotScoreRefreshTaskTest : TestDbSupport() {
     @Test
     fun `refreshHotScores updates all pages without skipping`() {
         val total = 2500
-        val now = LocalDateTime.now()
-        jdbi.useHandle<Exception> { handle ->
-            val batch = handle.prepareBatch(
+        jdbi.useHandle<Exception> {
+            it.execute(
                 """
-                INSERT INTO copilot (type, stage_name, uploader_id, views, rating_level, rating_ratio,
-                                     like_count, dislike_count, hot_score, title, first_upload_time,
-                                     upload_time, content, status, comment_status, "delete", notification)
-                VALUES ('PRTS', :stageName, 1, 0, 0, 0, 0, 0, 0, :title, :now, :now, :content,
-                        'PUBLIC', 'ENABLED', FALSE, FALSE)
+                INSERT INTO copilot (stage_name, uploader_id, views, rating_level, rating_ratio, title, first_upload_time,
+                                     upload_time, content, "delete")
+                SELECT 'stage_' || i, 1, 0, 0, 0, 'title_' || i, now(), now(), '{}', FALSE
+                FROM generate_series(1, ?) AS i
                 """.trimIndent(),
+                total,
             )
-            repeat(total) { i ->
-                batch.bind("stageName", "stage_$i")
-                    .bind("title", "title_$i")
-                    .bind("content", "content_$i")
-                    .bind("now", now)
-                    .add()
-            }
-            batch.execute()
         }
 
         task.refreshHotScores()

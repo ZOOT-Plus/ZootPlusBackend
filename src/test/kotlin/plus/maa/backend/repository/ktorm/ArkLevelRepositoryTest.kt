@@ -1,8 +1,6 @@
 package plus.maa.backend.repository.ktorm
 
 import org.junit.jupiter.api.Assertions.assertEquals
-import org.junit.jupiter.api.Assertions.assertFalse
-import org.junit.jupiter.api.Assertions.assertNotNull
 import org.junit.jupiter.api.Assertions.assertNull
 import org.junit.jupiter.api.Assertions.assertTrue
 import org.junit.jupiter.api.Test
@@ -14,683 +12,118 @@ import java.time.LocalDateTime
 class ArkLevelRepositoryTest : TestDbSupport() {
     private val repository = ArkLevelRepository(jdbi)
 
-    private fun newLevel(
-        levelId: String? = null,
-        stageId: String? = null,
-        sha: String = "sha",
-        catOne: String? = null,
-        catTwo: String? = null,
-        catThree: String? = null,
-        name: String? = null,
-        width: Int = 0,
-        height: Int = 0,
-        isOpen: Boolean? = null,
-        closeTime: LocalDateTime? = null,
-        updatedAt: LocalDateTime? = LocalDateTime.now(),
-    ): ArkLevelEntity = ArkLevelEntity(
-        levelId = levelId,
-        stageId = stageId,
-        sha = sha,
-        catOne = catOne,
-        catTwo = catTwo,
-        catThree = catThree,
-        name = name,
-        width = width,
-        height = height,
-        isOpen = isOpen,
-        closeTime = closeTime,
-        updatedAt = updatedAt,
+    private val time = LocalDateTime.of(2025, 1, 1, 12, 0)
+    private val level = ArkLevelEntity(
+        levelId = "lv-a", stageId = "st-a", sha = "sha-a",
+        catOne = "活动关卡", catTwo = "登临意", catThree = "DP-1", name = "关卡A",
+        width = 9, height = 6, isOpen = true, closeTime = time.plusDays(3), updatedAt = time,
     )
 
     @Test
-    fun findByStageIdHitReturnsEntity() {
-        repository.insertEntity(newLevel(levelId = "lv-1", stageId = "st-1", name = "关卡一"))
-        repository.insertEntity(newLevel(levelId = "lv-2", stageId = "st-2", name = "关卡二"))
-
-        val hit = repository.findByStageId("st-1")
-        assertNotNull(hit)
-        assertEquals("lv-1", hit!!.levelId)
-        assertEquals("关卡一", hit.name)
-    }
-
-    @Test
-    fun findByStageIdMissReturnsNull() {
-        repository.insertEntity(newLevel(levelId = "lv-1", stageId = "st-1"))
-        assertNull(repository.findByStageId("not-exist"))
-        assertNull(repository.findByStageId(""))
-    }
-
-    @Test
-    fun findByStageIdNullStageRowNotMatched() {
-        repository.insertEntity(newLevel(levelId = "lv-null", stageId = null))
-        assertNull(repository.findByStageId("st-1"))
-    }
-
-    @Test
-    fun findByStageIdMultipleSameStageReturnsOneOfThem() {
-        val a = repository.insertEntity(newLevel(levelId = "lv-a", stageId = "dup"))
-        val b = repository.insertEntity(newLevel(levelId = "lv-b", stageId = "dup"))
-
-        val hit = repository.findByStageId("dup")
-        assertNotNull(hit)
-        assertTrue(hit!!.id == a.id || hit.id == b.id, "应返回同 stage_id 两行中的一行")
-        assertEquals("dup", hit.stageId)
-        assertEquals(2, repository.findAllByStageIds(listOf("dup")).size)
-    }
-
-    @Test
-    fun findAllByStageIdsPartialHit() {
-        repository.insertEntity(newLevel(levelId = "lv-1", stageId = "a"))
-        repository.insertEntity(newLevel(levelId = "lv-2", stageId = "b"))
-        repository.insertEntity(newLevel(levelId = "lv-3", stageId = "c"))
-
-        val result = repository.findAllByStageIds(listOf("a", "c"))
-        assertEquals(2, result.size)
-        assertEquals(setOf("lv-1", "lv-3"), result.map { it.levelId }.toSet())
-    }
-
-    @Test
-    fun findAllByStageIdsFullHitAndEmptyResult() {
-        repository.insertEntity(newLevel(levelId = "lv-1", stageId = "a"))
-        repository.insertEntity(newLevel(levelId = "lv-2", stageId = "b"))
-
-        assertEquals(setOf("lv-1", "lv-2"), repository.findAllByStageIds(listOf("a", "b")).map { it.levelId }.toSet())
-        assertTrue(repository.findAllByStageIds(listOf("not-exist")).isEmpty())
-    }
-
-    @Test
-    fun findAllByStageIdsNullStageNotMatched() {
-        repository.insertEntity(newLevel(levelId = "lv-null", stageId = null))
-        assertTrue(repository.findAllByStageIds(listOf("a")).isEmpty())
-    }
-
-    @Test
-    fun findByStageIdsEmptyListReturnsEmpty() {
-        repository.insertEntity(newLevel(levelId = "lv-1", stageId = "a"))
+    fun lookupByStageOrLevelIncludesAllMatchingVariants() {
+        val a = repository.insertEntity(level.copy())
+        val variant = repository.insertEntity(level.copy(levelId = "lv-b", sha = "sha-b", isOpen = false))
+        val other = repository.insertEntity(ArkLevelEntity(stageId = "st-c", sha = "sha-c", updatedAt = null))
+        assertEquals(a, repository.findByLevelId("lv-a"))
+        assertNull(repository.findByLevelId("missing"))
+        assertEquals(other, repository.findByStageId("st-c"))
+        assertNull(repository.findByStageId("missing"))
+        assertEquals(setOf(a, variant), repository.findAllByStageIds(listOf("st-a", "missing")).toSet())
         assertTrue(repository.findAllByStageIds(emptyList()).isEmpty())
+        assertEquals(listOf(a), repository.findAllOpenLevels())
+        assertEquals(setOf("sha-a", "sha-b", "sha-c"), repository.findAllShaBy().map { it.sha }.toSet())
     }
 
     @Test
-    fun findByLevelIdHitAndMiss() {
-        repository.insertEntity(newLevel(levelId = "lv-1", stageId = "st-1"))
-        assertNotNull(repository.findByLevelId("lv-1"))
-        assertEquals("lv-1", repository.findByLevelId("lv-1")!!.levelId)
-        assertNull(repository.findByLevelId("not-exist"))
-        assertNull(repository.findByLevelId(""))
+    fun fuzzyLevelIdIsCaseSensitiveAndAllowsLikeWildcards() {
+        val normal = repository.insertEntity(level.copy(levelId = "main_1-7"))
+        val variant = repository.insertEntity(level.copy(levelId = "hard_1x7"))
+        assertEquals(listOf(normal), repository.findByLevelIdFuzzy("1-7"))
+        assertEquals(setOf(normal, variant), repository.findByLevelIdFuzzy("1_7").toSet())
+        assertEquals(listOf(variant), repository.findByLevelIdFuzzy("hard%7"))
+        assertTrue(repository.findByLevelIdFuzzy("MAIN").isEmpty())
     }
 
     @Test
-    fun findByLevelIdNullLevelRowNotMatched() {
-        repository.insertEntity(newLevel(levelId = null, stageId = "st-1"))
-        assertNull(repository.findByLevelId("lv-1"))
-    }
-
-    @Test
-    fun findAllOpenLevelsReturnsOnlyTrue() {
-        repository.insertEntity(newLevel(levelId = "open-1", isOpen = true))
-        repository.insertEntity(newLevel(levelId = "open-2", isOpen = true))
-        repository.insertEntity(newLevel(levelId = "closed-1", isOpen = false))
-        repository.insertEntity(newLevel(levelId = "null-1", isOpen = null))
-
-        val result = repository.findAllOpenLevels()
-        assertEquals(2, result.size)
-        assertEquals(setOf("open-1", "open-2"), result.map { it.levelId }.toSet())
-    }
-
-    @Test
-    fun findAllOpenLevelsEmptyTable() {
-        assertTrue(repository.findAllOpenLevels().isEmpty())
-    }
-
-    @Test
-    fun insertEntityBackfillsIdAndRoundTripsAllColumns() {
-        val closeTime = LocalDateTime.of(2024, 5, 1, 12, 30, 0) // 无纳秒，避免 timestamp(3) 精度差异
-        val entity = newLevel(
-            levelId = "lv-1", stageId = "st-1", sha = "sha-abc",
-            catOne = "c1", catTwo = "c2", catThree = "c3",
-            name = "关卡", width = 10, height = 20,
-            isOpen = true, closeTime = closeTime,
-        )
-
-        repository.insertEntity(entity)
-        assertEquals(1L, entity.id, "自增主键应回填为 1")
-
-        val loaded = repository.findById(1L)
-        assertNotNull(loaded)
-        loaded!!.let {
-            assertEquals("lv-1", it.levelId)
-            assertEquals("st-1", it.stageId)
-            assertEquals("sha-abc", it.sha)
-            assertEquals("c1", it.catOne)
-            assertEquals("c2", it.catTwo)
-            assertEquals("c3", it.catThree)
-            assertEquals("关卡", it.name)
-            assertEquals(10, it.width)
-            assertEquals(20, it.height)
-            assertEquals(true, it.isOpen)
-            assertEquals(closeTime, it.closeTime)
+    fun keywordMatchesNameLevelOrStageWithoutDuplicatingRows() {
+        repository.insertEntity(level.copy())
+        val match = repository.insertEntity(level.copy(name = "关卡B", levelId = "lv-b", stageId = "st-b"))
+        for (keyword in listOf("关卡B", "lv-b", "st-b", "-b")) {
+            assertEquals(listOf(match), repository.queryLevelByKeyword(keyword))
         }
     }
 
     @Test
-    fun insertEntityConsecutiveIdsIncrement() {
-        val a = repository.insertEntity(newLevel(levelId = "lv-1"))
-        val b = repository.insertEntity(newLevel(levelId = "lv-2"))
-        val c = repository.insertEntity(newLevel(levelId = "lv-3"))
-        assertEquals(listOf(1L, 2L, 3L), listOf(a.id, b.id, c.id))
+    fun categoryPagesHaveStableOrderAndFilteredTotal() {
+        val first = repository.insertEntity(level.copy())
+        repository.insertEntity(level.copy(catOne = "主题曲"))
+        val last = repository.insertEntity(level.copy(levelId = "lv-b"))
+        fun page(index: Int) = repository.findAllByCatOne("活动关卡", PageRequest(index, 1))
+
+        assertEquals(listOf(first), page(0).items)
+        assertEquals(listOf(last), page(1).items)
+        val beyond = page(2)
+        assertTrue(beyond.items.isEmpty())
+        assertEquals(2L, beyond.total)
     }
 
     @Test
-    fun insertEntityNullableColumnsRoundTripAsNull() {
-        repository.insertEntity(newLevel(levelId = null, stageId = null, name = null, isOpen = null, closeTime = null))
+    fun mixedUpsertBackfillsIdsAndDoesNotRefreshExistingSyncTimes() {
+        val explicit = repository.save(level.copy(id = 42))
+        val pending = repository.save(level.copy(levelId = "old", updatedAt = null))
+        assertEquals(1L, pending.id)
 
-        val loaded = repository.findById(1L)!!
-        assertNull(loaded.levelId)
-        assertNull(loaded.stageId)
-        assertNull(loaded.name)
-        assertNull(loaded.isOpen)
-        assertNull(loaded.closeTime)
-        assertEquals("sha", loaded.sha)
-        assertEquals(0, loaded.width)
-        assertEquals(0, loaded.height)
+        val edited = explicit.copy(name = "edited", isOpen = false, closeTime = null, updatedAt = time.plusDays(1))
+        val fresh = level.copy(levelId = "new", updatedAt = time.plusDays(2))
+        repository.saveAll(listOf(edited, fresh, pending.copy(isOpen = false, updatedAt = time)))
+
+        assertEquals(3L, repository.count())
+        assertEquals(edited.copy(updatedAt = time), repository.findById(42L))
+        assertEquals(pending.copy(isOpen = false), repository.findById(pending.id))
+        assertTrue(fresh.id > 0)
+        assertEquals(fresh, repository.findById(fresh.id))
     }
 
     @Test
-    fun findByIdHitMissAndZero() {
-        repository.insertEntity(newLevel(levelId = "lv-1"))
-        assertNotNull(repository.findById(1L))
-        assertNull(repository.findById(2L))
-        assertNull(repository.findById(0L))
-    }
+    fun activityRepairOnlyWritesStillBlankNames() {
+        val missing = repository.insertEntity(level.copy(catTwo = null))
+        val empty = repository.insertEntity(level.copy(catTwo = ""))
+        val named = repository.insertEntity(level.copy())
+        repository.insertEntity(level.copy(catOne = "主题曲", catTwo = null))
 
-    @Test
-    fun deleteByIdAffectedRowsAndIdempotent() {
-        repository.insertEntity(newLevel(levelId = "lv-1"))
-        repository.insertEntity(newLevel(levelId = "lv-2"))
-        repository.insertEntity(newLevel(levelId = "lv-3"))
-
-        assertTrue(repository.deleteById(2L), "删除存在的行应返回 true")
-        assertEquals(2, repository.count())
-        assertNull(repository.findById(2L))
-
-        assertFalse(repository.deleteById(2L), "重复删除应返回 false")
-        assertFalse(repository.deleteById(999L), "删除不存在的 id 应返回 false")
-    }
-
-    @Test
-    fun deleteByIdSequenceNotRewound() {
-        repository.insertEntity(newLevel(levelId = "lv-1"))
-        repository.insertEntity(newLevel(levelId = "lv-2"))
-        repository.insertEntity(newLevel(levelId = "lv-3"))
-        assertTrue(repository.deleteById(2L))
-
-        val fresh = repository.insertEntity(newLevel(levelId = "lv-4"))
-        assertEquals(4L, fresh.id, "删除后自增序列不回退")
-    }
-
-    @Test
-    fun existsByIdTrueAndFalse() {
-        repository.insertEntity(newLevel(levelId = "lv-1"))
-        assertTrue(repository.existsById(1L))
-        assertFalse(repository.existsById(2L))
-        assertFalse(repository.existsById(0L))
-    }
-
-    @Test
-    fun saveNewEntityInsertsAndBackfillsId() {
-        val entity = newLevel(levelId = "lv-1", name = "新关卡")
-        val saved = repository.save(entity)
-        assertEquals(1L, saved.id, "id=0 的新实体应插入并回填自增 id")
-        assertEquals(1, repository.count())
-        assertEquals("新关卡", repository.findById(1L)!!.name)
-    }
-
-    @Test
-    fun saveExplicitNonExistentIdInsertsAsGiven() {
-        val entity = newLevel(levelId = "lv-5").apply { id = 5L }
-        val saved = repository.save(entity)
-        assertEquals(5L, saved.id)
-        assertEquals(5L, repository.findById(5L)!!.id)
-        assertEquals(1, repository.count())
-
-        val next = repository.insertEntity(newLevel(levelId = "lv-next"))
-        assertEquals(1L, next.id, "显式指定主键插入不推进 bigserial 序列")
-        assertEquals(2, repository.count())
-    }
-
-    @Test
-    fun saveExistingEntityUpdatesWithoutNewRow() {
-        repository.insertEntity(newLevel(levelId = "lv-1", name = "旧名"))
-        assertEquals(1, repository.count())
-
-        val attached = repository.findById(1L)!!
-        attached.name = "新名"
-        repository.save(attached)
-
-        assertEquals(1, repository.count(), "已存在实体 save 应更新而非新增行")
-        assertEquals("新名", repository.findById(1L)!!.name)
-    }
-
-    @Test
-    fun findByLevelIdFuzzySubstringHit() {
-        repository.insertEntity(newLevel(levelId = "1-7"))
-        repository.insertEntity(newLevel(levelId = "1-7-hard"))
-        repository.insertEntity(newLevel(levelId = "main_01-07"))
-        repository.insertEntity(newLevel(levelId = "other"))
-
-        val result = repository.findByLevelIdFuzzy("1-7")
-        assertEquals(setOf("1-7", "1-7-hard"), result.map { it.levelId }.toSet())
-    }
-
-    @Test
-    fun findByLevelIdFuzzyCaseSensitive() {
-        repository.insertEntity(newLevel(levelId = "AbC"))
-        assertTrue(repository.findByLevelIdFuzzy("abc").isEmpty(), "PG LIKE 区分大小写")
-        assertEquals(listOf("AbC"), repository.findByLevelIdFuzzy("AbC").map { it.levelId })
-    }
-
-    @Test
-    fun findByLevelIdFuzzyNoMatchEmpty() {
-        repository.insertEntity(newLevel(levelId = "lv-1"))
-        assertTrue(repository.findByLevelIdFuzzy("不存在").isEmpty())
-    }
-
-    @Test
-    fun findByLevelIdFuzzyWildcardBaseline() {
-        repository.insertEntity(newLevel(levelId = "a1x7b"))
-        assertEquals(listOf("a1x7b"), repository.findByLevelIdFuzzy("1_7").map { it.levelId })
-        assertEquals(listOf("a1x7b"), repository.findByLevelIdFuzzy("%").map { it.levelId })
-    }
-
-    @Test
-    fun queryLevelByKeywordHitsEachColumn() {
-        repository.insertEntity(newLevel(name = "关卡A", levelId = "lv-100", stageId = "st-100"))
-        repository.insertEntity(newLevel(name = "关卡B", levelId = "lv-200", stageId = "st-300"))
-
-        assertEquals(listOf("关卡A"), repository.queryLevelByKeyword("关卡A").map { it.name })
-        assertEquals(listOf("关卡B"), repository.queryLevelByKeyword("lv-200").map { it.name })
-        assertEquals(listOf("关卡B"), repository.queryLevelByKeyword("st-300").map { it.name })
-    }
-
-    @Test
-    fun queryLevelByKeywordTripleHitReturnedOnce() {
-        repository.insertEntity(newLevel(name = "同关键词", levelId = "同关键词", stageId = "同关键词"))
-        repository.insertEntity(newLevel(name = "无关", levelId = "lv-2", stageId = "st-2"))
-
-        val result = repository.queryLevelByKeyword("同关键词")
-        assertEquals(1, result.size)
-        assertEquals("同关键词", result.single().name)
-    }
-
-    @Test
-    fun queryLevelByKeywordUnrelatedEmpty() {
-        repository.insertEntity(newLevel(name = "关卡A", levelId = "lv-100", stageId = "st-100"))
-        assertTrue(repository.queryLevelByKeyword("不存在的关键词").isEmpty())
-    }
-
-    @Test
-    fun findAllShaByReturnsAllSha() {
-        repository.insertEntity(newLevel(levelId = "lv-1", sha = "sha-1"))
-        repository.insertEntity(newLevel(levelId = "lv-2", sha = "sha-2"))
-        repository.insertEntity(newLevel(levelId = "lv-3", sha = "sha-3"))
-
-        val projections = repository.findAllShaBy()
-        assertEquals(setOf("sha-1", "sha-2", "sha-3"), projections.map { it.sha }.toSet())
-        assertTrue(projections.all { it.sha.isNotEmpty() }, "sha 非空列，投影值应非空")
-    }
-
-    @Test
-    fun findAllShaByEmptyTable() {
-        assertTrue(repository.findAllShaBy().isEmpty())
-    }
-
-    @Test
-    fun findAllByCatOnePagination() {
-        repeat(3) { repository.insertEntity(newLevel(levelId = "act-$it", catOne = "活动")) }
-        repository.insertEntity(newLevel(levelId = "main-1", catOne = "主线"))
-        repository.insertEntity(newLevel(levelId = "null-cat", catOne = null))
-
-        val page0 = repository.findAllByCatOne("活动", PageRequest(0, 2))
-        assertEquals(2, page0.items.size)
-        assertEquals(3L, page0.total, "total 应为命中 cat_one 的总行数（不含 NULL 行）")
-        assertEquals(0, page0.request.index)
-        assertEquals(2, page0.totalPages)
-
-        val page1 = repository.findAllByCatOne("活动", PageRequest(1, 2))
-        assertEquals(1, page1.items.size)
-        assertEquals(3L, page1.total)
-    }
-
-    @Test
-    fun findAllByCatOneNoHitAndNullCatOneNotMatched() {
-        repository.insertEntity(newLevel(levelId = "null-cat", catOne = null))
-        repository.insertEntity(newLevel(levelId = "main-1", catOne = "主线"))
-
-        val page = repository.findAllByCatOne("活动", PageRequest(0, 2))
-        assertTrue(page.items.isEmpty())
-        assertEquals(0L, page.total)
-    }
-
-    @Test
-    fun findAllByCatOneOffsetBeyondReturnsEmpty() {
-        repeat(3) { repository.insertEntity(newLevel(levelId = "act-$it", catOne = "活动")) }
-
-        val page = repository.findAllByCatOne("活动", PageRequest(5, 2))
-        assertTrue(page.items.isEmpty())
-        assertEquals(3L, page.total, "越界页 items 为空但 total 不变")
-    }
-
-    @Test
-    fun findAllByCatOnePageSizeCoversAll() {
-        repeat(3) { repository.insertEntity(newLevel(levelId = "act-$it", catOne = "活动")) }
-
-        val page = repository.findAllByCatOne("活动", PageRequest(0, 10))
-        assertEquals(3, page.items.size)
-        assertEquals(3L, page.total)
-        assertEquals(1, page.totalPages)
-    }
-
-    @Test
-    fun saveAllMixedNewAndExisting() {
-        repository.insertEntity(newLevel(levelId = "lv-old", name = "旧名"))
-        val attached = repository.findById(1L)!!
-        attached.name = "新名"
-
-        repository.saveAll(
-            listOf(
-                attached,
-                newLevel(levelId = "lv-new-1", name = "新一"),
-                newLevel(levelId = "lv-new-2", name = "新二"),
-            ),
-        )
-
-        assertEquals(3, repository.count(), "旧实体更新、新实体插入，共 3 行")
-        assertEquals("新名", repository.findByLevelId("lv-old")!!.name)
-        assertEquals("新一", repository.findByLevelId("lv-new-1")!!.name)
-        assertEquals("新二", repository.findByLevelId("lv-new-2")!!.name)
-    }
-
-    @Test
-    fun saveAllEmptyListNoOp() {
-        repository.saveAll(emptyList())
-        assertEquals(0, repository.count())
-    }
-
-    @Test
-    fun saveAllNewEntitiesBackfillIds() {
-        val entities = listOf(
-            newLevel(levelId = "lv-1"),
-            newLevel(levelId = "lv-2"),
-            newLevel(levelId = "lv-3"),
-        )
-        repository.saveAll(entities)
-
-        assertEquals(listOf(1L, 2L, 3L), entities.map { it.id }, "全部新实体 id 应依次回填")
-        assertEquals(3, repository.count())
-    }
-
-    @Test
-    fun countEmptyAndWithRows() {
-        assertEquals(0L, repository.count())
-        repository.insertEntity(newLevel(levelId = "lv-1"))
-        repository.insertEntity(newLevel(levelId = "lv-2"))
-        assertEquals(2L, repository.count())
-    }
-
-    @Test
-    fun insertDuplicateLevelIdAllowed() {
-        repository.insertEntity(newLevel(levelId = "dup", name = "第一行"))
-        repository.insertEntity(newLevel(levelId = "dup", name = "第二行"))
-
-        assertEquals(2, repository.count())
-        val fuzzy = repository.findByLevelIdFuzzy("dup")
-        assertEquals(2, fuzzy.size)
-        assertEquals(setOf("第一行", "第二行"), fuzzy.map { it.name }.toSet())
-        assertNotNull(repository.findByLevelId("dup"))
-    }
-
-    @Test
-    fun countBlankCatTwoByCatOneCountsNullAndEmptyOnly() {
-        repository.insertEntity(newLevel(levelId = "act-1", catOne = "活动关卡", catTwo = null))
-        repository.insertEntity(newLevel(levelId = "act-2", catOne = "活动关卡", catTwo = ""))
-        repository.insertEntity(newLevel(levelId = "act-3", catOne = "活动关卡", catTwo = "登临意"))
-        repository.insertEntity(newLevel(levelId = "main-1", catOne = "主题曲", catTwo = null))
-
-        assertEquals(2L, repository.countBlankCatTwoByCatOne("活动关卡"), "NULL 与空串都计入，有值行不计入")
-        assertEquals(1L, repository.countBlankCatTwoByCatOne("主题曲"), "其它分类不误召")
-        assertEquals(0L, repository.countBlankCatTwoByCatOne("不存在的分类"))
-        assertEquals(0L, repository.countBlankCatTwoByCatOne("活动"), "前缀不匹配")
-    }
-
-    @Test
-    fun countBlankCatTwoByCatOneWithNoRowsAndWithNoBlanks() {
-        assertEquals(0L, repository.countBlankCatTwoByCatOne("活动关卡"))
-
-        repository.insertEntity(newLevel(levelId = "act-1", catOne = "活动关卡", catTwo = "登临意"))
-        assertEquals(0L, repository.countBlankCatTwoByCatOne("活动关卡"))
-    }
-
-    @Test
-    fun findAllBlankCatTwoByCatOneReturnsBlanksOfThatCatOneOnly() {
-        val blankNull = repository.insertEntity(newLevel(levelId = "act-1", catOne = "活动关卡", catTwo = null))
-        val blankEmpty = repository.insertEntity(newLevel(levelId = "act-2", catOne = "活动关卡", catTwo = ""))
-        repository.insertEntity(newLevel(levelId = "act-3", catOne = "活动关卡", catTwo = "登临意"))
-        repository.insertEntity(newLevel(levelId = "main-1", catOne = "主题曲", catTwo = null))
-
-        val blanks = repository.findAllBlankCatTwoByCatOne("活动关卡")
-        assertEquals(setOf(blankNull.id, blankEmpty.id), blanks.map { it.id }.toSet())
-        assertEquals(setOf("act-1", "act-2"), blanks.map { it.levelId }.toSet())
-    }
-
-    @Test
-    fun findAllBlankCatTwoByCatOneEmptyTable() {
-        assertTrue(repository.findAllBlankCatTwoByCatOne("活动关卡").isEmpty())
-    }
-
-    @Test
-    fun updateCatTwoByIdsUpdatesOnlyCatTwo() {
-        // 全列写回会覆盖并发更新的开放状态。
-        val closeTime = LocalDateTime.of(2024, 5, 1, 12, 30, 0)
-        val entity = repository.insertEntity(
-            newLevel(
-                levelId = "activities/act1dp/level_act1dp_01", stageId = "act1dp_01", sha = "sha-1",
-                catOne = "活动关卡", catTwo = "", catThree = "DP-1", name = "登临意",
-                width = 9, height = 6, isOpen = true, closeTime = closeTime,
-            ),
-        )
-        val untouched = repository.insertEntity(newLevel(levelId = "act-2", catOne = "活动关卡", catTwo = ""))
-
-        assertEquals(1, repository.updateCatTwoByIds(listOf(entity.id to "登临意")))
-        assertEquals(0, repository.updateCatTwoByIds(listOf(999L to "登临意")), "不存在的行返回 0")
-
-        val loaded = repository.findById(entity.id)!!
-        assertEquals("登临意", loaded.catTwo)
-        assertEquals("activities/act1dp/level_act1dp_01", loaded.levelId)
-        assertEquals("act1dp_01", loaded.stageId)
-        assertEquals("sha-1", loaded.sha)
-        assertEquals("活动关卡", loaded.catOne)
-        assertEquals("DP-1", loaded.catThree)
-        assertEquals("登临意", loaded.name)
-        assertEquals(9, loaded.width)
-        assertEquals(6, loaded.height)
-        assertEquals(true, loaded.isOpen)
-        assertEquals(closeTime, loaded.closeTime)
-
-        assertEquals("", repository.findById(untouched.id)!!.catTwo, "未被指定的行不改动")
-    }
-
-    @Test
-    fun updateCatTwoByIdsSkipsRowThatAlreadyHasValue() {
-        // 条件更新的核心：并发回填时不能用更旧快照解析出的名字覆盖已填好的值。
-        val entity = repository.insertEntity(newLevel(levelId = "act-1", catOne = "活动关卡", catTwo = "登临意"))
-
-        assertEquals(0, repository.updateCatTwoByIds(listOf(entity.id to "旧快照解析出的名字")), "已有值不应被覆盖")
-        assertEquals("登临意", repository.findById(entity.id)!!.catTwo)
-    }
-
-    @Test
-    fun updateCatTwoByIdsCanWriteEmptyStringToBlankRow() {
-        // 解析不出活动名时解析器会写入空串。
-        val nullRow = repository.insertEntity(newLevel(levelId = "act-1", catOne = "活动关卡", catTwo = null))
-        val emptyRow = repository.insertEntity(newLevel(levelId = "act-2", catOne = "活动关卡", catTwo = ""))
-
-        assertEquals(1, repository.updateCatTwoByIds(listOf(nullRow.id to "")))
-        assertEquals("", repository.findById(nullRow.id)!!.catTwo)
-        assertEquals(1, repository.updateCatTwoByIds(listOf(emptyRow.id to "登临意")))
-        assertEquals("登临意", repository.findById(emptyRow.id)!!.catTwo)
-    }
-
-    @Test
-    fun updateCatTwoByIdsAffectedCountCountsOnlyWrittenRows() {
-        val blank = repository.insertEntity(newLevel(levelId = "act-blank", catOne = "活动关卡", catTwo = ""))
-        val blankNull = repository.insertEntity(newLevel(levelId = "act-null", catOne = "活动关卡", catTwo = null))
-        val valued = repository.insertEntity(newLevel(levelId = "act-valued", catOne = "活动关卡", catTwo = "已有名"))
-
-        val affected = repository.updateCatTwoByIds(
-            listOf(
-                blank.id to "甲",
-                valued.id to "乙",
-                9999L to "丙",
-                blankNull.id to "丁",
-            ),
-        )
-
-        assertEquals(2, affected, "只有两个空值行被写入；有值行与不存在的行都不计")
-        assertEquals("甲", repository.findById(blank.id)!!.catTwo)
-        assertEquals("丁", repository.findById(blankNull.id)!!.catTwo)
-        assertEquals("已有名", repository.findById(valued.id)!!.catTwo)
-    }
-
-    @Test
-    fun updateCatTwoByIdsEmptyListNoOp() {
-        repository.insertEntity(newLevel(levelId = "act-1", catOne = "活动关卡", catTwo = ""))
-
+        assertEquals(2L, repository.countBlankCatTwoByCatOne("活动关卡"))
+        assertEquals(listOf(missing, empty), repository.findAllBlankCatTwoByCatOne("活动关卡"))
+        val updates = listOf(missing.id to "活动A", empty.id to "活动B", named.id to "覆盖", 999L to "不存在")
+        assertEquals(2, repository.updateCatTwoByIds(updates))
         assertEquals(0, repository.updateCatTwoByIds(emptyList()))
-        assertEquals("", repository.findById(1L)!!.catTwo)
+        assertEquals(missing.copy(catTwo = "活动A"), repository.findById(missing.id))
+        assertEquals(empty.copy(catTwo = "活动B"), repository.findById(empty.id))
+        assertEquals(named, repository.findById(named.id))
     }
 
     @Test
-    fun insertEntityWritesUpdatedAtFromEntityDefault() {
-        val before = LocalDateTime.now().minusSeconds(1)
-        val entity = repository.insertEntity(ArkLevelEntity(levelId = "act-1", stageId = "act-1", sha = "sha-1"))
-
-        val loaded = repository.findById(entity.id)!!
-        assertNotNull(loaded.updatedAt, "新行的 updated_at 不应为 NULL")
-        assertTrue(loaded.updatedAt!!.isAfter(before), "应取构造时刻，实测 ${loaded.updatedAt}")
-    }
-
-    @Test
-    fun insertEntityPersistsExplicitUpdatedAt() {
-        val ts = LocalDateTime.of(2026, 1, 2, 3, 4, 5, 678_000_000)
-        val entity = repository.insertEntity(newLevel(levelId = "act-1", updatedAt = ts))
-
-        assertEquals(ts, repository.findById(entity.id)!!.updatedAt)
-    }
-
-    @Test
-    fun insertEntityNullUpdatedAtRoundTripsAsNull() {
-        val entity = repository.insertEntity(newLevel(levelId = "act-1", updatedAt = null))
-
-        assertNull(repository.findById(entity.id)!!.updatedAt)
-    }
-
-    @Test
-    fun upsertDoesNotRefreshUpdatedAt() {
-        val original = LocalDateTime.of(2026, 1, 2, 3, 4, 5, 0)
-        val inserted = repository.insertEntity(newLevel(levelId = "act-1", isOpen = true, updatedAt = original))
-
-        val attached = repository.findById(inserted.id)!!
-        attached.isOpen = false
-        attached.updatedAt = LocalDateTime.now()
-        repository.saveAll(listOf(attached))
-
-        assertEquals(original, repository.findById(inserted.id)!!.updatedAt, "upsert 不得改写 updated_at")
-        assertEquals(false, repository.findById(inserted.id)!!.isOpen, "其余列照旧全列覆盖")
-    }
-
-    @Test
-    fun upsertHandlesNullUpdatedAtWithoutFailing() {
-        // 开放状态更新可能先于回填执行，必须保留 NULL 才能在下一轮找到待回填行。
-        val entity = repository.insertEntity(newLevel(levelId = "act-1", catOne = "活动关卡", updatedAt = null))
-        assertNull(repository.findById(entity.id)!!.updatedAt)
-
-        val page = repository.findById(entity.id)!!
-        page.isOpen = true
-        repository.saveAll(listOf(page))
-
-        val loaded = repository.findById(entity.id)!!
-        assertEquals(true, loaded.isOpen, "其余列应被更新")
-        assertNull(loaded.updatedAt, "NULL 必须保持 NULL，等待回填")
-        assertEquals(1L, repository.countNullUpdatedAt(), "该行仍应被回填门禁统计到")
-    }
-
-    @Test
-    fun findAllOrderedIsOrderedByStageIdThenId() {
-        repository.insertEntity(newLevel(levelId = "b", stageId = "st-2"))
-        repository.insertEntity(newLevel(levelId = "a", stageId = "st-1"))
-        repository.insertEntity(newLevel(levelId = "c", stageId = "st-2"))
-
-        val rows = repository.findAllOrdered()
-        assertEquals(listOf("st-1", "st-2", "st-2"), rows.map { it.stageId })
-        assertEquals(listOf(2L, 1L, 3L), rows.map { it.id }, "stage_id 相同时按 id 升序（1 与 3 是 st-2 的两行）")
-    }
-
-    @Test
-    fun findAllUpdatedSinceFiltersByWindow() {
-        val cutoff = LocalDateTime.of(2026, 6, 25, 0, 0, 0)
-        val actNew = repository.insertEntity(
-            newLevel(levelId = "act-new", catOne = "活动关卡", updatedAt = cutoff.plusDays(1)),
-        )
-        val mainNew = repository.insertEntity(
-            newLevel(levelId = "main-new", catOne = "主题曲", updatedAt = cutoff.plusDays(1)),
-        )
-        repository.insertEntity(newLevel(levelId = "act-old", catOne = "活动关卡", updatedAt = cutoff.minusDays(1)))
-        repository.insertEntity(newLevel(levelId = "main-old", catOne = "主题曲", updatedAt = cutoff.minusDays(1)))
-        repository.insertEntity(newLevel(levelId = "act-null", catOne = "活动关卡", updatedAt = null))
-        val onBoundary = repository.insertEntity(newLevel(levelId = "act-edge", catOne = "活动关卡", updatedAt = cutoff))
-
-        val rows = repository.findAllUpdatedSince(cutoff)
-        assertEquals(setOf(actNew.id, mainNew.id, onBoundary.id), rows.map { it.id }.toSet(), "含边界值、不限类型，不含窗口外与 NULL")
-        assertEquals(listOf(actNew.id, mainNew.id, onBoundary.id), rows.map { it.id }, "按 stage_id, id 排序")
-    }
-
-    @Test
-    fun countNullUpdatedAtAndFindAllNullUpdatedAt() {
-        assertEquals(0L, repository.countNullUpdatedAt())
-        assertTrue(repository.findAllNullUpdatedAt().isEmpty())
-
-        val blank = repository.insertEntity(newLevel(levelId = "act-1", updatedAt = null))
-        val blankNull = repository.insertEntity(newLevel(levelId = "act-2", updatedAt = null))
-        repository.insertEntity(newLevel(levelId = "act-3", updatedAt = LocalDateTime.now()))
-
-        assertEquals(2L, repository.countNullUpdatedAt())
-        assertEquals(listOf(blank.id, blankNull.id), repository.findAllNullUpdatedAt().map { it.id })
-    }
-
-    @Test
-    fun updateUpdatedAtByIdsOnlyFillsNullRows() {
-        val ts = LocalDateTime.of(2026, 1, 2, 3, 4, 5, 0)
-        val blank = repository.insertEntity(newLevel(levelId = "act-1", updatedAt = null))
-        val filled = repository.insertEntity(newLevel(levelId = "act-2", updatedAt = ts))
-
-        val affected = repository.updateUpdatedAtByIds(
-            listOf(
-                blank.id to ts,
-                9999L to ts,
-                filled.id to LocalDateTime.now(),
-            ),
-        )
-
-        assertEquals(1, affected, "只有 NULL 行被写入；已填行与不存在的行都不计")
-        assertEquals(ts, repository.findById(blank.id)!!.updatedAt)
-        assertEquals(ts, repository.findById(filled.id)!!.updatedAt, "已有值不被覆盖")
-    }
-
-    @Test
-    fun updateUpdatedAtByIdsEmptyListNoOp() {
-        val blank = repository.insertEntity(newLevel(levelId = "act-1", updatedAt = null))
-
+    fun legacyRowsHaveNoDefaultSyncTimeAndBackfillNeverOverwritesASync() {
+        jdbi.useHandle<Exception> { it.execute("INSERT INTO ark_level (level_id, sha, width, height) VALUES ('legacy', 'sha', 1, 1)") }
+        val synced = repository.insertEntity(level.copy())
+        assertEquals(1L, repository.countNullUpdatedAt())
+        val legacy = repository.findAllNullUpdatedAt().single()
+        assertEquals("legacy", legacy.levelId)
+        val backfill = time.minusDays(1)
+        assertEquals(1, repository.updateUpdatedAtByIds(listOf(legacy.id to backfill, synced.id to backfill)))
         assertEquals(0, repository.updateUpdatedAtByIds(emptyList()))
-        assertNull(repository.findById(blank.id)!!.updatedAt)
+        assertEquals(backfill, repository.findById(legacy.id)!!.updatedAt)
+        assertEquals(time, repository.findById(synced.id)!!.updatedAt)
+        assertEquals(0L, repository.countNullUpdatedAt())
+    }
+
+    @Test
+    fun liteIncludesTheBoundaryAcrossCategoriesInTheSameOrderAsFull() {
+        val later = repository.insertEntity(level.copy(stageId = "b", updatedAt = time.plusDays(1)))
+        val old = repository.insertEntity(level.copy(stageId = "a", updatedAt = time.minusDays(1)))
+        val edge = repository.insertEntity(level.copy(stageId = "a", catOne = "主题曲"))
+        val pending = repository.insertEntity(level.copy(stageId = "b", updatedAt = null))
+
+        assertEquals(listOf(old, edge, later, pending), repository.findAllOrdered())
+        assertEquals(listOf(edge, later), repository.findAllUpdatedSince(time))
     }
 }

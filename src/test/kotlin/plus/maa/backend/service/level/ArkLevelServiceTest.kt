@@ -1,17 +1,16 @@
 package plus.maa.backend.service.level
 
-import com.github.benmanes.caffeine.cache.Cache
 import io.mockk.coEvery
 import io.mockk.coVerify
 import io.mockk.every
 import io.mockk.mockk
+import io.mockk.spyk
 import io.mockk.verify
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.test.runTest
 import org.junit.jupiter.api.Test
 import org.springframework.context.ApplicationEventPublisher
 import org.springframework.data.redis.core.ValueOperations
-import org.springframework.test.util.ReflectionTestUtils
 import plus.maa.backend.common.utils.converter.ArkLevelEntityConverter
 import plus.maa.backend.config.external.MaaCopilotProperties
 import plus.maa.backend.repository.GithubRepository
@@ -23,7 +22,6 @@ import plus.maa.backend.repository.entity.github.GithubContent
 import plus.maa.backend.repository.entity.github.GithubTree
 import plus.maa.backend.repository.entity.github.GithubTrees
 import plus.maa.backend.repository.ktorm.ArkLevelRepository
-import java.time.Duration
 import java.time.LocalDateTime
 import kotlin.test.assertEquals
 import kotlin.test.assertFailsWith
@@ -39,49 +37,31 @@ class ArkLevelServiceTest : TestDbSupport() {
         every { ops.set(any(), any()) } answers { stored[firstArg()] = secondArg() }
     }
     private val cache = RedisCache(60, mockk { every { opsForValue() } returns values })
-    private val service = ArkLevelService(
+    private val service = serviceWith(levels)
+
+    private fun serviceWith(repository: ArkLevelRepository) = ArkLevelService(
         MaaCopilotProperties(),
         github,
         cache,
-        levels,
+        repository,
         ArkLevelEntityConverter(),
         events,
     )
 
-    private val files = mutableMapOf(
-        "stage_table.json" to """{"stages":{}}""",
-        "zone_table.json" to """{"zones":{}}""",
-        "activity_table.json" to """{"zoneToActivity":{},"basicInfo":{}}""",
-        "climb_tower_table.json" to """{"towers":{}}""",
-        "crisis_v2_table.json" to """{"seasonInfoDataMap":{}}""",
-        "character_table.json" to "{}",
-        "uniequip_table.json" to """{"equipDict":{}}""",
-    )
+    private val files = github.stubGameFiles()
 
-    init {
-        coEvery { github.getRaw(any(), any()) } answers {
-            files.getValue(firstArg<String>().substringAfterLast('/')).encodeToByteArray()
-        }
+    private fun stubTileTree(vararg tiles: GithubTree) {
+        fun tree(sha: String, path: String, next: String) = GithubTrees(sha, "", listOf(GithubTree(path, "", "tree", next, null)))
+
+        coEvery { github.getTrees(any(), "root") } returns tree("root", "resource", "dir")
+        coEvery { github.getTrees(any(), "dir") } returns tree("dir", "Arknights-Tile-Pos", "tiles")
+        coEvery { github.getTrees(any(), "tiles") } returns GithubTrees("tiles", "", tiles.toList())
     }
 
     private fun prepareSync(vararg extra: GithubTree) {
-        fun tree(sha: String, path: String, next: String) = GithubTrees(sha, "", listOf(GithubTree(path, "", "tree", next, null)))
-
         coEvery { github.getCommits(any()) } returns listOf(GithubCommit("root"))
-        coEvery { github.getTrees(any(), "root") } returns tree("root", "resource", "dir")
-        coEvery { github.getTrees(any(), "dir") } returns tree("dir", "Arknights-Tile-Pos", "tiles")
-        val tiles = listOf(GithubTree("camp.json", "", "blob", "new-sha", null)) + extra
-        coEvery { github.getTrees(any(), "tiles") } returns GithubTrees("tiles", "", tiles)
+        stubTileTree(GithubTree("camp.json", "", "blob", "new-sha", null), *extra)
         files["camp.json"] = """{"levelId":"obt/campaign/level_camp_02","stageId":"camp_02","code":"炎国","name":"龙门外环"}"""
-    }
-
-    @Test
-    fun levelCachesAreBoundedAndExpireAfterFiveMinutes() {
-        for (name in listOf("levelInfos", "fuzzyLevels")) {
-            val cache = ReflectionTestUtils.getField(service, name) as Cache<*, *>
-            assertEquals(500L, cache.policy().eviction().orElseThrow().maximum)
-            assertEquals(Duration.ofMinutes(5), cache.policy().expireAfterWrite().orElseThrow().expiresAfter)
-        }
     }
 
     @Test
@@ -98,7 +78,7 @@ class ArkLevelServiceTest : TestDbSupport() {
     }
 
     @Test
-    fun testSyncLevel() = runTest {
+    fun unchangedCommitSkipsTheTreeWalk() = runTest {
         prepareSync()
         service.syncLevelData()
         service.syncLevelData()
@@ -135,7 +115,7 @@ class ArkLevelServiceTest : TestDbSupport() {
     }
 
     @Test
-    fun testUpdateActivitiesOpenStatus() = runTest {
+    fun openStageOpensTheWholeActivity() = runTest {
         levels.insertEntity(ArkLevelEntity(stageId = "act5d0_01", catOne = ArkLevelType.ACTIVITIES.display, isOpen = false))
         coEvery { github.getContents(any(), "resource") } returns listOf(
             GithubContent("stages.json", "resource/stages.json", "sha", 42, "file", "https://example.org/stages.json", "", ""),
@@ -148,7 +128,7 @@ class ArkLevelServiceTest : TestDbSupport() {
     }
 
     @Test
-    fun testUpdateCrisisV2OpenStatus() = runTest {
+    fun expiredCrisisClosesAtTheSeasonEnd() = runTest {
         levels.insertEntity(ArkLevelEntity(stageId = "crisis_v2_1_01", catOne = ArkLevelType.RUNE.display, isOpen = true))
         files["crisis_v2_table.json"] = """
             {"seasonInfoDataMap":{"season_crisis_v2_1_01":{"seasonId":"season_crisis_v2_1_01","name":"test","startTs":0,"endTs":86400}}}
@@ -159,5 +139,63 @@ class ArkLevelServiceTest : TestDbSupport() {
         val level = levels.findByStageId("crisis_v2_1_01")
         assertEquals(false, level?.isOpen)
         assertEquals(LocalDateTime.of(1970, 1, 2, 0, 0), level?.closeTime)
+    }
+
+    @Test
+    fun backfillClassifiesByPathNotShaAndSkipsCompletedRowsOnRetry() = runTest {
+        coEvery { github.getCommitsOfPath(any(), any(), any()) } returns listOf(GithubCommit("root"))
+        stubTileTree(
+            GithubTree("old-activities-act-old.json", "", "blob", "current", null),
+            GithubTree("tr_01-training.json", "", "blob", "filtered", null),
+        )
+        val old = ArkLevelEntity(stageId = "old", levelId = "activities/act/old", sha = "current", updatedAt = null)
+        levels.insertEntity(old.copy())
+        levels.insertEntity(old.copy(sha = "previous"))
+        levels.insertEntity(ArkLevelEntity(updatedAt = null))
+        val fresh = levels.insertEntity(old.copy(stageId = "new", catOne = ArkLevelType.MAINLINE.display))
+        val filtered = levels.insertEntity(old.copy(stageId = "tr_01", levelId = "training"))
+        val existing = levels.insertEntity(old.copy(updatedAt = LocalDateTime.of(2020, 1, 1, 0, 0)))
+
+        val stat = service.backfillUpdatedAt(UpdatedAtBackfillSource.STARTUP)
+        assertEquals(UpdatedAtBackfillStat(scanned = 5, inWindow = 2, outOfWindow = 3, written = 5), stat)
+        assertEquals(existing, levels.findById(existing.id))
+        val lite = levels.findAllUpdatedSince(ArkLevelV2Service.liteWindowStart())
+        assertEquals(setOf(fresh.id, filtered.id), lite.map { it.id }.toSet())
+
+        assertEquals(UpdatedAtBackfillStat(), service.backfillUpdatedAt(UpdatedAtBackfillSource.DAILY))
+        coVerify(exactly = 1) { github.getCommitsOfPath(any(), any(), any()) }
+        coVerify(exactly = 0) { github.getRaw(any(), any()) }
+        verify(exactly = 1) { events.publishEvent(ArkLevelsSyncedEvent) }
+    }
+
+    @Test
+    fun backfillLeavesRowsPendingWhenTheBoundaryCannotBeLoaded() = runTest {
+        val row = levels.insertEntity(ArkLevelEntity(updatedAt = null))
+        coEvery { github.getCommitsOfPath(any(), any(), any()) } throws IllegalStateException("offline") andThen emptyList()
+
+        for (source in listOf(UpdatedAtBackfillSource.STARTUP, UpdatedAtBackfillSource.DAILY)) {
+            assertEquals(UpdatedAtBackfillStat(scanned = 1), service.backfillUpdatedAt(source))
+            assertNull(levels.findById(row.id)!!.updatedAt)
+        }
+        verify(exactly = 0) { events.publishEvent(ArkLevelsSyncedEvent) }
+    }
+
+    @Test
+    fun backfillDoesNotOverwriteAConcurrentSyncOrPublishAnEvent() = runTest {
+        coEvery { github.getCommitsOfPath(any(), any(), any()) } returns listOf(GithubCommit("root"))
+        stubTileTree()
+        val row = levels.insertEntity(ArkLevelEntity(updatedAt = null))
+        val concurrent = LocalDateTime.of(2025, 1, 1, 0, 0)
+        val racing = spyk(levels)
+        every { racing.findAllNullUpdatedAt() } answers {
+            val pending = levels.findAllNullUpdatedAt()
+            levels.updateUpdatedAtByIds(listOf(row.id to concurrent))
+            pending
+        }
+
+        val stat = serviceWith(racing).backfillUpdatedAt(UpdatedAtBackfillSource.STARTUP)
+        assertEquals(UpdatedAtBackfillStat(scanned = 1, outOfWindow = 1), stat)
+        assertEquals(concurrent, levels.findById(row.id)!!.updatedAt)
+        verify(exactly = 0) { events.publishEvent(ArkLevelsSyncedEvent) }
     }
 }

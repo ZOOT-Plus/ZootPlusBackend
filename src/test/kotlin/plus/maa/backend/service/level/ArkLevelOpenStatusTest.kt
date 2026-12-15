@@ -88,7 +88,6 @@ class ArkLevelOpenStatusTest : TestDbSupport() {
             refreshRecommendations()
             val open = recommendations.recommend(query)
             assertEquals(1, open.recommendations.size)
-            service.updateLevelsOfTypeInBatch(type) { it.isOpen = true }
             service.updateLevelsOfTypeInBatch(type) { it.isOpen = false }
             assertSame(open, recommendations.recommend(query))
             refreshRecommendations()

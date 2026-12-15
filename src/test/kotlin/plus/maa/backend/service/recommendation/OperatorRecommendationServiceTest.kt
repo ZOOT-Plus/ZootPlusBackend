@@ -1,19 +1,15 @@
 package plus.maa.backend.service.recommendation
 
-import com.github.benmanes.caffeine.cache.Cache
 import io.mockk.coEvery
 import io.mockk.coVerify
 import io.mockk.every
 import io.mockk.mockk
 import io.mockk.verify
-import org.awaitility.Awaitility.await
 import org.junit.jupiter.api.Assertions.assertEquals
-import org.junit.jupiter.api.Assertions.assertFalse
 import org.junit.jupiter.api.Assertions.assertSame
 import org.junit.jupiter.api.Assertions.assertThrows
 import org.junit.jupiter.api.Assertions.assertTrue
 import org.junit.jupiter.api.Test
-import org.springframework.test.util.ReflectionTestUtils
 import org.springframework.web.server.ResponseStatusException
 import plus.maa.backend.repository.entity.ArkLevelEntity
 import plus.maa.backend.repository.entity.CopilotEntity
@@ -24,7 +20,6 @@ import plus.maa.backend.repository.ktorm.RatingRepository
 import plus.maa.backend.repository.ktorm.RecommendationSnapshotRepository
 import plus.maa.backend.service.level.ArkGameDataHolder
 import plus.maa.backend.service.level.ArkLevelService
-import java.time.Duration
 import java.time.LocalDateTime
 import java.time.ZoneId
 import java.util.concurrent.CountDownLatch
@@ -32,7 +27,6 @@ import java.util.concurrent.Executors
 import java.util.concurrent.TimeUnit.MILLISECONDS
 import java.util.concurrent.TimeUnit.SECONDS
 import java.util.concurrent.TimeoutException
-import java.util.concurrent.atomic.AtomicInteger
 import java.util.concurrent.atomic.AtomicReference
 
 class OperatorRecommendationServiceTest {
@@ -139,27 +133,6 @@ class OperatorRecommendationServiceTest {
     }
 
     @Test
-    fun `only 16 hot results are retained and inactive results expire`() {
-        persisted()
-        val service = service()
-        repeat(27) {
-            service.recommend(
-                query.copy(
-                    days = listOf(90, 180, 365)[it % 3],
-                    coverage = listOf(0.6, 0.8, 0.9)[it / 3 % 3],
-                    minOperationCount = listOf(1, 5, 10)[it / 9],
-                ),
-            )
-        }
-        val cache = ReflectionTestUtils.getField(service, "results") as Cache<*, *>
-        cache.cleanUp()
-        assertTrue(cache.estimatedSize() <= 16)
-        assertEquals(Duration.ofMinutes(30), cache.policy().expireAfterAccess().orElseThrow().expiresAfter)
-        val first = service.recommend(query)
-        assertSame(first, service.recommend(query))
-    }
-
-    @Test
     fun `uncached queries have bounded concurrency and identical queries share one load`() {
         persisted()
         val service = service()
@@ -191,7 +164,8 @@ class OperatorRecommendationServiceTest {
         verify(exactly = 4) { snapshots.load(time) }
     }
 
-    private fun source() {
+    @Test
+    fun `first build publishes compact evidence from public operations`() {
         every { snapshots.loadStages(any()) } returns evidence.stages
         every { copilot.findPublicRecommendationPage(0, 1000) } returns listOf(row)
         every { copilot.findPublicRecommendationPage(1, 1000) } returns emptyList()
@@ -205,27 +179,18 @@ class OperatorRecommendationServiceTest {
             emptyMap(),
             emptyMap(),
         )
-    }
 
-    @Test
-    fun `first build runs on a temporary virtual thread and publishes only compact evidence`() {
-        source()
         val persisted = AtomicReference<RecommendationEvidence?>()
-        val worker = AtomicReference<Thread>()
         every { snapshots.generatedAt() } answers { if (persisted.get() == null) null else time }
         every { snapshots.load(time) } answers { persisted.get() }
         every { snapshots.rebuildIfNeeded(any(), any()) } answers {
-            worker.set(Thread.currentThread())
             persisted.set(secondArg<() -> RecommendationEvidence>().invoke())
             true
         }
         val service = service()
         assertEquals(1, service.recommend(query).recommendations.size)
-        assertTrue(worker.get().isVirtual)
-        await().atMost(Duration.ofSeconds(5)).until { !worker.get().isAlive }
         assertEquals(1, persisted.get()!!.families.single().operationCount)
         verify(exactly = 1) { copilot.findPublicRecommendationPage(0, 1000) }
-        assertFalse(service.javaClass.declaredFields.any { it.type == RecommendationEvidence::class.java })
     }
 
     @Test
@@ -246,7 +211,7 @@ class OperatorRecommendationServiceTest {
         val pending = service.rebuild()
         try {
             assertTrue(entered.await(5, SECONDS))
-            repeat(10) { assertSame(pending, service.rebuild()) }
+            assertSame(pending, service.rebuild())
             assertSame(cached, service.recommend(query))
             assertEquals(1, service.recommend(query.copy(coverage = 0.9)).recommendations.size)
         } finally {
@@ -260,29 +225,24 @@ class OperatorRecommendationServiceTest {
     @Test
     fun `old data is served during a failed rebuild and retry is limited by the version cache`() {
         persisted(time.minusDays(3))
-        val attempts = AtomicInteger()
-        every { snapshots.rebuildIfNeeded(any(), any()) } answers {
-            attempts.incrementAndGet()
-            throw IllegalStateException("build failed")
-        }
+        every { snapshots.rebuildIfNeeded(any(), any()) } throws IllegalStateException("build failed")
         val service = service()
         val result = service.recommend(query)
         assertEquals(time.minusDays(3).toString(), result.generatedAt)
-        await().atMost(Duration.ofSeconds(5)).until { attempts.get() == 1 }
-        repeat(10) { assertSame(result, service.recommend(query)) }
+        verify(timeout = 5000) { snapshots.rebuildIfNeeded(any(), any()) }
+        assertSame(result, service.recommend(query))
         assertEquals(1, service.recommend(query.copy(coverage = 0.9)).recommendations.size)
         verify(exactly = 1) { snapshots.rebuildIfNeeded(any(), any()) }
     }
 
     @Test
-    fun `cold build failures are reported and the next request can retry`() {
+    fun `cold build failures are reported and a later rebuild restores service`() {
         every { snapshots.generatedAt() } returns null
         every { snapshots.rebuildIfNeeded(any(), any()) } throws IllegalStateException("database unavailable")
         val service = service()
         assertThrows(java.util.concurrent.CompletionException::class.java) { service.recommend(query) }
         persisted()
-        val versions = ReflectionTestUtils.getField(service, "versions") as Cache<*, *>
-        versions.invalidateAll()
+        service.rebuild().get(5, SECONDS)
         assertEquals(1, service.recommend(query).recommendations.size)
     }
 

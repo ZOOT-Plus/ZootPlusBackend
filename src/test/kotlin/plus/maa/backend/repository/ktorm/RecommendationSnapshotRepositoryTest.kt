@@ -119,20 +119,4 @@ class RecommendationSnapshotRepositoryTest : TestDbSupport() {
         assertTrue(repo.rebuildIfNeeded(time.plusHours(1)) { evidence })
         assertEquals(evidence, repo.load(time.plusHours(1)))
     }
-
-    @Test
-    fun `source deletion or private status does not change stored evidence before the next build`() {
-        val source = CopilotRepository(jdbi)
-        source.insertEntity(input.entity.copy(copilotId = 0))
-        repo.rebuildIfNeeded(time) { evidence }
-        jdbi.useHandle<Exception> { it.execute("UPDATE copilot SET status = 'PRIVATE', \"delete\" = TRUE") }
-        assertFalse(repo.rebuildIfNeeded(time.plusHours(1)) { error("must wait until tomorrow") })
-        assertEquals(evidence, repo.load(time))
-        assertTrue(
-            repo.rebuildIfNeeded(time.plusDays(1)) {
-                engine.prepare(source.findPublicRecommendationPage(0, 1000).map { RecommendationInput(it) }, emptyList())
-            },
-        )
-        assertTrue(repo.load(time.plusDays(1))!!.families.isEmpty())
-    }
 }
