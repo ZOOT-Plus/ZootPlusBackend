@@ -5,34 +5,18 @@ import kotlinx.serialization.Serializable
 import org.hibernate.validator.constraints.Length
 import plus.maa.backend.service.model.CommentStatus
 
-/**
- * @author LoMu
- * Date  2023-02-17 14:58
- */
 @Serializable
 data class CommentsAddDTO(
-    /**
-     * 评论内容
-     * 500字长度为对作者的限制，对于非作者限制为150字
-     * 在业务层中实现
-     */
+    /** 作业作者最多可写 500 字，其他用户最多 150 字。 */
     @field:Length(min = 1, max = 500, message = "评论内容不可超过500字，请删减")
     @field:NotBlank(message = "请填写评论内容")
     val message: String,
-    /**
-     * 评论所在作业的 id
-     */
+    /** 评论所属的作业 ID */
     val copilotId: Long,
-    /**
-     * 被回复评论的 id
-     */
+    /** 直接回复的评论 ID，发表主评论时省略。 */
     val fromCommentId: Long? = null,
-    /**
-     * 是否接收通知
-     */
+    /** 收到回复时是否接收邮件通知。 */
     val notification: Boolean = true,
-    /**
-     * 是否允许评论
-     */
+    /** 此字段不生效，是否允许评论由作业设置决定。 */
     val commentStatus: CommentStatus = CommentStatus.ENABLED,
 )

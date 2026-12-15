@@ -9,7 +9,7 @@ import java.time.LocalDateTime
 
 @Serializable
 data class CopilotEntity(
-    // 自增数字ID，0 表示未插入
+    // 0 表示尚未分配自增 ID。
     var copilotId: Long = 0,
 
     var type: CopilotType = CopilotType.PRTS,
@@ -22,7 +22,7 @@ data class CopilotEntity(
 
     var ratingLevel: Int = 0,
 
-    // 评级比率 十分之一代表半星
+    // 好评率保留一位小数，ratingLevel 为其十倍。
     var ratingRatio: Double = 0.0,
 
     var likeCount: Long = 0L,
@@ -31,7 +31,6 @@ data class CopilotEntity(
 
     var hotScore: Double = 0.0,
 
-    // 文档字段，用于搜索
     var title: String = "",
 
     var details: String? = null,
@@ -44,10 +43,6 @@ data class CopilotEntity(
 
     var content: String = "",
 
-    /**
-     * 作业状态，后端默认设置为公开以兼容历史逻辑
-     * [plus.maa.backend.service.model.CopilotSetStatus]
-     */
     var status: CopilotSetStatus = CopilotSetStatus.PUBLIC,
 
     var commentStatus: CommentStatus = CommentStatus.ENABLED,

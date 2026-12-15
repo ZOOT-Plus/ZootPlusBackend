@@ -1,4 +1,3 @@
-# native docker
 services:
   redis:
     image: redis:latest

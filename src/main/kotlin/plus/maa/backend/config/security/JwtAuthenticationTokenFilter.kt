@@ -11,9 +11,6 @@ import plus.maa.backend.config.external.MaaCopilotProperties
 import plus.maa.backend.service.jwt.JwtService
 import java.io.IOException
 
-/**
- * @author AnselYuki
- */
 @Component
 class JwtAuthenticationTokenFilter(
     private val helper: AuthenticationHelper,

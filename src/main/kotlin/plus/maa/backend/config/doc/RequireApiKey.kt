@@ -3,9 +3,7 @@ package plus.maa.backend.config.doc
 import io.swagger.v3.oas.annotations.security.SecurityRequirement
 import java.lang.annotation.Inherited
 
-/**
- * 指示需要 API key 认证
- */
+/** 仅声明 OpenAPI 认证要求，不执行 API Key 校验。 */
 @Target(
     AnnotationTarget.FUNCTION,
     AnnotationTarget.PROPERTY_GETTER,

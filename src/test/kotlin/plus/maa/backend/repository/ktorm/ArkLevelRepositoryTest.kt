@@ -11,26 +11,9 @@ import plus.maa.backend.repository.TestDbSupport
 import plus.maa.backend.repository.entity.ArkLevelEntity
 import java.time.LocalDateTime
 
-/**
- * ArkLevelRepository 基线集成测试。
- *
- * 覆盖方法：findByStageId / findAllByStageIds / findByLevelId / findAllOpenLevels / insertEntity /
- * findById / deleteById / existsById / save / findByLevelIdFuzzy / queryLevelByKeyword /
- * findAllShaBy / findAllByCatOne / saveAll / count（继承）/
- * countBlankCatTwoByCatOne / findAllBlankCatTwoByCatOne / updateCatTwoByIds /
- * findAllOrdered / findAllUpdatedSince / countNullUpdatedAt / findAllNullUpdatedAt / updateUpdatedAtByIds。
- *
- * 未覆盖点与基线记录：
- * - 唯一约束冲突：ark_level 表（V1__init.sql）无任何唯一约束（level_id/stage_id/name 均为普通索引），
- *   该通用场景不适用；基线行为 = 重复 level_id 可共存（见 insertDuplicateLevelIdAllowed）。
- * - findByLevelIdFuzzy 的 keyword 含 `%`/`_` 时按 LIKE 通配符解释，无转义（见
- *   findByLevelIdFuzzyWildcardBaseline）。
- */
 class ArkLevelRepositoryTest : TestDbSupport() {
-
     private val repository = ArkLevelRepository(jdbi)
 
-    /** 工厂：不设置 id（data class 默认 0L → INSERT 不包含 id 列 → 自增回填）。 */
     private fun newLevel(
         levelId: String? = null,
         stageId: String? = null,
@@ -59,8 +42,6 @@ class ArkLevelRepositoryTest : TestDbSupport() {
         updatedAt = updatedAt,
     )
 
-    // ------------------------------------------------------------------ findByStageId
-
     @Test
     fun findByStageIdHitReturnsEntity() {
         repository.insertEntity(newLevel(levelId = "lv-1", stageId = "st-1", name = "关卡一"))
@@ -81,7 +62,6 @@ class ArkLevelRepositoryTest : TestDbSupport() {
 
     @Test
     fun findByStageIdNullStageRowNotMatched() {
-        // stage_id 为 NULL 的行不应被任何具体值命中
         repository.insertEntity(newLevel(levelId = "lv-null", stageId = null))
         assertNull(repository.findByStageId("st-1"))
     }
@@ -97,8 +77,6 @@ class ArkLevelRepositoryTest : TestDbSupport() {
         assertEquals("dup", hit.stageId)
         assertEquals(2, repository.findAllByStageIds(listOf("dup")).size)
     }
-
-    // ------------------------------------------------------------------ findAllByStageIds
 
     @Test
     fun findAllByStageIdsPartialHit() {
@@ -132,8 +110,6 @@ class ArkLevelRepositoryTest : TestDbSupport() {
         assertTrue(repository.findAllByStageIds(emptyList()).isEmpty())
     }
 
-    // ------------------------------------------------------------------ findByLevelId
-
     @Test
     fun findByLevelIdHitAndMiss() {
         repository.insertEntity(newLevel(levelId = "lv-1", stageId = "st-1"))
@@ -148,8 +124,6 @@ class ArkLevelRepositoryTest : TestDbSupport() {
         repository.insertEntity(newLevel(levelId = null, stageId = "st-1"))
         assertNull(repository.findByLevelId("lv-1"))
     }
-
-    // ------------------------------------------------------------------ findAllOpenLevels
 
     @Test
     fun findAllOpenLevelsReturnsOnlyTrue() {
@@ -167,8 +141,6 @@ class ArkLevelRepositoryTest : TestDbSupport() {
     fun findAllOpenLevelsEmptyTable() {
         assertTrue(repository.findAllOpenLevels().isEmpty())
     }
-
-    // ------------------------------------------------------------------ insertEntity
 
     @Test
     fun insertEntityBackfillsIdAndRoundTripsAllColumns() {
@@ -218,13 +190,10 @@ class ArkLevelRepositoryTest : TestDbSupport() {
         assertNull(loaded.name)
         assertNull(loaded.isOpen)
         assertNull(loaded.closeTime)
-        // 非空列仍按默认值落库
         assertEquals("sha", loaded.sha)
         assertEquals(0, loaded.width)
         assertEquals(0, loaded.height)
     }
-
-    // ------------------------------------------------------------------ findById / deleteById / existsById
 
     @Test
     fun findByIdHitMissAndZero() {
@@ -267,8 +236,6 @@ class ArkLevelRepositoryTest : TestDbSupport() {
         assertFalse(repository.existsById(0L))
     }
 
-    // ------------------------------------------------------------------ save
-
     @Test
     fun saveNewEntityInsertsAndBackfillsId() {
         val entity = newLevel(levelId = "lv-1", name = "新关卡")
@@ -304,8 +271,6 @@ class ArkLevelRepositoryTest : TestDbSupport() {
         assertEquals("新名", repository.findById(1L)!!.name)
     }
 
-    // ------------------------------------------------------------------ findByLevelIdFuzzy
-
     @Test
     fun findByLevelIdFuzzySubstringHit() {
         repository.insertEntity(newLevel(levelId = "1-7"))
@@ -314,8 +279,6 @@ class ArkLevelRepositoryTest : TestDbSupport() {
         repository.insertEntity(newLevel(levelId = "other"))
 
         val result = repository.findByLevelIdFuzzy("1-7")
-        // “main_01-07” 的子串为 “1-0-7”（01-07 中 1 与 7 不相邻），不包含连续子串 “1-7”，
-        // LIKE '%1-7%' 正确排除（与 PG LIKE 语义一致）
         assertEquals(setOf("1-7", "1-7-hard"), result.map { it.levelId }.toSet())
     }
 
@@ -334,15 +297,10 @@ class ArkLevelRepositoryTest : TestDbSupport() {
 
     @Test
     fun findByLevelIdFuzzyWildcardBaseline() {
-        // keyword 未转义，`_`/`%` 按 LIKE 通配符解释
         repository.insertEntity(newLevel(levelId = "a1x7b"))
-        // '_' 匹配任意单字符："1x7" 命中 "1_7"
         assertEquals(listOf("a1x7b"), repository.findByLevelIdFuzzy("1_7").map { it.levelId })
-        // '%' 匹配任意串：命中全部非 NULL level_id
         assertEquals(listOf("a1x7b"), repository.findByLevelIdFuzzy("%").map { it.levelId })
     }
-
-    // ------------------------------------------------------------------ queryLevelByKeyword
 
     @Test
     fun queryLevelByKeywordHitsEachColumn() {
@@ -356,7 +314,6 @@ class ArkLevelRepositoryTest : TestDbSupport() {
 
     @Test
     fun queryLevelByKeywordTripleHitReturnedOnce() {
-        // name / level_id / stage_id 同时命中同一行 → OR 语义，只返回一次
         repository.insertEntity(newLevel(name = "同关键词", levelId = "同关键词", stageId = "同关键词"))
         repository.insertEntity(newLevel(name = "无关", levelId = "lv-2", stageId = "st-2"))
 
@@ -370,8 +327,6 @@ class ArkLevelRepositoryTest : TestDbSupport() {
         repository.insertEntity(newLevel(name = "关卡A", levelId = "lv-100", stageId = "st-100"))
         assertTrue(repository.queryLevelByKeyword("不存在的关键词").isEmpty())
     }
-
-    // ------------------------------------------------------------------ findAllShaBy
 
     @Test
     fun findAllShaByReturnsAllSha() {
@@ -388,8 +343,6 @@ class ArkLevelRepositoryTest : TestDbSupport() {
     fun findAllShaByEmptyTable() {
         assertTrue(repository.findAllShaBy().isEmpty())
     }
-
-    // ------------------------------------------------------------------ findAllByCatOne
 
     @Test
     fun findAllByCatOnePagination() {
@@ -416,7 +369,6 @@ class ArkLevelRepositoryTest : TestDbSupport() {
         val page = repository.findAllByCatOne("活动", PageRequest.of(0, 2))
         assertTrue(page.content.isEmpty())
         assertEquals(0L, page.totalElements)
-        // cat_one = NULL 的行不被 "主线" 之外的值命中（上句已隐含）；空表查询
     }
 
     @Test
@@ -437,8 +389,6 @@ class ArkLevelRepositoryTest : TestDbSupport() {
         assertEquals(3L, page.totalElements)
         assertEquals(1, page.totalPages)
     }
-
-    // ------------------------------------------------------------------ saveAll
 
     @Test
     fun saveAllMixedNewAndExisting() {
@@ -479,8 +429,6 @@ class ArkLevelRepositoryTest : TestDbSupport() {
         assertEquals(3, repository.count())
     }
 
-    // ------------------------------------------------------------------ count（继承）
-
     @Test
     fun countEmptyAndWithRows() {
         assertEquals(0L, repository.count())
@@ -489,12 +437,8 @@ class ArkLevelRepositoryTest : TestDbSupport() {
         assertEquals(2L, repository.count())
     }
 
-    // ------------------------------------------------------------------ 无唯一约束基线
-
     @Test
     fun insertDuplicateLevelIdAllowed() {
-        // 基线记录：ark_level 无唯一约束（V1__init.sql 中 level_id/stage_id/name 索引均非 unique），
-        // "唯一约束冲突" 场景对本模块不适用；重复 level_id 可共存。
         repository.insertEntity(newLevel(levelId = "dup", name = "第一行"))
         repository.insertEntity(newLevel(levelId = "dup", name = "第二行"))
 
@@ -502,11 +446,8 @@ class ArkLevelRepositoryTest : TestDbSupport() {
         val fuzzy = repository.findByLevelIdFuzzy("dup")
         assertEquals(2, fuzzy.size)
         assertEquals(setOf("第一行", "第二行"), fuzzy.map { it.name }.toSet())
-        // findByLevelId 只返回其一（LIMIT 1）
         assertNotNull(repository.findByLevelId("dup"))
     }
-
-    // ------------------------------------------------------------------ 空名回填支持
 
     @Test
     fun countBlankCatTwoByCatOneCountsNullAndEmptyOnly() {
@@ -548,8 +489,7 @@ class ArkLevelRepositoryTest : TestDbSupport() {
 
     @Test
     fun updateCatTwoByIdsUpdatesOnlyCatTwo() {
-        // 回填与开放状态跑批可能并发（全列 upsert 会把 is_open/close_time 回写成旧值），
-        // 这里锁死「定向更新只改 cat_two」这一竞态防护。
+        // 全列写回会覆盖并发更新的开放状态。
         val closeTime = LocalDateTime.of(2024, 5, 1, 12, 30, 0)
         val entity = repository.insertEntity(
             newLevel(
@@ -582,7 +522,6 @@ class ArkLevelRepositoryTest : TestDbSupport() {
     @Test
     fun updateCatTwoByIdsSkipsRowThatAlreadyHasValue() {
         // 条件更新的核心：并发回填时不能用更旧快照解析出的名字覆盖已填好的值。
-        // 回填只查询空值行，被写坏的行不会再进入视野，因此这种覆盖不会自愈，必须在写入时就挡住。
         val entity = repository.insertEntity(newLevel(levelId = "act-1", catOne = "活动关卡", catTwo = "登临意"))
 
         assertEquals(0, repository.updateCatTwoByIds(listOf(entity.id to "旧快照解析出的名字")), "已有值不应被覆盖")
@@ -591,8 +530,7 @@ class ArkLevelRepositoryTest : TestDbSupport() {
 
     @Test
     fun updateCatTwoByIdsCanWriteEmptyStringToBlankRow() {
-        // 空串是合法取值（解析不出活动名时 parser 即写空串），不应把它当哨兵值排除；
-        // 但同样只在目标行仍为空时生效（NULL 与空串都算空）
+        // 解析不出活动名时解析器会写入空串。
         val nullRow = repository.insertEntity(newLevel(levelId = "act-1", catOne = "活动关卡", catTwo = null))
         val emptyRow = repository.insertEntity(newLevel(levelId = "act-2", catOne = "活动关卡", catTwo = ""))
 
@@ -604,8 +542,6 @@ class ArkLevelRepositoryTest : TestDbSupport() {
 
     @Test
     fun updateCatTwoByIdsAffectedCountCountsOnlyWrittenRows() {
-        // 批量更新的返回值用于区分 repaired / skipped：必须只统计真正写成功的行，
-        // 差额即竞争失败（条件未满足的行：已有值或不存在的 id）
         val blank = repository.insertEntity(newLevel(levelId = "act-blank", catOne = "活动关卡", catTwo = ""))
         val blankNull = repository.insertEntity(newLevel(levelId = "act-null", catOne = "活动关卡", catTwo = null))
         val valued = repository.insertEntity(newLevel(levelId = "act-valued", catOne = "活动关卡", catTwo = "已有名"))
@@ -633,11 +569,8 @@ class ArkLevelRepositoryTest : TestDbSupport() {
         assertEquals("", repository.findById(1L)!!.catTwo)
     }
 
-    // ------------------------------------------------------------------ updated_at
-
     @Test
     fun insertEntityWritesUpdatedAtFromEntityDefault() {
-        // 不显式传 updatedAt：新行走实体构造时刻（lite 窗口依赖它，缺失会让新行永远进不了 lite）
         val before = LocalDateTime.now().minusSeconds(1)
         val entity = repository.insertEntity(ArkLevelEntity(levelId = "act-1", stageId = "act-1", sha = "sha-1"))
 
@@ -656,7 +589,6 @@ class ArkLevelRepositoryTest : TestDbSupport() {
 
     @Test
     fun insertEntityNullUpdatedAtRoundTripsAsNull() {
-        // 存量行（迁移后未回填）的形态：NULL 必须能读回，否则 mapTo 会在非空属性上炸掉
         val entity = repository.insertEntity(newLevel(levelId = "act-1", updatedAt = null))
 
         assertNull(repository.findById(entity.id)!!.updatedAt)
@@ -664,15 +596,12 @@ class ArkLevelRepositoryTest : TestDbSupport() {
 
     @Test
     fun upsertDoesNotRefreshUpdatedAt() {
-        // 锁死 V2 方案的核心约束：开放状态跑批走 saveAll 全列 upsert，SET 列表里若带上 updated_at，
-        // 每轮都会把整批活动关卡续期，lite 从 2.2K 膨胀到 49.9K。
-        // 这里连调用方显式改了值也一并锁住——防护在 SQL 层，不在调用方自觉。
         val original = LocalDateTime.of(2026, 1, 2, 3, 4, 5, 0)
         val inserted = repository.insertEntity(newLevel(levelId = "act-1", isOpen = true, updatedAt = original))
 
         val attached = repository.findById(inserted.id)!!
         attached.isOpen = false
-        attached.updatedAt = LocalDateTime.now() // 即使调用方给了一个新值
+        attached.updatedAt = LocalDateTime.now()
         repository.saveAll(listOf(attached))
 
         assertEquals(original, repository.findById(inserted.id)!!.updatedAt, "upsert 不得改写 updated_at")
@@ -681,9 +610,7 @@ class ArkLevelRepositoryTest : TestDbSupport() {
 
     @Test
     fun upsertHandlesNullUpdatedAtWithoutFailing() {
-        // 生产上必然出现的中间态：迁移后、回填完成前，开放状态跑批（updateLevelsOfTypeInBatch）
-        // 会把 updated_at 仍是 NULL 的行整页 upsert 回来。这里锁死该路径不报错，且 NULL 不被写成
-        // 某个伪造值——否则回填的「只处理 NULL 行」判据会失效，这些行永远进不了 lite 窗口。
+        // 开放状态更新可能先于回填执行，必须保留 NULL 才能在下一轮找到待回填行。
         val entity = repository.insertEntity(newLevel(levelId = "act-1", catOne = "活动关卡", updatedAt = null))
         assertNull(repository.findById(entity.id)!!.updatedAt)
 
@@ -699,7 +626,6 @@ class ArkLevelRepositoryTest : TestDbSupport() {
 
     @Test
     fun findAllOrderedIsOrderedByStageIdThenId() {
-        // 版本摘要按该顺序拼接，顺序不确定会让同一份数据算出两个版本号
         repository.insertEntity(newLevel(levelId = "b", stageId = "st-2"))
         repository.insertEntity(newLevel(levelId = "a", stageId = "st-1"))
         repository.insertEntity(newLevel(levelId = "c", stageId = "st-2"))
@@ -711,8 +637,6 @@ class ArkLevelRepositoryTest : TestDbSupport() {
 
     @Test
     fun findAllUpdatedSinceFiltersByWindow() {
-        // lite 判据只按时间窗，**不限关卡类型**：主线大版本更新时用户同样集中消费新主线关卡，
-        // 类型过滤会让 lite 恰好在流量高峰缺数据（评审意见：主题曲更新时也有大流量）
         val cutoff = LocalDateTime.of(2026, 6, 25, 0, 0, 0)
         val actNew = repository.insertEntity(
             newLevel(levelId = "act-new", catOne = "活动关卡", updatedAt = cutoff.plusDays(1)),
@@ -745,7 +669,6 @@ class ArkLevelRepositoryTest : TestDbSupport() {
 
     @Test
     fun updateUpdatedAtByIdsOnlyFillsNullRows() {
-        // 并发防护：轮询期间新同步进来的行已由 INSERT 写入真实时刻，回填不得覆盖它
         val ts = LocalDateTime.of(2026, 1, 2, 3, 4, 5, 0)
         val blank = repository.insertEntity(newLevel(levelId = "act-1", updatedAt = null))
         val filled = repository.insertEntity(newLevel(levelId = "act-2", updatedAt = ts))

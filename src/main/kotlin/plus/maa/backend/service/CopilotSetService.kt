@@ -22,10 +22,6 @@ import plus.maa.backend.repository.ktorm.CopilotSetRepository
 import java.time.LocalDateTime
 import kotlin.time.Duration.Companion.hours
 
-/**
- * @author dragove
- * create on 2024-01-01
- */
 @Service
 class CopilotSetService(
     private val copilotSetRepository: CopilotSetRepository,
@@ -34,13 +30,6 @@ class CopilotSetService(
 ) {
     private val log = KotlinLogging.logger { }
 
-    /**
-     * 创建作业集
-     *
-     * @param req    作业集创建请求
-     * @param userId 创建者用户id
-     * @return 作业集id
-     */
     fun create(req: CopilotSetCreateReq, userId: Long): Long {
         val now = LocalDateTime.now()
 
@@ -62,9 +51,6 @@ class CopilotSetService(
         return entity.id
     }
 
-    /**
-     * 往作业集中加入作业id列表
-     */
     fun addCopilotIds(req: CopilotSetModCopilotsReq, userId: Long) {
         val copilotSet = copilotSetRepository.findByIdAsOptional(req.id).orElseThrow { IllegalArgumentException("作业集不存在") }
         Assert.state(copilotSet.creatorId == userId, "您不是该作业集的创建者，无权修改该作业集")
@@ -74,9 +60,6 @@ class CopilotSetService(
         copilotSetRepository.updateEntity(copilotSet)
     }
 
-    /**
-     * 往作业集中删除作业id列表
-     */
     fun removeCopilotIds(req: CopilotSetModCopilotsReq, userId: Long) {
         val copilotSet = copilotSetRepository.findByIdAsOptional(req.id).orElseThrow { IllegalArgumentException("作业集不存在") }
         Assert.state(copilotSet.creatorId == userId, "您不是该作业集的创建者，无权修改该作业集")
@@ -87,9 +70,6 @@ class CopilotSetService(
         copilotSetRepository.updateEntity(copilotSet)
     }
 
-    /**
-     * 更新作业集信息
-     */
     fun update(req: CopilotSetUpdateReq, userId: Long) {
         val copilotSet = copilotSetRepository.findByIdAsOptional(req.id).orElseThrow { IllegalArgumentException("作业集不存在") }
         Assert.state(copilotSet.creatorId == userId, "您不是该作业集的创建者，无权修改该作业集")
@@ -109,12 +89,7 @@ class CopilotSetService(
         copilotSetRepository.updateEntity(copilotSet)
     }
 
-    /**
-     * 删除作业集信息（逻辑删除，保留详情接口查询结果）
-     *
-     * @param id     作业集id
-     * @param userId 登陆用户id
-     */
+    /** 软删除后不再出现在列表中，仍可按 ID 查看详情。 */
     fun delete(id: Long, userId: Long) {
         log.info { "delete copilot set for id: $id, userId: $userId" }
         val copilotSet = copilotSetRepository.findByIdAsOptional(id).orElseThrow { IllegalArgumentException("作业集不存在") }
@@ -128,7 +103,6 @@ class CopilotSetService(
         val limit = req.limit
         val offset = page * limit
 
-        // 创建者过滤（ME 特判：登录时等价于自己的 id；非法 id 解析失败 → 空结果）
         val targetCreatorId: Long? = if (!req.creatorId.isNullOrBlank()) {
             if (req.creatorId == ME && userId != null) {
                 userId
@@ -168,7 +142,6 @@ class CopilotSetService(
         val copilotSet = copilotSetRepository.findByIdAsOptional(id).orElseThrow {
             IllegalArgumentException("作业集不存在")
         }
-        // 60分钟内限制同一个用户对访问量的增加
         val key = COPILOT_SET_VIEW_KEY(id, userIdOrIpAddress)
         val visitResult = redisCache.setCacheIfAbsent(
             key,

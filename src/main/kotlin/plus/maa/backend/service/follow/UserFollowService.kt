@@ -15,7 +15,6 @@ import java.time.ZoneId
 class UserFollowService(
     private val userRepository: UserRepository,
 ) {
-
     fun follow(userId: Long, followUserId: Long) {
         check(userId != followUserId) {
             "不能关注自己哦～"
@@ -35,10 +34,8 @@ class UserFollowService(
         val res = userRepository.follows(userId, pageable)
         val users = res.content
         val targetIds = users.map { it.userId }
-        // 查询关注时间
         val updatedAtMap = userRepository.getFollowUpdatedAtMap(userId, targetIds)
         val specialFollowIds = userRepository.getSpecialFollowedTargetIds(userId, targetIds)
-        // 查询哪些目标也关注了我（用于判断 MUTUAL）
         val mutualIds = userRepository.getFollowerTargetIds(targetIds, userId)
         val enriched = users.map { user ->
             val info = user.toMaaUserInfo()
@@ -57,10 +54,8 @@ class UserFollowService(
         val res = userRepository.fans(userId, pageable)
         val users = res.content
         val fanIds = users.map { it.userId }
-        // 批量查询粉丝关注我的时间
         val fanUpdatedAtMap = userRepository.getFansUpdatedAtMap(fanIds, userId)
         val specialFollowIds = userRepository.getSpecialFollowedTargetIds(userId, fanIds)
-        // 查询我关注了哪些粉丝（用于判断 MUTUAL）
         val iFollowBackIds = userRepository.getFollowedTargetIds(userId, fanIds)
         val enriched = users.map { user ->
             val info = user.toMaaUserInfo()

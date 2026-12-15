@@ -9,15 +9,6 @@ import java.util.Locale
 
 private val log = KotlinLogging.logger { }
 
-/**
- * @author john180
- *
- *
- * Memory level will be tagged like this:<br></br>
- * MEMORY -> POSITION -> OPERATOR_NAME == obt/memory/LEVEL_ID<br></br>
- * eg:<br></br>
- * 悖论模拟 -> 狙击 -> 克洛丝 == obt/memory/level_memory_kroos_1<br></br>
- */
 class MemoryParser(
     private val dataHolder: ArkGameDataHolder,
 ) : ArkLevelParser {
@@ -31,12 +22,12 @@ class MemoryParser(
                 .stageId!!
                 .split("_".toRegex())
                 .dropLastWhile { it.isEmpty() }
-                .toTypedArray() // mem_aurora_1
+                .toTypedArray() // 例如 mem_aurora_1
         if (chIdSplit.size != 3) {
             log.error { "[PARSER]悖论模拟关卡stageId异常: ${level.stageId}, level: ${level.levelId}" }
             return null
         }
-        val chId = chIdSplit[1] // aurora
+        val chId = chIdSplit[1]
         val character = dataHolder.findCharacter(chId)
         if (character == null) {
             log.error { "[PARSER]悖论模拟关卡未找到角色信息: ${level.stageId}, level: ${level.levelId}" }

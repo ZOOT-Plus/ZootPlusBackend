@@ -10,21 +10,10 @@ import plus.maa.backend.repository.entity.UserEntity
 import plus.maa.backend.repository.entity.UserFollowEntity
 import java.time.LocalDateTime
 
-/**
- * 用户模块 repository。
- *
- * - insert 用 executeAndReturnGeneratedKeys 回填自增 id；`userId == 0` 时省略 user_id 列（自增），
- *   否则显式携带
- * - follows/fans 返回 Spring Data [Page]，分页（COUNT + LIMIT/OFFSET）内联在本类。
- */
 @Repository
 class UserRepository(
     private val jdbi: Jdbi,
 ) {
-    // ------------------------------------------------------------------
-    // user 表基础 CRUD
-    // ------------------------------------------------------------------
-
     fun findByEmail(email: String): UserEntity? {
         return jdbi.withHandle<UserEntity?, Exception> { handle ->
             handle.createQuery("SELECT * FROM \"user\" WHERE email = :email LIMIT 1")
@@ -103,13 +92,9 @@ class UserRepository(
     }
 
     fun isNewEntity(entity: UserEntity): Boolean {
-        // userId 为 0 或数据库中不存在，则认为是新实体（与基线一致）
         return entity.userId == 0L || !existsById(entity.userId)
     }
 
-    /**
-     * 从 MaaUser 创建 UserEntity（userId 保持 0，视为新实体）
-     */
     fun createFromMaaUser(maaUser: MaaUser): UserEntity {
         return UserEntity(
             userName = maaUser.userName,
@@ -122,11 +107,7 @@ class UserRepository(
         )
     }
 
-    /**
-     * 插入并回填自增 user_id；userId != 0 时按基线行为显式携带 user_id 插入。
-     * 回填发生在传入实体对象上（原地修改，服务层依赖此行为，
-     * 如 UserService.register 在 save 后直接读 entity.userId）。
-     */
+    /** 注册后直接读取传入实体的 userId，须原地回填生成的主键。 */
     fun insertEntity(entity: UserEntity): UserEntity {
         val newId = jdbi.withHandle<Long, Exception> { handle ->
             if (entity.userId == 0L) {
@@ -169,9 +150,6 @@ class UserRepository(
         return entity
     }
 
-    /**
-     * 全列 UPDATE（本项目更新路径均为「读出全字段再改」，未改列写入原值，行为等价）。
-     */
     fun updateEntity(entity: UserEntity): UserEntity {
         jdbi.useHandle<Exception> { handle ->
             handle.createUpdate(
@@ -201,10 +179,6 @@ class UserRepository(
             updateEntity(entity)
         }
     }
-
-    // ------------------------------------------------------------------
-    // follow / unfollow（多语句事务）
-    // ------------------------------------------------------------------
 
     fun follow(userId: Long, followUserId: Long) {
         jdbi.useTransaction<Exception> { handle ->
@@ -274,10 +248,6 @@ class UserRepository(
         }
     }
 
-    /**
-     * 关注列表（IN 子查询）。返回 Spring Data [Page]：
-     * 分页逻辑（COUNT + LIMIT/OFFSET）内联在本方法；ORDER BY user_id 保证跨页稳定。
-     */
     fun follows(userId: Long, pageable: Pageable): Page<UserEntity> {
         val whereSql = "SELECT * FROM \"user\" WHERE user_id IN (SELECT follow_user_id FROM user_follow WHERE user_id = :userId)"
         val total = jdbi.withHandle<Long, Exception> { handle ->
@@ -299,9 +269,6 @@ class UserRepository(
         return PageImpl(data, pageable, total)
     }
 
-    /**
-     * 粉丝列表（IN 子查询），返回 Spring Data [Page]；ORDER BY user_id 保证跨页稳定。
-     */
     fun fans(userId: Long, pageable: Pageable): Page<UserEntity> {
         val whereSql = "SELECT * FROM \"user\" WHERE user_id IN (SELECT user_id FROM user_follow WHERE follow_user_id = :userId)"
         val total = jdbi.withHandle<Long, Exception> { handle ->
@@ -322,10 +289,6 @@ class UserRepository(
         }
         return PageImpl(data, pageable, total)
     }
-
-    // ------------------------------------------------------------------
-    // user_follow 复合主键查询与映射
-    // ------------------------------------------------------------------
 
     /**
      * 查询 userId 关注了 targetIds 中的哪些用户，返回 followUserId -> updatedAt 的映射
@@ -420,9 +383,6 @@ class UserRepository(
         }
     }
 
-    /**
-     * 查询 userId 关注了 targetIds 中的哪些用户，返回被关注的 targetIds 子集
-     */
     fun getFollowedTargetIds(userId: Long, targetIds: List<Long>): Set<Long> {
         if (targetIds.isEmpty()) return emptySet()
         return jdbi.withHandle<Set<Long>, Exception> { handle ->
@@ -437,9 +397,6 @@ class UserRepository(
         }
     }
 
-    /**
-     * 查询 targetIds 中哪些用户关注了 userId，返回关注了 userId 的 targetIds 子集
-     */
     fun getFollowerTargetIds(targetIds: List<Long>, userId: Long): Set<Long> {
         if (targetIds.isEmpty()) return emptySet()
         return jdbi.withHandle<Set<Long>, Exception> { handle ->
@@ -484,14 +441,9 @@ class UserRepository(
         }
     }
 
-    // ------------------------------------------------------------------
-    // 原生查询点
-    // ------------------------------------------------------------------
-
-    /** 按 id 查用户或 null（服务层负责 `?: UserEntity.UNKNOWN` 兜底）。 */
     fun findByIdOrNull(id: Long): UserEntity? = findById(id)
 
-    /** 用户名模糊搜索（LIKE 通配符转义，搜索词中的 %/_ 按字面匹配），粉丝数降序 + 分页。 */
+    /** 按字面子串搜索，% 和 _ 不作通配符。 */
     fun searchByUserName(userName: String, offset: Int, limit: Int): List<UserEntity> {
         val pattern = likeContainsPattern(userName)
         return jdbi.withHandle<List<UserEntity>, Exception> { handle ->

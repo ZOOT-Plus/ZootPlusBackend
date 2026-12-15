@@ -8,7 +8,6 @@
         </tr>
         <tr>
             <td style="padding: 25px 0;">
-                <!-- https://api.prts.plus/images/logo.png -->
                 <#include "logo.ftlh">
             </td>
         </tr>

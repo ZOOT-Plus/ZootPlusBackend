@@ -6,9 +6,7 @@ import plus.maa.backend.repository.entity.ArkLevelEntity
 
 @Component
 class ArkLevelEntityConverter {
-
     fun convertToEntityWithAutoId(arkLevel: ArkLevel): ArkLevelEntity {
-        // id 不设置（默认 0），由 repository insert 回填自增主键
         return ArkLevelEntity(
             levelId = arkLevel.levelId,
             stageId = arkLevel.stageId,

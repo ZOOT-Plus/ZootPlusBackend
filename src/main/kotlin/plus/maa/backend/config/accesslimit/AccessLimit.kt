@@ -2,9 +2,7 @@ package plus.maa.backend.config.accesslimit
 
 import java.lang.annotation.Inherited
 
-/**
- * @author Baip1995
- */
+/** 同一 IP 对同一路径最多连续请求 [times] 次，每次放行后重新计时 [second] 秒。 */
 @Inherited
 @MustBeDocumented
 @Target(
@@ -18,12 +16,6 @@ import java.lang.annotation.Inherited
     AnnotationRetention.RUNTIME,
 )
 annotation class AccessLimit(
-    /**
-     * 指定 second 时间内，API 最多的请求次数
-     */
     val times: Int = 3,
-    /**
-     * 指定时间 second，redis 数据过期时间
-     */
     val second: Int = 10,
 )

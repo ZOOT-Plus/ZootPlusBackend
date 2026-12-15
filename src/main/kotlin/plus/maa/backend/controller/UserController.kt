@@ -32,12 +32,6 @@ import plus.maa.backend.controller.response.user.MaaUserInfo
 import plus.maa.backend.service.EmailService
 import plus.maa.backend.service.UserService
 
-/**
- * 用户相关接口
- * [前端api约定文件](https://github.com/MaaAssistantArknights/maa-copilot-frontend/blob/dev/src/apis/auth.ts)
- *
- * @author AnselYuki
- */
 @Tag(name = "CopilotUser", description = "用户管理")
 @RequestMapping("/user")
 @Validated
@@ -47,11 +41,6 @@ class UserController(
     private val emailService: EmailService,
     private val helper: AuthenticationHelper,
 ) {
-    /**
-     * 更新当前用户的密码，根据原密码
-     *
-     * @return http响应
-     */
     @Operation(summary = "修改当前用户密码", description = "根据原密码")
     @ApiResponse(description = "修改密码结果")
     @RequireJwt
@@ -62,10 +51,8 @@ class UserController(
     }
 
     /**
-     * 更新用户详细信息
-     *
-     * @param updateDTO 用户信息参数
-     * @return http响应
+     * 仅支持修改用户名，去除首尾空白后长度须为 4 至 24 个字符。
+     * @param updateDTO 新用户名
      */
     @Operation(summary = "更新用户详细信息")
     @ApiResponse(description = "更新结果")
@@ -77,42 +64,31 @@ class UserController(
     }
 
     /**
-     * 邮箱重置密码
-     *
-     * @param passwordResetDTO 通过邮箱修改密码请求
-     * @return 成功响应
+     * 使用已注册邮箱收到的验证码重置密码。
+     * @param passwordResetDTO 邮箱、验证码和新密码
      */
     @PostMapping("/password/reset")
     @Operation(summary = "重置密码")
     @ApiResponse(description = "重置密码结果")
     fun passwordReset(@RequestBody passwordResetDTO: @Valid PasswordResetDTO): MaaResult<Unit> {
-        // 校验用户邮箱是否存在
         userService.checkUserExistByEmail(passwordResetDTO.email)
         userService.modifyPasswordByActiveCode(passwordResetDTO)
         return success()
     }
 
-    /**
-     * 验证码重置密码功能：
-     * 发送验证码用于重置
-     *
-     * @return 成功响应
-     */
+    /** 仅向已注册的邮箱发送验证码。 */
     @PostMapping("/password/reset_request")
     @Operation(summary = "发送用于重置密码的验证码")
     @ApiResponse(description = "验证码发送结果")
     fun passwordResetRequest(@RequestBody passwordResetVCodeDTO: @Valid PasswordResetVCodeDTO): MaaResult<Unit> {
-        // 校验用户邮箱是否存在
         userService.checkUserExistByEmail(passwordResetVCodeDTO.email)
         emailService.sendVCode(passwordResetVCodeDTO.email)
         return success()
     }
 
     /**
-     * 刷新token
-     *
-     * @param request http请求，用于获取请求头
-     * @return 成功响应
+     * 使用请求体中的刷新令牌换取访问令牌。下次刷新应使用本次响应中的刷新令牌。
+     * @param request 登录或上次刷新时返回的刷新令牌
      */
     @PostMapping("/refresh")
     @Operation(summary = "刷新token")
@@ -123,19 +99,15 @@ class UserController(
     }
 
     /**
-     * 用户注册
-     *
-     * @param user 传入用户参数
-     * @return 注册成功用户信息摘要
+     * 用户名去除首尾空白后长度须为 4 至 24 个字符。
+     * @param user 用户名、邮箱、密码和注册验证码
      */
     @PostMapping("/register")
     @Operation(summary = "用户注册")
     @ApiResponse(description = "注册结果")
     fun register(@RequestBody user: @Valid RegisterDTO): MaaResult<MaaUserInfo> = success(userService.register(user))
 
-    /**
-     * 获得注册时的验证码
-     */
+    /** 仅向未注册的邮箱发送验证码。 */
     @PostMapping("/sendRegistrationToken")
     @Operation(summary = "注册时发送验证码")
     @ApiResponse(description = "发送验证码结果", responseCode = "204")
@@ -145,19 +117,15 @@ class UserController(
     }
 
     /**
-     * 用户登录
-     *
-     * @param user 登录参数
-     * @return 成功响应，荷载JwtToken
+     * 登录成功后返回访问令牌、刷新令牌和用户信息。
+     * @param user 邮箱和密码
      */
     @PostMapping("/login")
     @Operation(summary = "用户登录")
     @ApiResponse(description = "登录结果")
     fun login(@RequestBody user: @Valid LoginDTO): MaaResult<MaaLoginRsp> = success("登陆成功", userService.login(user))
 
-    /**
-     * 获取当前登录用户信息
-     */
+    /** 需登录。用户不存在时，响应体中的 status_code 为 404。 */
     @GetMapping("/me")
     @Operation(summary = "获取当前登录用户信息")
     @ApiResponse(description = "当前用户详情信息")
@@ -166,9 +134,7 @@ class UserController(
         return success(userService.getMe(helper.userId))
     }
 
-    /**
-     * 查询用户信息（附带与当前用户的关系）
-     */
+    /** 登录后查询会附带关注关系和特别关注状态。 */
     @GetMapping("/info")
     @Operation(summary = "查询用户信息")
     @ApiResponse(responseCode = "200", description = "用户详情信息")
@@ -180,9 +146,7 @@ class UserController(
         return success(userService.getWithRelation(targetId, currentUserId))
     }
 
-    /**
-     * 批量获取用户信息
-     */
+    /** 每次最多查询 50 个 ID，按传入顺序返回，跳过不存在的用户。 */
     @GetMapping("/batch")
     @Operation(summary = "批量获取用户信息")
     @ApiResponse(description = "用户信息列表")
@@ -197,9 +161,7 @@ class UserController(
         return success(userService.getBatchUserInfos(ids, currentUserId))
     }
 
-    /**
-     * 用户模糊搜索
-     */
+    /** 按用户名子串匹配，% 和 _ 按字面处理。页码从 1 开始，每页最多 50 条。 */
     @GetMapping("/search")
     @Operation(summary = "用户模糊搜索")
     @ApiResponse(description = "模糊搜索匹配结果")

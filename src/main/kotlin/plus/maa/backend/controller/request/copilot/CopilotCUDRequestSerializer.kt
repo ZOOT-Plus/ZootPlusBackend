@@ -22,14 +22,7 @@ import kotlinx.serialization.json.jsonObject
 import kotlinx.serialization.json.jsonPrimitive
 import kotlinx.serialization.json.put
 
-/**
- * 兼容旧客户端的自定义序列化器：kotlinx 原生 sealed 多态要求请求体必须带 `type` 判别字段，
- * 否则反序列化失败。旧 MAA 客户端上传/更新时不携带 `type`，此处将其默认为 PRTS，
- * 使旧客户端无需改动即可继续作为自动化脚本作业工作。
- *
- * - deserialize: 读 JSON 对象，缺失/为 null 的 `type` 视作 PRTS，再按对应子类型反序列化。
- * - serialize: 输出 `type` 判别字段 + 子类型字段（仅测试/内部回写会用到）。
- */
+/** 旧客户端不传 type，而 kotlinx 的 sealed 多态反序列化要求判别字段。 */
 @OptIn(InternalSerializationApi::class, ExperimentalSerializationApi::class)
 object CopilotCUDRequestSerializer : KSerializer<CopilotCUDRequest> {
     override val descriptor: SerialDescriptor =
@@ -43,9 +36,7 @@ object CopilotCUDRequestSerializer : KSerializer<CopilotCUDRequest> {
             ?: throw SerializationException("CopilotCUDRequest 请求体必须是 JSON 对象")
         val typeElement = obj["type"]
         val type = when {
-            // 兼容：未传 type 默认 PRTS
             typeElement == null || typeElement is JsonNull -> "PRTS"
-
             else -> typeElement.jsonPrimitive.content
         }
         val subSerializer = when (type) {

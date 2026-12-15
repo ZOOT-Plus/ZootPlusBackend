@@ -24,10 +24,6 @@ import plus.maa.backend.service.sensitiveword.SensitiveWordService
 import java.time.LocalDateTime
 import plus.maa.backend.cache.InternalComposeCache as Cache
 
-/**
- * @author LoMu
- * Date  2023-02-17 15:00
- */
 @Service
 class CommentsAreaService(
     private val commentsAreaRepository: CommentsAreaRepository,
@@ -37,13 +33,6 @@ class CommentsAreaService(
     private val emailService: EmailService,
     private val sensitiveWordService: SensitiveWordService,
 ) {
-    /**
-     * 评论
-     * 每个评论都有一个uuid加持
-     *
-     * @param userId         登录用户 id
-     * @param commentsAddDTO CommentsRequest
-     */
     fun addComments(userId: Long, commentsAddDTO: CommentsAddDTO) {
         sensitiveWordService.validate(commentsAddDTO.message)
         val copilotId = commentsAddDTO.copilotId
@@ -58,7 +47,6 @@ class CommentsAreaService(
         }
 
         val parentCommentId = commentsAddDTO.fromCommentId
-        // 指定了回复对象但该对象不存在时抛出异常
         val parentComment = parentCommentId?.let { id -> requireCommentsAreaById(id) { "回复的评论不存在" } }
 
         notifyRelatedUser(userId, commentsAddDTO.message, copilot, parentComment)
@@ -103,14 +91,12 @@ class CommentsAreaService(
 
     fun deleteComments(userId: Long, commentsId: Long) {
         val commentsArea = requireCommentsAreaById(commentsId)
-        // 允许作者删除评论
         val copilot = copilotRepository.findByCopilotId(commentsArea.copilotId)
         require(userId == copilot?.uploaderId || userId == commentsArea.uploaderId) { "您无法删除不属于您的评论" }
 
         val now = LocalDateTime.now()
         commentsArea.delete = true
         commentsArea.deleteTime = now
-        // 删除所有回复：主评论下子评论批量软删除（单条 UPDATE），避免逐行 updateEntity 的 N 次 UPDATE
         if (commentsArea.mainCommentId == null) {
             commentsAreaRepository.softDeleteByMainCommentId(commentsId, now)
         }
@@ -118,12 +104,6 @@ class CommentsAreaService(
         Cache.invalidateCommentCountById(commentsArea.copilotId)
     }
 
-    /**
-     * 为评论进行点赞
-     *
-     * @param userId            登录用户 id
-     * @param commentsRatingDTO CommentsRatingDTO
-     */
     fun rates(userId: String, commentsRatingDTO: CommentsRatingDTO) {
         val commentId = commentsRatingDTO.commentId
         val commentsArea = requireCommentsAreaById(commentId)
@@ -133,25 +113,17 @@ class CommentsAreaService(
             userId,
             RatingType.fromRatingType(commentsRatingDTO.rating),
         )
-        // 更新评分后更新评论的点赞数
         val (likeCountChange, dislikeCountChange) = ratingService.calcLikeChange(ratingChange)
 
-        // 点赞数不需要在高并发下特别精准，大概就行，但是也得避免特别离谱的数字
+        // 计数允许并发误差，但不能为负。
         commentsArea.likeCount = (commentsArea.likeCount + likeCountChange).coerceAtLeast(0)
         commentsArea.dislikeCount = (commentsArea.dislikeCount + dislikeCountChange).coerceAtLeast(0)
 
         commentsAreaRepository.updateEntity(commentsArea)
     }
 
-    /**
-     * 评论置顶
-     *
-     * @param userId             登录用户 id
-     * @param commentsToppingDTO CommentsToppingDTO
-     */
     fun topping(userId: Long, commentsToppingDTO: CommentsToppingDTO) {
         val commentsArea = requireCommentsAreaById(commentsToppingDTO.commentId)
-        // 只允许作者置顶评论
         val copilot = copilotRepository.findByCopilotId(commentsArea.copilotId)
         require(userId == copilot?.uploaderId) { "只有作者才能置顶评论" }
 
@@ -159,19 +131,12 @@ class CommentsAreaService(
         commentsAreaRepository.updateEntity(commentsArea)
     }
 
-    /**
-     * 查询
-     *
-     * @param request CommentsQueriesDTO
-     * @return CommentsAreaInfo
-     */
     fun queriesCommentsArea(request: CommentsQueriesDTO): CommentsAreaInfo {
         val page = (request.page - 1).coerceAtLeast(0)
         val limit = if (request.limit > 0) request.limit else 10
         val pageable: Pageable = PageRequest.of(page, limit)
 
         val mainCommentsPage = if (request.justSeeId != null) {
-            // 如果指定了评论ID，直接查询该评论
             val comment = commentsAreaRepository.findById(request.justSeeId)
             if (comment != null && !comment.delete && comment.copilotId == request.copilotId && comment.mainCommentId == null) {
                 org.springframework.data.domain.PageImpl(listOf(comment), pageable, 1)
@@ -188,10 +153,9 @@ class CommentsAreaService(
         }
 
         val mainCommentIds = mainCommentsPage.content.mapNotNull { it.id }
-        // 获取子评论
         val subCommentsList = if (mainCommentIds.isNotEmpty()) {
             commentsAreaRepository.findByMainCommentId(mainCommentIds).onEach {
-                // 将已删除评论内容替换为空
+                // 保留已删除回复的位置，不返回原文。
                 if (it.delete) it.message = ""
             }
         } else {
@@ -202,7 +166,6 @@ class CommentsAreaService(
         val userFetcher = { id: Long ->
             userService.findByUserIdOrDefaultInCache(id).toMaaUser()
         }
-        // 转换主评论数据并填充用户名
         val commentsInfos = mainCommentsPage.content.map { mainComment ->
             val subCommentsInfos = (subCommentGroups[mainComment.id] ?: emptyList()).map { c ->
                 buildSubCommentsInfo(c, userFetcher(c.uploaderId))
@@ -218,9 +181,6 @@ class CommentsAreaService(
         )
     }
 
-    /**
-     * 转换子评论数据并填充用户名
-     */
     private fun buildSubCommentsInfo(c: CommentsAreaEntity, user: MaaUser) = SubCommentsInfo(
         commentId = c.id,
         uploader = user.userName,

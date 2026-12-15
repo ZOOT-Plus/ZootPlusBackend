@@ -3,9 +3,6 @@ package plus.maa.backend.controller.response
 import org.springframework.http.HttpStatus
 import plus.maa.backend.common.MaaStatusCode
 
-/**
- * @author john180
- */
 class MaaResultException(
     val code: Int,
     val msg: String?,

@@ -8,17 +8,6 @@ import plus.maa.backend.service.level.ArkGameDataHolder
 import plus.maa.backend.service.level.ArkLevelType
 import java.util.Locale
 
-/**
- * @author john180
- *
- *
- * Main story level will be tagged like this:<br></br>
- * MAINLINE -> CHAPTER_NAME -> StageCode == obt/main/LEVEL_ID<br></br>
- * eg:<br></br>
- * 主题曲 -> 序章：黑暗时代·上 -> 0-1 == obt/main/level_main_00-01<br></br>
- * 主题曲 -> 第四章：急性衰竭 -> S4-7 == obt/main/level_sub_04-3-1<br></br>
- */
-
 class MainlineParser(
     private val dataHolder: ArkGameDataHolder,
 ) : ArkLevelParser {
@@ -32,15 +21,16 @@ class MainlineParser(
                 .levelId!!
                 .split("/".toRegex())
                 .dropLastWhile { it.isEmpty() }
-                .toTypedArray()[2] // level_main_10-02
+                .toTypedArray()[2]
         val chapterStrSplit =
-            chapterLevelId.split("_".toRegex()).dropLastWhile { it.isEmpty() }.toTypedArray() // level main 10-02
-        val diff = parseDifficulty(chapterStrSplit[1]) // easy、main
+            chapterLevelId.split("_".toRegex()).dropLastWhile { it.isEmpty() }.toTypedArray()
+        val diff = parseDifficulty(chapterStrSplit[1])
+        // 难度和编号之间可能还有其他字段，如 level_easy_sub_09-1-1。
         val stageCodeEncoded =
-            chapterStrSplit[chapterStrSplit.size - 1] // 10-02  remark: obt/main/level_easy_sub_09-1-1
+            chapterStrSplit[chapterStrSplit.size - 1]
         val chapterStr =
-            stageCodeEncoded.split("-".toRegex()).dropLastWhile { it.isEmpty() }.toTypedArray()[0] // 10 (str)
-        val chapter = chapterStr.toInt() // 10 (int)
+            stageCodeEncoded.split("-".toRegex()).dropLastWhile { it.isEmpty() }.toTypedArray()[0]
+        val chapter = chapterStr.toInt()
 
         val zone = dataHolder.findZone(level.levelId, tilePos.code, tilePos.stageId!!) ?: return null
 

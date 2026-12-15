@@ -26,48 +26,9 @@ import java.time.Instant
 import java.time.LocalDateTime
 import java.time.temporal.ChronoUnit
 
-/**
- * UserRepository 的真实数据库集成测试（zonky embedded-postgres + Flyway 迁移）。
- *
- * 覆盖方法（全部 public 方法，含继承的 findAll/count）：
- * findByEmail / existsByUserName / findAllById / findById / deleteById / existsById / findAll / count /
- * createFromMaaUser / insertEntity / updateEntity / save / follow / unfollow / follows / fans /
- * getFollowUpdatedAtMap / findFollow / setSpecialFollow / getSpecialFollowedTargetIds /
- * getSpecialFollowerIds / getFansUpdatedAtMap / getFollowedTargetIds / getFollowerTargetIds /
- * isFollowing / isSpecialFollowing / searchByUserName。
- *
- * 原生查询点（UserService 层）：
- * - UserService.findByUserIdOrDefault、UserService.get、UserService.search
- *   通过真实 UserService 实例直接覆盖 —— 仅用 mockk 替换 EmailService/PasswordEncoder 两个与查询无关的
- *   重依赖，其余（repository/UserDetailServiceImpl/JwtService）均为真实实现。
- * - InternalComposeCache.getMaaUserCache 缓存 UserEntity 的路径经 UserService.findByUserIdOrDefaultInCache
- *   覆盖（见 findByUserIdOrDefaultInCacheCachesAndInvalidates）。
- *
- * 未覆盖点及原因：
- * - UserService 其余方法（login/register/modifyPassword/getMe 等）依赖 Redis 验证码、邮件发送、
- *   Spring Security 上下文，不属于 repository 基线范围，由服务层测试另行覆盖。
- * - 事务边界：手动 new 出的 repository 没有 Spring AOP 代理，@Transactional 不覆盖 Jdbi；
- *   follow/unfollow 的原子性由内部 jdbi.useTransaction 保证（见 follow_rollsBackAllStatementsWhenLaterStatementFails）。
- *
- * 行为记录：
- * 1. follow/unfollow 幂等：重复 follow 不重复插行、计数不重复加；未关注时 unfollow 为 no-op。
- * 2. 自关注（userId==followUserId）被允许：user_follow 插入 (1,1)，following_count 与 fans_count 各自 +1。
- * 3. follow 不存在的用户：user_follow 照常插入、fans 计数 UPDATE 0 行不报错（无外键约束）。
- * 4. setSpecialFollow 对相同值重复设置仍返回 true（PG UPDATE 按 WHERE 匹配行计数，不比较新旧值）。
- * 5. save 显式指定不存在的非零主键（如 999）时按给定值插入；
- *    **显式赋 0 的主键自增回填**（data class 无法区分「显式赋 0」与「未赋值」，见 save_explicitZeroIdBackfillsId）。
- * 6. pwd_update_time 为 timestamp(3)（无时区），毫秒以下精度被数据库舍入，读回与写入差 < 1ms。
- * 7. findByEmail 等值比较区分大小写（PG text `=`）。
- * 8. user_name 无唯一约束，重复 userName 可共存。
- * 9. UserService.search 的 LIKE 通配符 `%`/`_` 已转义，搜索词按字面匹配。
- * 10. findByUserIdOrDefaultInCache 会把 UNKNOWN 也写入缓存。
- * 11. follows/fans 返回 Page（COUNT + LIMIT/OFFSET、无 ORDER BY，与基线 paginate 语义一致）。
- */
 class UserRepositoryTest : TestDbSupport() {
-
     private val repository = UserRepository(jdbi)
 
-    /** 真实 UserService（仅 EmailService/PasswordEncoder 为 mock，查询路径不触及）。 */
     private val userService: UserService by lazy {
         UserService(
             userRepository = repository,
@@ -78,11 +39,6 @@ class UserRepositoryTest : TestDbSupport() {
         )
     }
 
-    // ------------------------------------------------------------------
-    // 数据准备 helpers（独立于被测 repository，经 Jdbi 直接写表）
-    // ------------------------------------------------------------------
-
-    /** 插入一个用户，userId 走自增。时间戳保持毫秒精度，避免 timestamp(3) 舍入歧义。 */
     private fun addUser(
         userName: String,
         email: String,
@@ -104,7 +60,6 @@ class UserRepositoryTest : TestDbSupport() {
         return user
     }
 
-    /** 直接写一条 user_follow（不要求用户存在，表无外键约束）。 */
     private fun addFollow(
         userId: Long,
         followUserId: Long,
@@ -160,10 +115,6 @@ class UserRepositoryTest : TestDbSupport() {
         assertEquals("23505", psql!!.sqlState)
     }
 
-    // ------------------------------------------------------------------
-    // findByEmail
-    // ------------------------------------------------------------------
-
     @Test
     fun findByEmail_hitAndMiss() {
         addUser("alice", "alice@example.com")
@@ -172,17 +123,11 @@ class UserRepositoryTest : TestDbSupport() {
         assertNotNull(found)
         assertEquals("alice", found!!.userName)
         assertNull(repository.findByEmail("nobody@example.com"))
-        // 基线：PG text 等值比较区分大小写
         assertNull(repository.findByEmail("Alice@example.com"))
     }
 
-    // ------------------------------------------------------------------
-    // existsByUserName
-    // ------------------------------------------------------------------
-
     @Test
     fun existsByUserName_trueFalseAndDuplicatesAllowed() {
-        // 基线：user_name 无唯一约束（仅普通索引），重复 userName 可共存
         addUser("dup", "dup-1@example.com")
         addUser("dup", "dup-2@example.com")
 
@@ -191,29 +136,19 @@ class UserRepositoryTest : TestDbSupport() {
         assertEquals(2, repository.count())
     }
 
-    // ------------------------------------------------------------------
-    // findAllById
-    // ------------------------------------------------------------------
-
     @Test
     fun findAllById_partialHitAndEmptyGuard() {
         val a = addUser("a", "a@example.com")
         val b = addUser("b", "b@example.com")
         addUser("c", "c@example.com")
 
-        // 部分命中：不存在的 id 被忽略，顺序不保证 → 按集合比较
         val hit = repository.findAllById(listOf(a.userId, b.userId, 999L))
         assertEquals(setOf(a.userId, b.userId), hit.map { it.userId }.toSet())
 
         assertTrue(repository.findAllById(emptyList<Long>()).isEmpty())
 
-        // 全部不存在 → 空列表
         assertTrue(repository.findAllById(listOf(888L, 999L)).isEmpty())
     }
-
-    // ------------------------------------------------------------------
-    // findById / deleteById / existsById / findAll / count（含原继承方法）
-    // ------------------------------------------------------------------
 
     @Test
     fun findById_hitMissAndZero() {
@@ -256,14 +191,10 @@ class UserRepositoryTest : TestDbSupport() {
         assertEquals(2, repository.findAll().size)
     }
 
-    // ------------------------------------------------------------------
-    // createFromMaaUser
-    // ------------------------------------------------------------------
-
     @Test
     fun createFromMaaUser_copiesFieldsAndKeepsUserIdZero() {
         val maaUser = MaaUser(
-            userId = "42", // 基线：userId 不搬运，实体 userId 保持 0（新实体）
+            userId = "42",
             userName = "maa-name",
             email = "maa@example.com",
             password = "maa-pwd",
@@ -284,10 +215,6 @@ class UserRepositoryTest : TestDbSupport() {
         assertEquals(6, entity.followingCount)
         assertEquals(8, entity.fansCount)
     }
-
-    // ------------------------------------------------------------------
-    // insertEntity
-    // ------------------------------------------------------------------
 
     @Test
     fun insertEntity_backfillsIdAndRoundTripsAllColumns() {
@@ -338,7 +265,7 @@ class UserRepositoryTest : TestDbSupport() {
         addUser("first", "same@example.com")
         val second = UserEntity(
             userName = "second",
-            email = "same@example.com", // 命中唯一索引 idx_user_user_email
+            email = "same@example.com",
             password = "pwd",
             status = 0,
             pwdUpdateTime = Instant.parse("2024-01-01T00:00:00Z"),
@@ -351,7 +278,7 @@ class UserRepositoryTest : TestDbSupport() {
 
     @Test
     fun insertEntity_pwdUpdateTimeTruncatedToTimestamp3Millis() {
-        // 基线：pwd_update_time 为 timestamp(3) 无时区列，毫秒以下精度被数据库舍入
+        // pwd_update_time 为 timestamp(3)，读回时会舍入到毫秒。
         val subMillis = Instant.parse("2024-03-03T03:03:03.123456789Z")
         val entity = repository.insertEntity(
             UserEntity(
@@ -369,10 +296,6 @@ class UserRepositoryTest : TestDbSupport() {
         val diffNanos = ChronoUnit.NANOS.between(subMillis, loaded.pwdUpdateTime)
         assertTrue(Math.abs(diffNanos) < 1_000_000L, "读回与写入应相差 <1ms，实际 diff=${diffNanos}ns")
     }
-
-    // ------------------------------------------------------------------
-    // updateEntity（迁移后为全列 SET；断言与基线 flushChanges 场景一致）
-    // ------------------------------------------------------------------
 
     @Test
     fun updateEntity_onlyChangedColumnsAreFlushed() {
@@ -421,10 +344,6 @@ class UserRepositoryTest : TestDbSupport() {
         assertEquals(22, re.fansCount)
     }
 
-    // ------------------------------------------------------------------
-    // save
-    // ------------------------------------------------------------------
-
     @Test
     fun save_newEntityInsertsAndBackfillsId() {
         val user = UserEntity(
@@ -466,7 +385,6 @@ class UserRepositoryTest : TestDbSupport() {
 
     @Test
     fun save_explicitZeroIdBackfillsId() {
-        // data class 无法区分「显式赋 0」与「未赋值」，userId==0 一律视为新实体 → 自增回填。
         val user = UserEntity(
             userId = 0L,
             userName = "save-zero",
@@ -497,10 +415,6 @@ class UserRepositoryTest : TestDbSupport() {
         assertEquals(42, repository.findById(user.userId)!!.fansCount)
     }
 
-    // ------------------------------------------------------------------
-    // follow / unfollow（事务多语句）
-    // ------------------------------------------------------------------
-
     @Test
     fun follow_insertsRowAndIncrementsBothCounters() {
         val a = addUser("follower", "follower@example.com")
@@ -524,7 +438,7 @@ class UserRepositoryTest : TestDbSupport() {
         val b = addUser("idem-b", "idem-b@example.com")
 
         repository.follow(a.userId, b.userId)
-        repository.follow(a.userId, b.userId) // 重复 follow：check-then-act 直接 return
+        repository.follow(a.userId, b.userId)
 
         assertEquals(1, totalFollowRows(), "重复 follow 不应重复插行")
         assertEquals(1, countFollow(a.userId, b.userId))
@@ -534,7 +448,6 @@ class UserRepositoryTest : TestDbSupport() {
 
     @Test
     fun follow_selfFollowIsAllowedAndCountsBothSides() {
-        // 基线：自关注被允许 —— 插入 (1,1)，following_count 与 fans_count 各自 +1（同一行被两个 UPDATE 命中）
         val a = addUser("self", "self@example.com")
 
         repository.follow(a.userId, a.userId)
@@ -546,7 +459,7 @@ class UserRepositoryTest : TestDbSupport() {
 
     @Test
     fun follow_nonExistentUserInsertsRowWithoutFkError() {
-        // 基线：user_follow 无外键约束 —— 关注不存在的用户照常插行，fans 计数 UPDATE 0 行不报错
+        // user_follow 没有外键约束，目标用户不存在也能插入。
         val a = addUser("lonely", "lonely@example.com")
 
         repository.follow(a.userId, 999L)
@@ -558,8 +471,6 @@ class UserRepositoryTest : TestDbSupport() {
 
     @Test
     fun follow_rollsBackAllStatementsWhenLaterStatementFails() {
-        // 验证：follow 的 检查→插入→双计数更新 必须原子提交/回滚
-        // （内部 jdbi.useTransaction 保证；此处用 TransactionTemplate 模拟外层 Spring 事务边界）。
         val a = addUser("tx-a", "tx-a@example.com")
         val b = addUser("tx-b", "tx-b@example.com")
 
@@ -582,12 +493,10 @@ class UserRepositoryTest : TestDbSupport() {
             val ex = assertThrows(Exception::class.java) {
                 tx.execute<Unit> { repository.follow(a.userId, b.userId) }
             }
-            // 异常链应包含 PSQLException（Jdbi 包装后 cause 链保留原始 SQL 异常）
             val psql = findPsqlException(ex)
             if (psql != null) {
                 assertEquals("P0001", psql.sqlState)
             }
-            // 回滚后：user_follow 无残留行，双方计数不变（无论异常形态如何，事务必须整体回滚）
             assertEquals(0, countFollow(a.userId, b.userId))
             assertEquals(0, repository.findById(a.userId)!!.followingCount)
             assertEquals(0, repository.findById(b.userId)!!.fansCount)
@@ -615,7 +524,6 @@ class UserRepositoryTest : TestDbSupport() {
         val a = addUser("uf-idem", "uf-idem@example.com")
         val b = addUser("uf-idem-b", "uf-idem-b@example.com")
 
-        // 未关注时调用：no-op，不抛异常、不产生负计数
         repository.unfollow(a.userId, b.userId)
 
         assertEquals(0, totalFollowRows())
@@ -637,10 +545,6 @@ class UserRepositoryTest : TestDbSupport() {
         assertEquals(1, repository.findById(a.userId)!!.followingCount)
         assertEquals(1, repository.findById(b.userId)!!.fansCount)
     }
-
-    // ------------------------------------------------------------------
-    // follows / fans（IN 子查询 + 分页，返回 Page）
-    // ------------------------------------------------------------------
 
     @Test
     fun follows_returnsFollowedUsersIncludingSpecial() {
@@ -668,7 +572,6 @@ class UserRepositoryTest : TestDbSupport() {
 
     @Test
     fun follows_excludesDeletedFollowedUser() {
-        // IN 子查询语义：关注列表中已被删除的用户不再返回
         val a = addUser("fa-del", "fa-del@example.com")
         val b = addUser("fb-del", "fb-del@example.com")
         val c = addUser("fc-del", "fc-del@example.com")
@@ -698,7 +601,6 @@ class UserRepositoryTest : TestDbSupport() {
 
     @Test
     fun follows_paginateMatchesUserFollowServiceUsage() {
-        // UserFollowService:36,58 在 follows/fans 上按 pageable 分页（COUNT + LIMIT/OFFSET）
         val a = addUser("fp", "fp@example.com")
         val b = addUser("fp-b", "fp-b@example.com")
         val c = addUser("fp-c", "fp-c@example.com")
@@ -709,7 +611,6 @@ class UserRepositoryTest : TestDbSupport() {
 
         assertEquals(2L, page.totalElements)
         assertEquals(1, page.content.size)
-        // 无 ORDER BY，页内元素应为 b / c 之一（size=1 的页不可能同时含两者）
         assertTrue(
             page.content.single().userId in setOf(b.userId, c.userId),
             "页内元素应为 b 或 c 之一，实际=${page.content.map { it.userId }}",
@@ -717,10 +618,6 @@ class UserRepositoryTest : TestDbSupport() {
         assertEquals(1, repository.follows(a.userId, PageRequest.of(1, 1)).content.size)
         assertTrue(repository.follows(a.userId, PageRequest.of(5, 1)).content.isEmpty())
     }
-
-    // ------------------------------------------------------------------
-    // user_follow 复合主键查询与映射（getFollowUpdatedAtMap / findFollow / setSpecialFollow / ...）
-    // ------------------------------------------------------------------
 
     @Test
     fun getFollowUpdatedAtMap_hitsPartialAndEmptyGuard() {
@@ -758,9 +655,8 @@ class UserRepositoryTest : TestDbSupport() {
         assertTrue(repository.findFollow(1L, 2L)!!.specialFollow)
         assertTrue(repository.setSpecialFollow(1L, 2L, false))
         assertFalse(repository.findFollow(1L, 2L)!!.specialFollow)
-        // 基线：相同值重复设置仍返回 true（PG UPDATE 按 WHERE 匹配行计数，不比较新旧值）
+        // PostgreSQL 按匹配行计数，即使值没变也会返回成功。
         assertTrue(repository.setSpecialFollow(1L, 2L, false))
-        // 未关注时返回 false 且不插行（服务层 UserFollowService:80-92 依赖此布尔）
         assertFalse(repository.setSpecialFollow(1L, 9L, true))
         assertEquals(0, countFollow(1L, 9L))
         assertEquals(1, totalFollowRows())
@@ -835,10 +731,6 @@ class UserRepositoryTest : TestDbSupport() {
         assertFalse(repository.isSpecialFollowing(1L, 9L))
     }
 
-    // ------------------------------------------------------------------
-    // 原生查询点：UserService（ANALYSIS §3 序号 6/7/8）
-    // ------------------------------------------------------------------
-
     @Test
     fun findByUserIdOrDefault_returnsEntityOrUnknown() {
         val a = addUser("fbyid", "fbyid@example.com")
@@ -874,28 +766,20 @@ class UserRepositoryTest : TestDbSupport() {
         val alice = addUser("alice", "alice@example.com", fansCount = 5)
         val alicia = addUser("alicia", "alicia@example.com", fansCount = 10)
         addUser("bob", "bob@example.com", fansCount = 3)
-        // 含 LIKE 元字符的用户名，用于验证转义后按字面匹配
         val under = addUser("a_b", "a_b@example.com", fansCount = 7)
         val percent = addUser("c%d", "c%d@example.com", fansCount = 8)
 
-        // 命中 + 粉丝数降序
         assertEquals(
             listOf(alicia.userId, alice.userId),
             userService.search("ali", 0, 10).map { it.userId },
         )
-        // 分页边界
         assertEquals(listOf(alicia.userId), userService.search("ali", 0, 1).map { it.userId })
         assertEquals(listOf(alice.userId), userService.search("ali", 1, 1).map { it.userId })
         assertTrue(userService.search("ali", 10, 1).isEmpty(), "offset 越界返回空")
-        // 未命中
         assertTrue(userService.search("zzz", 0, 10).isEmpty())
-        // 空关键词 `%%` 匹配全表
         assertEquals(5, userService.search("", 0, 10).size)
-        // 修复：`_` 转义后按字面匹配，仅命中含下划线的用户名
         assertEquals(listOf(under.userId), userService.search("_", 0, 10).map { it.userId })
-        // 修复：`%` 转义后按字面匹配，仅命中含百分号的用户名
         assertEquals(listOf(percent.userId), userService.search("%", 0, 10).map { it.userId })
-        // 含元字符的子串同样按字面匹配
         assertEquals(listOf(under.userId), userService.search("a_", 0, 10).map { it.userId })
         assertEquals(listOf(percent.userId), userService.search("c%", 0, 10).map { it.userId })
     }
@@ -906,23 +790,19 @@ class UserRepositoryTest : TestDbSupport() {
         InternalComposeCache.invalidateMaaUserById("1")
         val user = addUser("cached", "cached@example.com")
 
-        // 首次调用回源查库并写入缓存
         val first = userService.findByUserIdOrDefaultInCache(user.userId)
         assertEquals(user.userId, first.userId)
         assertNotNull(InternalComposeCache.getMaaUserCache(user.userId.toString()), "首次调用后应命中缓存")
 
-        // 删库后缓存仍返回旧实体（基线：缓存回源不查库，且缓存的是可变 UserEntity）
         repository.deleteById(user.userId)
         val second = userService.findByUserIdOrDefaultInCache(user.userId)
         assertEquals(user.userId, second.userId)
 
-        // 失效后回源查库 → UNKNOWN（UNKNOWN 也会被写回缓存）
         InternalComposeCache.invalidateMaaUserById(user.userId.toString())
         val third = userService.findByUserIdOrDefaultInCache(user.userId)
         assertEquals(0L, third.userId)
         assertNotNull(InternalComposeCache.getMaaUserCache(user.userId.toString()))
 
-        // 清理
         InternalComposeCache.invalidateMaaUserById(user.userId.toString())
     }
 }

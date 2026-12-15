@@ -17,17 +17,7 @@ import plus.maa.backend.service.level.ArkLevelV2Service
 import plus.maa.backend.service.level.LevelCachePolicy
 import plus.maa.backend.service.level.LevelSnapshot
 
-/**
- * [ArkLevelController] 的 v2 端点测试。
- *
- * 直接构造控制器（依赖用 mockk），不加载 Spring 上下文——本仓库 `@SpringBootTest` 依赖 gitignore 掉的
- * `application-dev.yml`，在本机与 CI 上都必然失败。此处只验证端点自身的行为：变体转发、
- * `Cache-Control`/`ETag` 头、以及两个端点给出的版本号一致。
- *
- * 响应对象按控制器约定（同 `CopilotController`）在构造时注入，故每个用例先取一个新的 mock response。
- */
 class ArkLevelControllerV2Test {
-
     private val v1Service = mockk<ArkLevelService>(relaxed = true)
 
     private val fullVersion = "11111111111111111111111111111111"
@@ -45,26 +35,18 @@ class ArkLevelControllerV2Test {
         updatedAt = null,
     )
 
-    // 缓存键只含 lite：两个变体各一份快照，withSize 由 controller 在缓存之外投影
     private val v2Service = mockk<ArkLevelV2Service> {
         every { snapshot(false) } returns LevelSnapshot(fullVersion, listOf(row("full")))
         every { snapshot(true) } returns LevelSnapshot(liteVersion, listOf(row("lite")))
     }
 
-    /**
-     * 每次请求重新构造控制器：请求/响应对象是构造注入的，复用会读到上一次写的头。
-     *
-     * 请求对象必须显式给方法名（`MockHttpServletRequest()` 的 method 为 null）：
-     * `ServletWebRequest.checkNotModified` 只在安全方法（GET/HEAD/OPTIONS/TRACE）上才写 ETag 并判 304，
-     * method 为 null 时 ETag 不会被写出、命中条件请求还会被降级成 412。
-     */
+    /** 必须显式设置 GET，否则 checkNotModified 不写 ETag，条件命中也可能返回 412。 */
     private fun getRequest(rawQuery: String? = null) = MockHttpServletRequest("GET", "/arknights/level/v2").apply {
         queryString = rawQuery
     }
 
     private var response = MockHttpServletResponse()
 
-    /** 发一次请求；`rawQuery` 为原始查询串（null 表示无查询串）。 */
     private fun call(
         v: String? = null,
         lite: Boolean = false,
@@ -80,7 +62,6 @@ class ArkLevelControllerV2Test {
         return response
     }
 
-    /** 发一次版本探测请求。 */
     private fun callVersion(): Pair<MockHttpServletResponse, MaaResult<LevelVersions>> {
         response = MockHttpServletResponse()
         val result = ArkLevelController(v1Service, v2Service, getRequest(), response).getLevelVersions()
@@ -112,8 +93,6 @@ class ArkLevelControllerV2Test {
 
     @Test
     fun nonCanonicalQueryStringsGetShortCacheEvenWhenTheVersionMatches() {
-        // 非规范写法能返回正确内容，但每个写法都是 WAF/浏览器里的独立缓存条目 → 只给短缓存，
-        // 使其无法把长缓存空间撑大
         listOf(
             "lite=$fullVersion" to false,
             "v=$fullVersion&lite=false" to false,
@@ -159,8 +138,6 @@ class ArkLevelControllerV2Test {
 
     @Test
     fun matchingIfNoneMatchYields304WithNoBody() {
-        // 浏览器/WAF 带 If-None-Match 回来时应换到 304：省掉整份响应体（full 变体 660K）。
-        // 返回 null 是必须的——照常返回 MaaResult 的话 304 也会被写出 body。
         response = MockHttpServletResponse()
         val request = getRequest("v=$fullVersion").apply { addHeader(HttpHeaders.IF_NONE_MATCH, "W/\"$fullVersion\"") }
         val result = ArkLevelController(v1Service, v2Service, request, response).getLevelsV2(fullVersion, false, false)
@@ -173,7 +150,6 @@ class ArkLevelControllerV2Test {
 
     @Test
     fun staleIfNoneMatchStillReturnsCurrentData() {
-        // 版本号变化后客户端带着旧 ETag 回来：必须给 200 + 当前数据（自愈路径），不能给 304
         response = MockHttpServletResponse()
         val request = getRequest("v=$fullVersion").apply { addHeader(HttpHeaders.IF_NONE_MATCH, "W/\"${"0".repeat(32)}\"") }
         val result = ArkLevelController(v1Service, v2Service, request, response).getLevelsV2(fullVersion, false, false)
@@ -185,7 +161,6 @@ class ArkLevelControllerV2Test {
 
     @Test
     fun conditionalRequestNeverFiresWhenETagIsAbsent() {
-        // 无 If-None-Match 时必须正常 200，不应因为「响应里已写过 ETag」而被误判为命中
         val response = call(v = fullVersion, rawQuery = "v=$fullVersion")
 
         assertEquals(200, response.status)
@@ -194,8 +169,7 @@ class ArkLevelControllerV2Test {
 
     @Test
     fun bodyCarriesVersionSoClientCanUpdateWithoutReadingCustomHeaders() {
-        // version 必须在 body 里：CorsConfig 没配 exposedHeaders，跨域下前端读不到自定义响应头。
-        // 这里断言返回对象（写响应体由消息转换器完成，序列化形态由 ArkLevelSerializationTest 锁死）。
+        // 版本号放在响应体中，避免跨域客户端依赖未暴露的自定义响应头。
         response = MockHttpServletResponse()
         val result = ArkLevelController(v1Service, v2Service, getRequest(), response)
             .getLevelsV2(null, lite = false, withSize = false)!!
@@ -207,8 +181,6 @@ class ArkLevelControllerV2Test {
 
     @Test
     fun v1EndpointIsDelegatedToUnchangedServiceAndSetsNoCacheHeaders() {
-        // 原接口保持原样：缓存头由 MaaEtagHeaderFilter 统一处理（v2 路径未注册该 filter），
-        // 控制器自身不设任何缓存头。这里只验证它仍然只依赖 v1 service。
         every { v1Service.arkLevelInfos } returns emptyList()
         response = MockHttpServletResponse()
         val result = ArkLevelController(v1Service, v2Service, getRequest(), response).getLevels()

@@ -2,20 +2,12 @@ package plus.maa.backend.controller.response.comments
 
 import kotlinx.serialization.Serializable
 
-/**
- * @author LoMu
- * Date  2023-02-19 11:47
- */
 @Serializable
 data class CommentsAreaInfo(
     val hasNext: Boolean,
-    /**
-     * Total number of pages
-     */
+    /** 总页数，不是当前页码。 */
     val page: Int,
-    /**
-     * Total number of elements
-     */
+    /** 主评论总数，不计回复。 */
     val total: Long,
     val data: List<CommentsInfo>,
 )

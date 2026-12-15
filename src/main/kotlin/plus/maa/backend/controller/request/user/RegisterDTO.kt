@@ -5,9 +5,6 @@ import jakarta.validation.constraints.NotBlank
 import kotlinx.serialization.Serializable
 import org.hibernate.validator.constraints.Length
 
-/**
- * @author AnselYuki
- */
 @Serializable
 data class RegisterDTO(
     @field:NotBlank(message = "邮箱格式错误")

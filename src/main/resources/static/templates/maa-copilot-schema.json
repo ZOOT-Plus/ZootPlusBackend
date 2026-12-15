@@ -14,21 +14,19 @@
     },
     "opers": {
       "type": "array",
-      "description": "Operator list.",
       "items": {
         "$ref": "#/definitions/operator"
       }
     },
     "groups": {
       "type": "array",
-      "description": "Group list.",
       "items": {
         "$ref": "#/definitions/group"
       }
     },
     "actions": {
       "type": "array",
-      "description": "Actions in order, required. Will be executed sequentially.",
+      "description": "Actions run in array order.",
       "items": {
         "$ref": "#/definitions/action"
       }
@@ -42,22 +40,19 @@
     },
     "minimum_required": {
       "type": "string",
-      "description": "Minimum required MAA version, need to match semantic version schema, required, reserved field, not implemented.",
+      "description": "Minimum MAA version, e.g. v6.0.0.",
       "default": "v6.0.0",
       "pattern": "^v((0|[1-9]\\d*)\\.(0|[1-9]\\d*)\\.(0|[1-9]\\d*)(?:-((?:0|[1-9]\\d*|\\d*[a-zA-Z-][0-9a-zA-Z-]*)(?:\\.(?:0|[1-9]\\d*|\\d*[a-zA-Z-][0-9a-zA-Z-]*))*))?(?:\\+([0-9a-zA-Z-]+(?:\\.[0-9a-zA-Z-]+)*))?)$"
     },
     "doc": {
       "type": "object",
-      "description": "The title and detail description for this operation",
       "properties": {
         "title": {
           "type": "string",
-          "description": "Operation title",
           "minLength": 1
         },
         "details": {
           "type": "string",
-          "description": "Operation description",
           "minLength": 1
         },
         "title_color": {
@@ -74,23 +69,21 @@
     "operator": {
       "type": "object",
       "title": "Operator definition",
-      "description": "Arknights operator info",
       "properties": {
         "name": {
           "type": "string",
-          "description": "The official full name of the operator in your language. If this operation has been uploaded to the server, it will be replaced by the name in the request language. If you use an operator that is not available in other servers, it will fallback to operator name in Chinese and be tagged as not available for your region.",
+          "description": "Use the official operator name in your language.",
           "minLength": 1
         },
         "skill": {
           "type": "integer",
-          "description": "The skill of the operator to use in the operation.",
           "minimum": 1,
           "maximum": 3,
           "default": 1
         },
         "skill_usage": {
           "type": "integer",
-          "description": "0 - Used on actions (Default); 1 - Used when ready (e.g. Thorns: Destreza, Myrtle: Support Beta); 2 - Used when ready, only once (e.g. Mountain: Sweeping Stance); 3 - Auto-decision (not implemented); 0 for auto skills;",
+          "description": "0: scripted or automatic skill; 1: whenever ready; 2: once when ready; 3: reserved for auto-decision.",
           "minimum": 0,
           "maximum": 3,
           "default": 0
@@ -103,37 +96,33 @@
     },
     "operator_requirements": {
       "type": "object",
-      "description": "Operator requirements, empty by default.",
+      "description": "Omit to specify no training requirements.",
       "properties": {
         "elite": {
           "type": "integer",
-          "description": "Elite requirement, optional, 0 by default",
           "minimum": 0,
           "maximum": 2,
           "default": 0
         },
         "level": {
           "type": "integer",
-          "description": "Level requirement, optional, 0 by default",
           "minimum": 0,
           "maximum": 90,
           "default": 0
         },
         "skill_level": {
           "type": "integer",
-          "description": "Skill level requirement, optional, 0 by default",
           "minimum": 0,
           "maximum": 10,
           "default": 0
         },
         "module": {
           "type": "integer",
-          "description": "Module requirement, optional, -1 by default",
+          "description": "-1 means no specific module is required.",
           "default": -1
         },
         "potentiality": {
           "type": "integer",
-          "description": "Potential requirement, optional, 0 by default",
           "minimum": 0,
           "maximum": 6,
           "default": 0
@@ -142,11 +131,10 @@
     },
     "group": {
       "type": "object",
-      "description": "Operator group",
       "properties": {
         "name": {
           "type": "string",
-          "description": "Any name is accepted as long as it matches the `name` field in `deploy` below.",
+          "description": "Use this name to reference the group in deployment actions.",
           "minLength": 1
         },
         "opers": {
@@ -161,11 +149,10 @@
     },
     "action": {
       "type": "object",
-      "description": "One action to be executed.",
       "properties": {
         "type": {
           "type": "string",
-          "description": "Action type, \"Deploy (部署)\" by default. \"Deploy (部署)\" will wait until the cost is enough (unless timeout). \"Skill (技能)\" will wait until the skill is ready (unless timeout). \"SpeedUp (二倍速)\" is switchable, i.e. after using it will become 2x speed, and using it again will make it back to normal speed. \"BulletTime (子弹时间)\" is the 1/5 speed after clicking any operator. Proceeding with any other action will make it back to normal speed. \"Output\" will just print anything in doc on the UI. \"SkillDaemon\" will only use \"Use when Prepared\" skill, and do nothing until battle finished. \"SetUnitLocation (设置单位坐标)\" sets the tile coordinates of a battlefield unit (an operator, a summon, or a device) in the internal location table only, without performing any actual action in the game.",
+          "description": "Deploy (default) waits for sufficient cost; Skill waits for readiness. SpeedUp toggles double speed. BulletTime slows the game to 1/5 speed until the next action. Output displays doc. SkillDaemon uses ready skills until the battle ends. SetUnitLocation only records coordinates; it does not act in the game.",
           "enum": [
             "部署",
             "技能",
@@ -195,25 +182,25 @@
         },
         "kills": {
           "type": "integer",
-          "description": "Waiting until the number of kills required is reached, optional, 0 by default.",
+          "description": "Wait for this many kills. Defaults to 0.",
           "minimum": 0
         },
         "costs": {
           "type": "integer",
-          "description": "Waiting until the cost for the amount specified, optional, 0 by default",
+          "description": "Wait for this much deployment cost. Defaults to 0.",
           "minimum": 0
         },
         "cost_changes": {
           "type": "integer",
-          "description": "Waiting until the cost changes for the amount specified, optional, 0 by default."
+          "description": "Wait for this change in deployment cost. Defaults to 0."
         },
         "name": {
           "type": "string",
-          "description": "Operator/group name, required when `type` is one of \"Deploy (部署)\" | \"Skill (技能)\" | \"Retreat (撤退)\" | \"SetUnitLocation (设置单位坐标)\"; for \"SetUnitLocation (设置单位坐标)\" it can be any battlefield unit, e.g. an operator, a summon, or a device."
+          "description": "Required for Deploy, Skill, Retreat and SetUnitLocation. SetUnitLocation also accepts summons and devices."
         },
         "location": {
           "type": "array",
-          "description": "Position for deployment. Required when `type` is \"Deploy (部署)\" or \"SetUnitLocation (设置单位坐标)\".  Optional when `type` is \"Retreat (撤退)\". Recommended only when multiple summons exist, retreating with location instead of name. Please simply use name to retreat for normal operators. When `type` is \"Click (点击)\", at least one of `rect` and `location` is required (failing to provide either fails to load the operation); when both are set, `rect` takes precedence with a warning. Any legal tile (including [0, 0]) can be clicked.",
+          "description": "Tile required for Deploy and SetUnitLocation. For Retreat, use a tile to distinguish identical summons. Click requires rect or location (including [0, 0]); rect takes precedence.",
           "minItems": 2,
           "maxItems": 2,
           "items": {
@@ -223,7 +210,7 @@
         },
         "rect": {
           "type": "array",
-          "description": "720p-based pixel rect [x, y, w, h] to click when `type` is \"Click (点击)\". A random point inside the rect is picked and scaled to the actual resolution. At least one of `rect` and `location` is required; when both are set, `rect` takes precedence with a warning.",
+          "description": "Click a random point in [x, y, width, height], scaled from 720p. Overrides location.",
           "minItems": 4,
           "maxItems": 4,
           "items": {
@@ -238,29 +225,29 @@
         },
         "skill_usage": {
           "type": "integer",
-          "description": "Override skill usage settings, required when `type` is \"SkillUsage (技能用法)\".  E.g.: Myrtle needs to attack without using the skill at the beginning, and use the skill automatically later. Set it to 1 in that case.",
+          "description": "Required for SkillUsage. Set to 1 to start using the skill whenever ready.",
           "minimum": 0,
           "maximum": 3
         },
         "pre_delay": {
           "type": "integer",
-          "description": "Pre-delay in ms, optional, 0 by default.",
+          "description": "Delay before the action in milliseconds.",
           "minimum": 0,
           "default": 0
         },
         "rear_delay": {
           "type": "integer",
-          "description": "Post-delay in ms, optional, 0 by default.",
+          "description": "Delay after the action in milliseconds.",
           "minimum": 0,
           "default": 0
         },
         "doc": {
           "type": "string",
-          "description": "Action description. Optional. Displayed on the UI with no effects."
+          "description": "Displayed in the UI without affecting execution."
         },
         "doc_color": {
           "type": "string",
-          "description": "Action description color. Optional. Displayed on the UI with no effects"
+          "description": "Text color in the UI."
         },
         "keep_kills": {
           "type": "boolean",
@@ -268,7 +255,7 @@
         },
         "begin": {
           "type": "array",
-          "description": "Swipe begin rect, required when `type` is \"Swipe (滑动)\". 720p-based pixel rect [x, y, w, h]; the begin point is picked randomly inside the rect and scaled to the actual resolution.",
+          "description": "Required for Swipe. The start point is sampled from [x, y, width, height], scaled from 720p.",
           "minItems": 4,
           "maxItems": 4,
           "items": {
@@ -278,7 +265,7 @@
         },
         "end": {
           "type": "array",
-          "description": "Swipe end rect, required when `type` is \"Swipe (滑动)\". 720p-based pixel rect [x, y, w, h]; the end point is picked randomly inside the rect and scaled to the actual resolution.",
+          "description": "Required for Swipe. The end point is sampled from [x, y, width, height], scaled from 720p.",
           "minItems": 4,
           "maxItems": 4,
           "items": {
@@ -288,7 +275,7 @@
         },
         "duration": {
           "type": "integer",
-          "description": "Swipe duration in ms, optional, 0 by default.",
+          "description": "Swipe duration in milliseconds.",
           "minimum": 0,
           "default": 0
         },
@@ -301,13 +288,13 @@
         },
         "slope_in": {
           "type": "integer",
-          "description": "Swipe start slope, optional, 10 by default. Stored as an integer scaled by 10, i.e. 10 means 1.0.",
+          "description": "Start slope × 10 (10 means 1.0).",
           "minimum": 0,
           "default": 10
         },
         "slope_out": {
           "type": "integer",
-          "description": "Swipe end slope, optional, 10 by default. Stored as an integer scaled by 10, i.e. 10 means 1.0.",
+          "description": "End slope × 10 (10 means 1.0).",
           "minimum": 0,
           "default": 10
         },

@@ -19,8 +19,7 @@ class JsonSchemaMatchValidator : ConstraintValidator<JsonSchemaMatch, String> {
     override fun isValid(text: String?, ctx: ConstraintValidatorContext): Boolean {
         if (text == null) return true
         val validator = validators[schema] ?: return false
-        // content 不是合法 JSON 时，网络层校验器抛出含糊的 "Invalid input"，
-        // 其 cause 是带行/列/原因的 Jackson JsonParseException，这里展开成友好报错并转为 400
+        // Schema 校验器只报告 Invalid input，具体行列号在 Jackson 异常中。
         val assertions = try {
             validator.validate(text, InputFormat.JSON)
         } catch (e: Exception) {
@@ -54,10 +53,6 @@ class JsonSchemaMatchValidator : ConstraintValidator<JsonSchemaMatch, String> {
             return path to schema
         }
 
-        /**
-         * 从异常链中找出 Jackson 的 [JacksonException]，返回带行/列与原因的友好信息；
-         * 找不到时回退到原始 message。
-         */
         private fun friendlyParseError(e: Throwable): String {
             var cur: Throwable? = e
             while (cur != null) {

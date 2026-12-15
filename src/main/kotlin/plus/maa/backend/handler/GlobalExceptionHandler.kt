@@ -24,17 +24,8 @@ import plus.maa.backend.service.sensitiveword.SensitiveWordException
 
 private val log = KotlinLogging.logger { }
 
-/**
- * @author john180
- */
 @RestControllerAdvice
 class GlobalExceptionHandler {
-    /**
-     * @return plus.maa.backend.controller.response.MaaResult<java.lang.String>
-     * @author FAll
-     * @description 请求参数缺失
-     * @date 2022/12/23 12:00
-     </java.lang.String> */
     @ExceptionHandler(MissingServletRequestParameterException::class)
     fun missingServletRequestParameterException(e: MissingServletRequestParameterException, request: HttpServletRequest): MaaResult<Unit> {
         logWarn(request)
@@ -42,12 +33,6 @@ class GlobalExceptionHandler {
         return fail(400, String.format("请求参数缺失:%s", e.parameterName))
     }
 
-    /**
-     * @return plus.maa.backend.controller.response.MaaResult<java.lang.String>
-     * @author FAll
-     * @description 参数类型不匹配
-     * @date 2022/12/23 12:01
-     </java.lang.String> */
     @ExceptionHandler(MethodArgumentTypeMismatchException::class)
     fun methodArgumentTypeMismatchException(e: MethodArgumentTypeMismatchException, request: HttpServletRequest): MaaResult<Unit> {
         logWarn(request)
@@ -55,12 +40,6 @@ class GlobalExceptionHandler {
         return fail(400, String.format("参数类型不匹配:%s", e.message))
     }
 
-    /**
-     * @return plus.maa.backend.controller.response.MaaResult<java.lang.String>
-     * @author FAll
-     * @description 参数校验错误
-     * @date 2022/12/23 12:02
-     </java.lang.String> */
     @ExceptionHandler(MethodArgumentNotValidException::class)
     fun methodArgumentNotValidException(e: MethodArgumentNotValidException): MaaResult<Unit> {
         val fieldError = e.bindingResult.fieldError
@@ -70,12 +49,6 @@ class GlobalExceptionHandler {
         return fail(400, String.format("参数校验错误: %s", e.message))
     }
 
-    /**
-     * @return plus.maa.backend.controller.response.MaaResult<java.lang.String>
-     * @author FAll
-     * @description 请求地址不存在
-     * @date 2022/12/23 12:03
-     </java.lang.String> */
     @ResponseStatus(HttpStatus.NOT_FOUND)
     @ExceptionHandler(NoHandlerFoundException::class)
     fun noHandlerFoundExceptionHandler(e: NoHandlerFoundException): MaaResult<Unit> {
@@ -90,12 +63,6 @@ class GlobalExceptionHandler {
         return fail(404, String.format("请求资源 %s 不存在", e.resourcePath))
     }
 
-    /**
-     * @return plus.maa.backend.controller.response.MaaResult<java.lang.String>
-     * @author FAll
-     * @description
-     * @date 2022/12/23 12:04
-     </java.lang.String> */
     @ExceptionHandler(HttpRequestMethodNotSupportedException::class)
     fun httpRequestMethodNotSupportedExceptionHandler(
         e: HttpRequestMethodNotSupportedException,
@@ -106,29 +73,16 @@ class GlobalExceptionHandler {
         return fail(405, String.format("请求方法不正确:%s", e.message))
     }
 
-    /**
-     * 处理由 [org.springframework.util.Assert] 工具产生的异常
-     */
     @ExceptionHandler(IllegalArgumentException::class, IllegalStateException::class, ConstraintViolationException::class)
     fun illegalArgumentOrStateExceptionHandler(e: RuntimeException): MaaResult<Unit> {
         return fail(HttpStatus.BAD_REQUEST.value(), e.message)
     }
 
-    /**
-     * @return plus.maa.backend.controller.response.MaaResult<java.lang.String>
-     * @author cbc
-     * @description
-     * @date 2022/12/26 12:00
-     </java.lang.String> */
     @ExceptionHandler(MaaResultException::class)
     fun maaResultExceptionHandler(e: MaaResultException): MaaResult<Unit> {
         return fail(e.code, e.msg)
     }
 
-    /**
-     * @author john180
-     * @description 用户鉴权相关，异常兜底处理
-     */
     @ExceptionHandler(AuthenticationException::class)
     fun authExceptionHandler(e: AuthenticationException): MaaResult<Unit> {
         return fail(401, e.message)
@@ -149,12 +103,6 @@ class GlobalExceptionHandler {
         return fail(400, ex.message)
     }
 
-    /**
-     * @return plus.maa.backend.controller.response.MaaResult
-     * @author john180
-     * @description 服务器内部错误，异常兜底处理
-     * @date 2022/12/23 12:06
-     */
     @ResponseBody
     @ExceptionHandler(value = [Exception::class])
     fun defaultExceptionHandler(e: Exception, request: HttpServletRequest): MaaResult<*> {

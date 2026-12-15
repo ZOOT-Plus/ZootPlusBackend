@@ -52,10 +52,6 @@ import kotlin.time.Duration.Companion.hours
 import kotlin.time.Duration.Companion.seconds
 import plus.maa.backend.cache.InternalComposeCache as Cache
 
-/**
- * @author LoMu
- * Date 2022-12-25 19:57
- */
 @Service
 class CopilotService(
     private val copilotRepository: CopilotRepository,
@@ -72,10 +68,6 @@ class CopilotService(
 ) {
     private val log = KotlinLogging.logger { }
 
-    /**
-     * 按请求类型解析作业内容，检验敏感词并修正前端的冗余部分。
-     * 作业类型由请求子类型决定，不由内容 JSON 内字段决定。
-     */
     private fun CopilotCUDRequest.parseContent(): CopilotContentDTO = try {
         when (this) {
             is PrtsCUDRequest -> json.decodeFromString<PrtsDTO>(content)
@@ -86,7 +78,6 @@ class CopilotService(
         throw MaaResultException("解析copilot失败")
     }.apply {
         sensitiveWordService.validate(doc)
-        // 去除 name 的冗余部分
         groups?.forEach { group: Copilot.Groups ->
             group.opers?.forEach { oper: OperationGroup ->
                 oper.name = oper.name?.removeQuotes()
@@ -95,32 +86,25 @@ class CopilotService(
         opers?.forEach { operator: Copilot.Operators ->
             operator.name = operator.name.removeQuotes()
         }
-        // actions name 不是必须（仅 PRTS）
         if (this is PrtsDTO) {
             actions?.forEach { action: Copilot.Action ->
                 action.name = action.name?.removeQuotes()
             }
         }
-        // 使用 stageId 存储作业关卡信息
         levelService.findByLevelIdFuzzy(stageName)?.stageId?.let {
             stageName = it
         }
     }
 
-    /** 请求类型对应的作业类型 */
     private fun CopilotCUDRequest.copilotType(): CopilotType = when (this) {
         is PrtsCUDRequest -> CopilotType.PRTS
         is VideoCUDRequest -> CopilotType.VIDEO
     }
 
-    /** 从原始内容 JSON 中提取 video_url（PRTS 为 null） */
     private fun extractVideoUrl(content: String): String? = runCatching {
         json.parseToJsonElement(content).jsonObject["video_url"]?.jsonPrimitive?.content
     }.getOrNull()
 
-    /**
-     * 上传新的作业
-     */
     fun upload(loginUserId: Long, request: CopilotCUDRequest): Long {
         val dto = request.parseContent()
         val now = LocalDateTime.now()
@@ -162,22 +146,14 @@ class CopilotService(
         return copilotId
     }
 
-    /**
-     * 根据作业id删除作业
-     */
     fun delete(loginUserId: Long, copilotIdToDelete: Long?) = userEditCopilot(loginUserId, copilotIdToDelete) {
         delete = true
         deleteTime = LocalDateTime.now()
     }.apply {
-        // 删除作业时，如果被删除的项在 Redis 首页缓存中存在，则清空对应的首页缓存
-        // 新增作业就不必，因为新作业显然不会那么快就登上热度榜和浏览量榜
         deleteCacheWhenMatchCopilotId(copilotId)
         Cache.invalidateCopilotInfoByCid(copilotId)
     }
 
-    /**
-     * 指定查询
-     */
     fun getCopilotById(userIdOrIpAddress: String, id: Long): CopilotInfo? {
         val result = Cache.getCopilotCache(id) {
             copilotRepository.findNotDeletedCopilotId(id)?.run {
@@ -190,7 +166,6 @@ class CopilotService(
             val commentsCount = Cache.getCommentCountCache(copilot.copilotId) { cid ->
                 commentsAreaRepository.countByCopilotId(cid, false)
             }
-            // 查询个人评分（支持 userId 或 IP 地址）
             val personalRating = ratingService.findPersonalRatingOfCopilot(userIdOrIpAddress, id)
             copilot.format(
                 personalRating,
@@ -200,7 +175,6 @@ class CopilotService(
         }
 
         return result?.apply {
-            // 60分钟内限制同一个用户对访问量的增加
             val key = COPILOT_VIEW_KEY(id, userIdOrIpAddress)
             val visitResult = redisCache.setCacheIfAbsent(
                 key,
@@ -208,9 +182,8 @@ class CopilotService(
                 1.hours,
             )
             if (visitResult) {
-                // 单机
                 second.incrementAndGet()
-                // 丢到调度队列中, 一致性要求不高
+                // 先更新本机计数，浏览量允许延迟落库。
                 Thread.startVirtualThread {
                     copilotRepository.incrViews(id)
                 }
@@ -220,14 +193,10 @@ class CopilotService(
         }
     }
 
-    /**
-     * 使用 postgresql 查询作业
-     */
     fun queriesCopilot(userId: Long?, request: CopilotQueriesRequest): CopilotPageInfo {
         val cacheTimeout = AtomicLong()
         val cacheKey = AtomicReference<String?>()
         val setKey = AtomicReference<String>()
-        // 只缓存默认状态下热度和访问量排序的结果，并且最多只缓存前三页
         val keyword = request.document?.trim()
         if (request.page <= 3 &&
             keyword.isNullOrEmpty() &&
@@ -248,7 +217,6 @@ class CopilotService(
                 }?.let { return it }
         }
 
-        // 判断是否有值 无值则为默认
         val page = if (request.page > 0) request.page else 1
         val limit = if (request.limit > 0) request.limit else 10
         val levelKeyword = request.levelKeyword
@@ -321,16 +289,14 @@ class CopilotService(
             request.operator.isNullOrBlank() &&
             request.copilotIds.isNullOrEmpty()
         ) {
-            // 聚合分支：hasNext 用总数判断
             count > (page * limit)
         } else {
-            // 非聚合分支：hasNext 用当前页大小判断
+            // 沿用满页即有下一页的约定，即使末页刚好填满。
             copilots.size >= limit
         }
 
         val userIds = copilots.map { it.uploaderId }
 
-        // 填充前端所需信息
         val maaUsers = hashMapOf<Long, UserEntity>()
         val remainingUserIds = userIds.filter { userId ->
             val info = Cache.getMaaUserCache(userId.toString())?.also {
@@ -366,8 +332,7 @@ class CopilotService(
             }
         }
 
-        // 新版评分系统
-        // 反正目前首页和搜索不会直接展示当前用户有没有点赞，干脆直接不查，要用户点进作业才显示自己是否点赞
+        // 个人评分只在详情页查询，列表不逐条加载。
         val infos = copilots.map { copilot ->
             val contentObj = json.parseToJsonElement(copilot.content).jsonObject
             val slimContent = buildJsonObject {
@@ -384,34 +349,25 @@ class CopilotService(
             )
         }
 
-        // 封装数据
         val data = CopilotPageInfo(hasNext, page, count, infos)
 
-        // 决定是否缓存
         if (cacheKey.get() != null) {
-            // 记录存在的作业id
             redisCache.addSet(setKey.get(), copilotIds, cacheTimeout.get().seconds)
-            // 缓存数据
             redisCache.setCache(cacheKey.get()!!, data, cacheTimeout.get().seconds)
         }
         return data
     }
 
-    /**
-     * 增量更新。作业类型不可更改，请求类型必须与已存储类型一致，否则 400。
-     */
     fun update(loginUserId: Long, request: CopilotCUDRequest) {
         var cIdToDeleteCache: Long? = null
 
         val dto = request.parseContent()
         val requestType = request.copilotType()
         userEditCopilot(loginUserId, request.id) {
-            // 作业类型不可更改
             if (type != requestType) {
                 throw MaaResultException(400, "作业类型不可更改")
             }
 
-            // 从公开改为隐藏时，如果数据存在缓存中则需要清除缓存
             if (status == CopilotSetStatus.PUBLIC && request.status == CopilotSetStatus.PRIVATE) cIdToDeleteCache = copilotId
 
             stageName = dto.stageName
@@ -430,16 +386,9 @@ class CopilotService(
         }
     }
 
-    /**
-     * 评分相关
-     *
-     * @param request           评分
-     * @param userIdOrIpAddress 用于已登录用户作出评分
-     */
     fun rates(userIdOrIpAddress: String, request: CopilotRatingReq) {
         requireNotNull(copilotRepository.existsByCopilotId(request.id)) { "作业id不存在" }
 
-        // 使用 userIdOrIpAddress 进行评分（支持登录用户的 userId 或未登录用户的 IP 地址）
         val ratingChange = ratingService.rateCopilot(
             request.id,
             userIdOrIpAddress,
@@ -447,26 +396,22 @@ class CopilotService(
         )
         val (likeCountChange, dislikeCountChange) = ratingService.calcLikeChange(ratingChange)
 
-        // 获取作业
         val copilot = copilotRepository.findNotDeletedCopilotId(request.id)
         checkNotNull(copilot) { "作业不存在" }
         if (likeCountChange == 0L && dislikeCountChange == 0L) return
 
-        // 计算评分相关
         val likeCount = (copilot.likeCount + likeCountChange).coerceAtLeast(0)
         val ratingCount = (likeCount + copilot.dislikeCount + dislikeCountChange).coerceAtLeast(0)
 
         val rawRatingLevel = if (ratingCount != 0L) likeCount.toDouble() / ratingCount else 0.0
-        // 只取一位小数点
         val ratingLevel = rawRatingLevel.toBigDecimal().setScale(1, RoundingMode.HALF_UP).toDouble()
-        // 更新数据
         copilot.likeCount = likeCount
         copilot.dislikeCount = ratingCount - likeCount
         copilot.ratingLevel = (ratingLevel * 10).toInt()
         copilot.ratingRatio = ratingLevel
         copilotRepository.updateEntity(copilot)
 
-        // 记录近期评分变化量前 100 的作业 id
+        // 排行按近期评分变动次数，而非好评数。
         redisCache.incZSet(
             "rate:hot:copilotIds",
             request.id.toString(),
@@ -515,9 +460,7 @@ class CopilotService(
         return copilot
     }
 
-    /**
-     * 用于重置缓存，数据修改为私有或者删除时用于重置缓存防止继续被查询到
-     */
+    /** 删除或转为私有后，清除仍包含该作业的首页缓存。 */
     private fun deleteCacheWhenMatchCopilotId(copilotId: Long) {
         for (k in HOME_PAGE_CACHE_CONFIG.keys) {
             val key = String.format("home:%s:copilotIds", k)
@@ -529,12 +472,7 @@ class CopilotService(
     }
 
     companion object {
-
-        /**
-         * 首页分页查询缓存配置
-         * 格式为：需要缓存的 orderBy 类型（也就是榜单类型） -> 缓存时间
-         * （[mapOf]返回的是不可变对象，无需担心线程安全问题）
-         */
+        /** 各首页榜单的缓存时长（秒）。 */
         private val HOME_PAGE_CACHE_CONFIG = mapOf(
             "hot" to 3600 * 24L,
             "views" to 3600L,
@@ -545,20 +483,15 @@ class CopilotService(
         fun getHotScore(copilot: CopilotEntity, lastWeekLike: Long, lastWeekDislike: Long): Double {
             val now = LocalDateTime.now()
             val uploadTime = copilot.uploadTime
-            // 基于时间的基础分
             var base = 6.0
-            // 相比上传时间过了多少周
             val pastedWeeks = ChronoUnit.WEEKS.between(uploadTime, now) + 1
             base /= ln((pastedWeeks + 1).toDouble())
-            // 上一周好评率
             val ups = max(lastWeekLike.toDouble(), 1.0).toLong()
             val downs = max(lastWeekDislike.toDouble(), 0.0).toLong()
             val greatRate = ups.toDouble() / (ups + downs)
             if ((ups + downs) >= 5 && downs >= ups) {
-                // 差评过多的作业分数稀释
                 base *= greatRate
             }
-            // 上一周好评率 * (上一周评分数 / 10) * (浏览数 / 10) / 过去的周数
             val s = (greatRate * (copilot.views / 10.0) * max((ups + downs) / 10.0, 1.0)) / pastedWeeks
             val order = ln(max(s, 1.0))
             return order + s / 1000.0 + base

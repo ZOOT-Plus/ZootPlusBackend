@@ -22,28 +22,13 @@ import java.time.LocalDateTime
 private const val COPILOT_SNAPSHOT_MAX_SIZE = 20_000L
 private val COPILOT_SNAPSHOT_TTL: Duration = Duration.ofDays(14)
 
-/**
- * 模块「copilot」的 Jdbi repository。
- *
- * - `getNotDeletedQuery` 返回 `List<CopilotEntity>`，调用方仅本模块的
- *   [plus.maa.backend.task.CopilotScoreRefreshTask]；
- * - `updateEntity` 保持 Ktorm `flushChanges()` 语义：只更新"相对上次落库快照"变化的列
- *   （快照按 copilot_id 记录在 [snapshots] 中，实体读回/写入时打点）。
- */
 @Repository
 class CopilotRepository(private val jdbi: Jdbi) {
-
     private val log = KotlinLogging.logger { }
 
     private val dao: CopilotDao = jdbi.onDemand(CopilotDao::class.java)
 
-    /**
-     * 文档检索是否可用：探测一次 [CopilotDocumentSearch.CONFIG] 是否存在，结果在实例内缓存。
-     * 无 zhparser 的环境（官方 PG 镜像、本地开发、V4 迁移被跳过的库）降级为 LIKE 子串匹配，
-     * 而不是让检索直接报 `text search configuration "chinese_zh" does not exist`。
-     * 之后补建了 zhparser 需重启才能切回 FTS。
-     * 降级时打一条 warn：真上错镜像时，唯一症状是检索退化成大表顺序扫描，不打日志就完全无声。
-     */
+    /** 首次探测后缓存结果，补建分词配置后须重启才能切回全文检索。 */
     private val documentSearchAvailable: Boolean by lazy {
         jdbi.withHandle<Boolean, Exception> { h ->
             h.createQuery(CopilotDocumentSearch.AVAILABLE_SQL).mapTo(Boolean::class.java).one()
@@ -56,22 +41,16 @@ class CopilotRepository(private val jdbi: Jdbi) {
         }
     }
 
-    /** updateEntity 脏检查快照；缓存未命中时退化为全列 UPDATE。 */
     private val snapshots: Cache<Long, CopilotEntity> = Caffeine.newBuilder()
         .maximumSize(COPILOT_SNAPSHOT_MAX_SIZE)
         .expireAfterWrite(COPILOT_SNAPSHOT_TTL)
         .build()
 
-    // ------------------------------------------------------------------
-    // 实体读回
-    // ------------------------------------------------------------------
-
-    /** 全部未删除作业（delete=false）；无排序（基线行为）。 */
     fun getNotDeletedQuery(): List<CopilotEntity> = queryEntities(
         "SELECT * FROM copilot WHERE \"delete\" = FALSE",
     )
 
-    /** Recommendation reads use keyset pagination and never populate dirty-check snapshots. */
+    /** 推荐快照只读，不占用脏检查缓存。 */
     fun findPublicRecommendationPage(afterId: Long, limit: Int): List<CopilotEntity> =
         jdbi.withHandle<List<CopilotEntity>, Exception> { handle ->
             handle.createQuery(
@@ -88,18 +67,13 @@ class CopilotRepository(private val jdbi: Jdbi) {
                 .list()
         }
 
-    /** 未删除作业总数。 */
     fun countNotDeleted(): Long = jdbi.withHandle<Long, Exception> { h ->
         h.createQuery("SELECT COUNT(*) FROM copilot WHERE \"delete\" = FALSE")
             .mapTo(Long::class.java)
             .one()
     }
 
-    /**
-     * 未删除作业分页。
-     * 必须带 ORDER BY copilot_id：无排序的 LIMIT/OFFSET 在页间发生 UPDATE 后行序漂移，
-     * 导致重复/遗漏行（CopilotScoreRefreshTask 分页循环踩坑）。
-     */
+    /** 热度刷新会边翻页边写回，必须固定行序以免漏行或重复处理。 */
     fun findNotDeletedPage(offset: Int, limit: Int): List<CopilotEntity> = queryEntities(
         "SELECT * FROM copilot WHERE \"delete\" = FALSE ORDER BY copilot_id LIMIT ? OFFSET ?",
         limit,
@@ -111,7 +85,7 @@ class CopilotRepository(private val jdbi: Jdbi) {
         copilotId,
     )
 
-    /** 不过滤 delete（delete=true 的行也命中）。 */
+    /** 包含已软删除的作业。 */
     fun findByCopilotId(copilotId: Long): CopilotEntity? = queryEntity(
         "SELECT * FROM copilot WHERE copilot_id = ?",
         copilotId,
@@ -124,7 +98,6 @@ class CopilotRepository(private val jdbi: Jdbi) {
             .one()
     }
 
-    /** 按 id 集合取未删除作业（空集合直接返回空列表）。 */
     fun findByIdsAndNotDeleted(ids: List<Long>): List<CopilotEntity> {
         if (ids.isEmpty()) return emptyList()
         return queryEntities(
@@ -140,14 +113,6 @@ class CopilotRepository(private val jdbi: Jdbi) {
             deleteTimeAfter,
         )
 
-    // ------------------------------------------------------------------
-    // 写入
-    // ------------------------------------------------------------------
-
-    /**
-     * 全列插入。copilotId==0 → 由 bigserial 生成并回填；
-     * copilotId != 0 → 显式按该值插入（基线行为：不推进序列）。
-     */
     fun insertEntity(copilot: CopilotEntity): CopilotEntity {
         if (copilot.copilotId == 0L) {
             copilot.copilotId = dao.insert(copilot)
@@ -158,10 +123,7 @@ class CopilotRepository(private val jdbi: Jdbi) {
         return copilot
     }
 
-    /**
-     * 保持 Ktorm `flushChanges()` 语义：与上次落库/读回快照逐列比对，只 UPDATE 变化的列；
-     * 无快照（非本 repository 读出的实体）退化为全列 UPDATE；无变化列时跳过 SQL（0 行更新）。
-     */
+    /** 只更新相对上次读写快照发生变化的列；快照缺失时更新全部非主键列。 */
     fun updateEntity(copilot: CopilotEntity): CopilotEntity {
         val snapshot = snapshots.getIfPresent(copilot.copilotId)
         if (snapshot == null) {
@@ -189,7 +151,7 @@ class CopilotRepository(private val jdbi: Jdbi) {
         return copilot
     }
 
-    /** 基类语义：id==0L 或 DB 不存在 → insert；否则全列 UPDATE（基线 Ktorm entities.update 为全列 SET）。 */
+    /** 与 updateEntity 不同，save 更新时写入所有非主键列。 */
     fun save(entity: CopilotEntity): CopilotEntity {
         return if (entity.copilotId == 0L || !existsById(entity.copilotId)) {
             insertEntity(entity)
@@ -204,10 +166,8 @@ class CopilotRepository(private val jdbi: Jdbi) {
 
     fun findById(id: Any): CopilotEntity? = findByCopilotId(id.toString().toLong())
 
-    /** 全部行（含已删除），无排序（基类 findAll 语义）。 */
     fun findAll(): List<CopilotEntity> = queryEntities("SELECT * FROM copilot")
 
-    /** 全部行数（基类 count 语义）。 */
     fun count(): Long = jdbi.withHandle<Long, Exception> { h ->
         h.createQuery("SELECT COUNT(*) FROM copilot")
             .mapTo(Long::class.java)
@@ -222,42 +182,26 @@ class CopilotRepository(private val jdbi: Jdbi) {
         }
     }
 
-    // ------------------------------------------------------------------
-    // 原生查询点
-    // ------------------------------------------------------------------
-
-    /**
-     * CopilotService.upload 用：干员批量插入。空列表 no-op。
-     */
     fun insertOperators(copilotId: Long, names: List<String>) {
         if (names.isEmpty()) return
         dao.batchInsertOperators(names.map { OperatorEntity(copilotId = copilotId, name = it) })
     }
 
-    /**
-     * CopilotService.update 用：先删后插（DELETE + @SqlBatch INSERT）。空列表 → 只删除。
-     */
+    /** 传空列表会清空该作业的干员。 */
     fun replaceOperators(copilotId: Long, names: List<String>) {
         jdbi.useTransaction<Exception> { h ->
             h.createUpdate("DELETE FROM copilot_operator WHERE copilot_id = ?")
                 .bind(0, copilotId)
                 .execute()
             if (names.isNotEmpty()) {
-                // onDemand DAO 不会加入当前事务，必须用 attach
+                // onDemand 不会加入当前事务，必须用同一 handle 的 attach。
                 h.attach(CopilotDao::class.java)
                     .batchInsertOperators(names.map { OperatorEntity(copilotId = copilotId, name = it) })
             }
         }
     }
 
-    /**
-     * CopilotService.query 的复合条件分页查询（delete=false 基条件 +
-     * 可选 type/status/document FTS/stage_name LIKE/stage_name IN/uploader_id IN/
-     * copilot_id IN/关注子查询/干员包含排除子查询 + 三键两向排序 + LIMIT/OFFSET + COUNT）。
-     *
-     * 返回 (当前页实体, 过滤后总数)。空集合条件跳过。
-     * `stageNameKeyword` 原样绑定（不带 % 通配符，基线 like 语义）。
-     */
+    /** 集合条件为空时不限制结果。 */
     fun queryCopilots(req: CopilotQueryRequest): Pair<List<CopilotEntity>, Long> {
         val conds = mutableListOf<String>()
         val args = mutableListOf<Any?>()
@@ -308,7 +252,7 @@ class CopilotRepository(private val jdbi: Jdbi) {
         val orderColumn = when (req.orderBy) {
             "hot" -> "hot_score"
             "views" -> "views"
-            else -> "copilot_id" // "id" 与未知 key 均回落 copilot_id（基线 sortedBy fallback）
+            else -> "copilot_id"
         }
         val order = "ORDER BY $orderColumn ${if (req.desc) "DESC" else "ASC"}, copilot_id ${if (req.desc) "DESC" else "ASC"}"
         val offset = (req.page - 1) * req.limit
@@ -329,19 +273,11 @@ class CopilotRepository(private val jdbi: Jdbi) {
         }
     }
 
-    /**
-     * CopilotScoreRefreshTask.refresh 用：按 copilotId 批量写 hot_score。
-     */
     fun batchUpdateHotScores(scores: Map<Long, Double>) {
         if (scores.isEmpty()) return
         dao.batchUpdateHotScores(scores.map { (copilotId, hotScore) -> HotScoreUpdate(copilotId, hotScore) })
     }
 
-    // ------------------------------------------------------------------
-    // 内部工具
-    // ------------------------------------------------------------------
-
-    /** 列名 → 取值函数 全列清单（updateEntity 逐列比对与 SET 子句用）。 */
     private companion object ColumnMap {
         val COLUMNS: List<Pair<String, (CopilotEntity) -> Any?>> = listOf(
             "type" to { it.type },
@@ -393,53 +329,36 @@ class CopilotRepository(private val jdbi: Jdbi) {
     }
 }
 
-/** 按位置绑定参数（`?` 占位符）。 */
 private fun Update.bindAll(args: List<Any?>): Update {
     args.forEachIndexed { index, value -> bind(index, value) }
     return this
 }
 
-/**
- * `CopilotService.query` 复合查询的参数集。
- */
 data class CopilotQueryRequest(
     val type: CopilotType? = null,
     val status: CopilotSetStatus? = null,
-    /** 原样绑定（不带 % 通配符，基线 like 语义） */
+    /** 直接作为 LIKE 模式，不自动添加 %。 */
     val stageNameKeyword: String? = null,
     val stageNames: List<String>? = null,
-    /**
-     * 非空白时对 title/details 做 zhparser 全文检索（分词结果按 AND 组合，不解释运算符）；
-     * 库里没有 chinese_zh 配置（无 zhparser 的环境）时降级为 LIKE 子串匹配。
-     */
     val documentKeyword: String? = null,
     val inUserIds: List<Long>? = null,
     val inCopilotIds: List<Long>? = null,
-    /** 非 null 时附加 uploader_id IN (SELECT follow_user_id FROM user_follow WHERE user_id = ?) */
     val onlyFollowingUserId: Long? = null,
     val includeOps: List<String>? = null,
     val notIncludeOps: List<String>? = null,
-    /** hot / id / views，其余值回落 copilot_id */
+    /** 仅 hot 和 views 使用专用排序，其他值按作业 ID 排序。 */
     val orderBy: String = "id",
     val desc: Boolean = true,
     val page: Int = 1,
     val limit: Int = 10,
 )
 
-/** batchUpdateHotScores 的单行载荷。 */
 data class HotScoreUpdate(
     val copilotId: Long,
     val hotScore: Double,
 )
 
-/**
- * copilot 表 DAO（Jdbi SqlObject，运行时代理）。
- *
- * - insertWithId：显式指定 id 的插入（基线 save 语义，不推进序列）；
- * - updateAll：全列 SET（基线 Ktorm entities.update 语义，save() 使用）。
- */
 interface CopilotDao {
-
     @SqlUpdate(
         """
         INSERT INTO copilot (type, stage_name, uploader_id, views, rating_level, rating_ratio,

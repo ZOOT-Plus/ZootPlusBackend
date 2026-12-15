@@ -15,18 +15,11 @@ import org.springframework.stereotype.Repository
 import plus.maa.backend.repository.entity.ArkLevelEntity
 import java.time.LocalDateTime
 
-/**
- * ark_level 表仓储。
- *
- * - save / saveAll：单条/批量 INSERT ... ON CONFLICT (id) DO UPDATE 全列覆盖（upsert），
- *   由数据库决定插入或更新，不预探 existsById。
- * - 显式非 0 id：按给定值插入且不推进序列（COALESCE(NULLIF(:id,0), nextval(...))）。
- */
+/** id 为 0 时生成并回填主键；显式 ID 不推进序列。 */
 @Repository
 class ArkLevelRepository(
     private val jdbi: Jdbi,
 ) {
-
     interface ArkLevelDao {
         @SqlUpdate(
             """
@@ -38,7 +31,6 @@ class ArkLevelRepository(
         @AllowUnusedBindings
         fun insert(@BindKotlin entity: ArkLevelEntity): Long
 
-        /** 显式指定 id 的插入（基线：save 对 id 非 0 且不存在时按给定值插入，不推进序列）。 */
         @SqlUpdate(
             """
             INSERT INTO ark_level (id, level_id, stage_id, sha, cat_one, cat_two, cat_three, name, width, height, is_open, close_time, updated_at)
@@ -48,16 +40,7 @@ class ArkLevelRepository(
         @GetGeneratedKeys("id")
         fun insertWithId(@BindKotlin entity: ArkLevelEntity): Long
 
-        /**
-         * 批量 save：id == 0 时由序列自增插入（COALESCE(NULLIF(:id,0), nextval(...))），
-         * id != 0 时显式插入或 ON CONFLICT (id) DO UPDATE 全列覆盖——由数据库决定插入或更新。
-         * 返回各行 id（与 entities 顺序一致），供调用方回填自增 id。
-         * 新增字段只需在此 SQL 加列，无需改 Kotlin 绑定代码。
-         *
-         * `updated_at` 只在 INSERT 列清单里：DO UPDATE SET 里刻意不列它。开放状态跑批
-         * （ArkLevelService.updateLevelsOfTypeInBatch）读整页 → 改 is_open → 全列 upsert 写回，
-         * 若把该列放进 SET，每轮都会把整批活动关卡的 updated_at 续期，lite 变体的窗口判据直接失效。
-         */
+        /** 冲突更新不写 updated_at，否则批量刷新开放状态会让旧关卡重新进入 lite 窗口。 */
         @SqlBatch(
             """
             INSERT INTO ark_level (id, level_id, stage_id, sha, cat_one, cat_two, cat_three, name, width, height, is_open, close_time, updated_at)
@@ -119,7 +102,6 @@ class ArkLevelRepository(
     }
 
     fun findAllOpenLevels(): List<ArkLevelEntity> {
-        // 基线语义：is_open = TRUE（= TRUE 不匹配 NULL）
         return jdbi.withHandleUnchecked { handle ->
             handle.createQuery("SELECT * FROM ark_level WHERE is_open = TRUE")
                 .mapTo<ArkLevelEntity>()
@@ -166,14 +148,12 @@ class ArkLevelRepository(
     }
 
     fun save(entity: ArkLevelEntity): ArkLevelEntity {
-        // 单条 upsert：复用 saveAll 的 INSERT ... ON CONFLICT (id) DO UPDATE 全列覆盖，
-        // 省去 existsById 预探（与 saveAll 一致，由数据库决定插入或更新）。
         saveAll(listOf(entity))
         return entity
     }
 
     fun findByLevelIdFuzzy(levelId: String): List<ArkLevelEntity> {
-        // 基线语义：LIKE '%' || ? || '%'，无转义（%/_ 按通配符解释，测试记录基线）
+        // 保留 LIKE 通配符 % 和 _。
         return jdbi.withHandleUnchecked { handle ->
             handle.createQuery("SELECT * FROM ark_level WHERE level_id LIKE :levelId")
                 .bind("levelId", "%$levelId%")
@@ -226,17 +206,11 @@ class ArkLevelRepository(
     }
 
     fun saveAll(entities: List<ArkLevelEntity>) {
-        // 批量 save：一次 @SqlBatch 由数据库决定插入或更新（ON CONFLICT (id) DO UPDATE），
-        // 不再逐条 exists 检查（docs/ktorm-bugs-found.md #1 的 O(2N)）。
-        // id == 0 由序列自增插入并回填；新增字段只需在 dao.saveAll 的 SQL 中加列。
         if (entities.isEmpty()) return
         val keys = dao.saveAll(entities)
         entities.forEachIndexed { i, entity -> entity.id = keys[i] }
     }
 
-    /**
-     * 统计指定分类下 cat_two 为空（NULL 或空串）的行数，供活动名回填任务做廉价门禁。
-     */
     fun countBlankCatTwoByCatOne(catOne: String): Long {
         return jdbi.withHandleUnchecked { handle ->
             handle.createQuery(
@@ -248,12 +222,7 @@ class ArkLevelRepository(
         }
     }
 
-    /**
-     * 查询指定分类下 cat_two 为空（NULL 或空串）的行。
-     *
-     * 注意：「活动关卡」以外的分类不得用查询结果的 cat_three 重建地图数据——只有活动关卡满足
-     * `cat_three == 地图文件的 code`（其它分类的 parser 会覆写 cat_three，详见回填方案 §6.1）。
-     */
+    /** 只有活动关卡的 cat_three 可作为原始地图编号，其他解析器可能改写它。 */
     fun findAllBlankCatTwoByCatOne(catOne: String): List<ArkLevelEntity> {
         return jdbi.withHandleUnchecked { handle ->
             handle.createQuery(
@@ -269,22 +238,7 @@ class ArkLevelRepository(
         }
     }
 
-    /**
-     * 批量：仅在 cat_two 仍为空（NULL 或空串）时定向写入，不触碰其它列。
-     *
-     * 不能用 [saveAll]（全列 upsert）代替：回填与开放状态跑批可能并发，全列覆盖会把并发写入的
-     * is_open / close_time 回退成读到的旧值。
-     *
-     * 条件（`cat_two IS NULL OR cat_two = ''`）是必要的：多个回填执行可能重叠（三个触发点由互相
-     * 独立的标志守卫），若无条件写入，后到者会用更旧快照解析出的名字覆盖已填好的值——而回填只
-     * 查询空值行，被覆盖的错误名字不会自愈。条件更新相当于一次 DB 层的 compare-and-set，
-     * 后端多副本部署时同样成立。
-     *
-     * 单个 [PreparedBatch] 完成全部写入，避免逐行一次 DB 往返（首次回填可达近千行）。
-     *
-     * @param updates id 与要写入的活动名
-     * @return 实际受影响行数；与 [updates] 的差额即竞争失败（目标行已被并发写入填好或不存在）
-     */
+    /** 只填仍为空的名称，避免覆盖并发回填的结果或回退开放状态。 */
     fun updateCatTwoByIds(updates: List<Pair<Long, String>>): Int {
         if (updates.isEmpty()) return 0
         return jdbi.withHandleUnchecked { handle ->
@@ -301,13 +255,7 @@ class ArkLevelRepository(
         }
     }
 
-    /**
-     * 全量关卡查询，顺序为 `stage_id, id`。
-     *
-     * `/arknights/level/v2` 的版本摘要按查询结果顺序拼接，故必须有**确定性**顺序：
-     * 无 ORDER BY 时 PG 的返回顺序随执行计划变化，同一份数据会算出两个版本号，
-     * 让客户端把所有内容误判为「已更新」并重新下载。
-     */
+    /** 版本摘要依赖行序，排序不稳定会让未变化的快照产生新版本。 */
     fun findAllOrdered(): List<ArkLevelEntity> {
         return jdbi.withHandleUnchecked { handle ->
             handle.createQuery("SELECT * FROM ark_level ORDER BY stage_id, id")
@@ -316,13 +264,7 @@ class ArkLevelRepository(
         }
     }
 
-    /**
-     * [since] 之后同步进来的行（`/arknights/level/v2` 的 lite 变体），**不限关卡类型**：
-     * 主线大版本更新时用户同样集中消费新主线关卡，叠加类型过滤会让 lite 恰好在流量高峰缺数据。
-     *
-     * 用 `>=`：边界值算窗口内，与方案 §4 的判据一致。
-     * `updated_at IS NULL`（存量行尚未回填）的行不会被命中——宁可少返，不可把老数据当新数据。
-     */
+    /** lite 也要包含新主线关卡，不能只筛选活动关卡。 */
     fun findAllUpdatedSince(since: LocalDateTime): List<ArkLevelEntity> {
         return jdbi.withHandleUnchecked { handle ->
             handle.createQuery(
@@ -338,9 +280,6 @@ class ArkLevelRepository(
         }
     }
 
-    /**
-     * `updated_at` 仍为 NULL 的行数（存量回填的廉价门禁：0 行即表示无需触网）。
-     */
     fun countNullUpdatedAt(): Long {
         return jdbi.withHandleUnchecked { handle ->
             handle.createQuery("SELECT COUNT(*) FROM ark_level WHERE updated_at IS NULL")
@@ -349,7 +288,6 @@ class ArkLevelRepository(
         }
     }
 
-    /** `updated_at` 仍为 NULL 的行，按 id 升序（存量回填的输入）。 */
     fun findAllNullUpdatedAt(): List<ArkLevelEntity> {
         return jdbi.withHandleUnchecked { handle ->
             handle.createQuery("SELECT * FROM ark_level WHERE updated_at IS NULL ORDER BY id")
@@ -358,16 +296,7 @@ class ArkLevelRepository(
         }
     }
 
-    /**
-     * 批量回填 `updated_at`，**仅对仍为 NULL 的行生效**。
-     *
-     * 条件（`updated_at IS NULL`）是必要的：回填与同步任务可能并发，轮询期间新同步进来的行
-     * 已由 INSERT 写入了真实时刻，若不设条件就会被回填覆盖成「窗口内/窗口外」的判定值。
-     * 语义与 [updateCatTwoByIds] 的条件更新一致，相当于一次 DB 层的 compare-and-set。
-     *
-     * @param updates id 与要写入的时刻
-     * @return 实际受影响行数；与 [updates] 的差额即已被 INSERT 抢先写入 N 行
-     */
+    /** 只回填仍为 NULL 的行，避免覆盖并发写入的同步时间。 */
     fun updateUpdatedAtByIds(updates: List<Pair<Long, LocalDateTime>>): Int {
         if (updates.isEmpty()) return 0
         return jdbi.withHandleUnchecked { handle ->

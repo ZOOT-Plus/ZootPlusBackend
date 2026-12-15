@@ -20,11 +20,6 @@ import kotlin.time.toJavaDuration
 @RedisCache.RedisCacheInternalApi
 val log = KotlinLogging.logger { }
 
-/**
- * Redis工具类
- *
- * @author AnselYuki
- */
 @Component
 @OptIn(RedisCache.RedisCacheInternalApi::class)
 class RedisCache(
@@ -41,14 +36,9 @@ class RedisCache(
 
     private val supportUnlink = AtomicBoolean(true)
 
-    /*
-        使用 lua 脚本插入数据，维持 ZSet 的相对大小（size <= 实际大小 <= size + 50）以及过期时间
-        实际大小这么设计是为了避免频繁的 ZREMRANGEBYRANK 操作
-     */
     @RedisCacheInternalApi
     val incZSetRedisScript: RedisScript<Any> = RedisScript.of(ClassPathResource("redis-lua/incZSet.lua"))
 
-    // 比较与输入的键值对是否相同，相同则删除
     @RedisCacheInternalApi
     val removeKVIfEqualsScript: RedisScript<Boolean> = RedisScript.of(
         ClassPathResource("redis-lua/removeKVIfEquals.lua"),
@@ -73,14 +63,7 @@ class RedisCache(
         }
     }
 
-    /**
-     * 当缓存不存在时，则 set
-     *
-     * @param key 缓存的 key
-     * @param value 被缓存的值
-     * @param timeout 过期时间
-     * @return 是否 set
-     */
+    /** 仅当本次成功写入时返回 true。 */
     final inline fun <reified T> setCacheIfAbsent(key: String, value: T, timeout: Duration): Boolean {
         val encoded = getJson(value) ?: return false
         return setCacheStringIfAbsent(key, encoded, timeout)
@@ -118,17 +101,7 @@ class RedisCache(
         }
     }
 
-    /**
-     * ZSet 中元素的 score += incScore，如果元素不存在则插入 <br></br>
-     * 会维持 ZSet 的相对大小（size <= 实际大小 <= size + 50）以及过期时间 <br></br>
-     * 当大小超出 size + 50 时，会优先删除 score 最小的元素，直到大小等于 size
-     *
-     * @param key      ZSet 的 key
-     * @param member   ZSet 的 member
-     * @param incScore 增加的 score
-     * @param size     ZSet 的相对大小
-     * @param timeout  ZSet 的过期时间
-     */
+    /** 为避免频繁裁剪，成员数超过 size + 50 时才保留分数最高的 size 项。timeout 单位为秒。 */
     fun incZSet(key: String, member: String, incScore: Double, size: Long, timeout: Long) {
         redisTemplate.execute(
             incZSetRedisScript,
@@ -140,12 +113,10 @@ class RedisCache(
         )
     }
 
-    // 获取的元素是按照 score 从小到大排列的
     fun getZSet(key: String, start: Long, end: Long): Set<String>? {
         return redisTemplate.opsForZSet().range(key, start, end)
     }
 
-    // 获取的元素是按照 score 从大到小排列的
     fun getZSetReverse(key: String, start: Long, end: Long): Set<String>? {
         return redisTemplate.opsForZSet().reverseRange(key, start, end)
     }
@@ -172,14 +143,10 @@ class RedisCache(
                 if (onMiss == null) {
                     return null
                 }
-                // 上锁
                 synchronized(RedisCache::class.java) {
-                    // 再次查询缓存，目的是判断是否前面的线程已经set过了
                     cached = redisTemplate.opsForValue()[key]
-                    // 第二次校验缓存是否存在
                     if (cached.isNullOrEmpty()) {
                         val result = onMiss()
-                        // 数据库中不存在
                         setCache(key, result, timeout)
                         return result
                     }
@@ -236,24 +203,15 @@ class RedisCache(
                 redisTemplate.unlink(keys)
                 return
             } catch (e: InvalidDataAccessApiUsageException) {
-                // Redisson、Jedis、Lettuce
                 exceptionHandler(e)
             } catch (e: RedisSystemException) {
                 exceptionHandler(e)
             }
         }
 
-        // 兜底的 Del 命令
         redisTemplate.delete(keys)
     }
 
-    /**
-     * 相同则删除键值对
-     *
-     * @param key 待比较和删除的键
-     * @param value 待比较的值
-     * @return 是否删除
-     */
     final inline fun <reified T> removeKVIfEquals(key: String, value: T): Boolean {
         val json = getJson(value) ?: return false
         return redisTemplate.execute(removeKVIfEqualsScript, listOf(key), json) == true
@@ -261,31 +219,25 @@ class RedisCache(
 
     // SCAN 会阻塞调用线程；并发写入的键可能不在扫描结果中。
     fun removeCacheByPattern(pattern: String) {
-        // 批量删除的阈值
         val batchSize = 2000
-        // 构造 ScanOptions
         val scanOptions = ScanOptions.scanOptions()
             .count(batchSize.toLong())
             .match(pattern)
             .build()
 
-        // 保存要删除的键
         val keysToDelete: MutableList<String> = ArrayList(batchSize)
 
         redisTemplate.scan(scanOptions).use { cursor ->
             while (cursor.hasNext()) {
                 val key = cursor.next()
-                // 将要删除的键添加到列表中
                 keysToDelete.add(key)
 
-                // 如果达到批量删除的阈值，则执行批量删除
                 if (keysToDelete.size >= batchSize) {
                     removeCache(keysToDelete)
                     keysToDelete.clear()
                 }
             }
         }
-        // 删除剩余的键（不足 batchSize 的最后一批）
         if (keysToDelete.isNotEmpty()) {
             removeCache(keysToDelete)
         }

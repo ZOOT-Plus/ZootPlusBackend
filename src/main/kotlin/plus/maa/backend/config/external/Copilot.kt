@@ -1,11 +1,6 @@
 package plus.maa.backend.config.external
 
 data class Copilot(
-    /**
-     * 作业评分总数少于指定值时显示评分不足
-     *
-     *
-     * 默认值：50
-     */
+    /** 赞踩总数不超过此值时标为“评分不足”。 */
     var minValueShowNotEnoughRating: Int = 50,
 )

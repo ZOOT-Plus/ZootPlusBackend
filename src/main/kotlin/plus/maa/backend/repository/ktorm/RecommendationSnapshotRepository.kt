@@ -76,7 +76,6 @@ class RecommendationSnapshotRepository(private val jdbi: Jdbi) {
         // Bump when the evidence layout or interpretation becomes incompatible.
         const val FORMAT_VERSION = 1
 
-        /** 构建互斥锁。 */
         const val LOCK_ID = 1380270927L
     }
 }

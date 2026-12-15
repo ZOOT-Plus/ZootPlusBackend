@@ -7,20 +7,17 @@ import plus.maa.backend.repository.entity.UserEntity
 import java.time.Duration
 
 object InternalComposeCache {
-    // copilotId -> info
     private val copilotCache = Caffeine.newBuilder()
         .recordStats()
         .expireAfterAccess(Duration.ofDays(3))
         .maximumSize(5000)
         .build<Long, CopilotInnerCacheInfo?>()
 
-    // copilotId -> info
     private val maaUserCache = Caffeine.newBuilder()
         .recordStats()
         .expireAfterAccess(Duration.ofDays(3))
         .build<String, UserEntity>()
 
-    // copilotId -> count
     private val commentCountCache = Caffeine.newBuilder()
         .recordStats()
         .expireAfterAccess(Duration.ofDays(3))

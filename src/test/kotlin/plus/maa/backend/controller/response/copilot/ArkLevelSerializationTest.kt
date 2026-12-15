@@ -9,17 +9,7 @@ import plus.maa.backend.common.serialization.defaultJson
 import plus.maa.backend.config.SerializationConfig
 import plus.maa.backend.controller.response.MaaResult
 
-/**
- * `/arknights/level/v2` 响应体的序列化行为。
- *
- * 锁死两件事，它们都是「静默退化」型缺陷（改了 Json 配置或 DTO 默认值就中招，功能测试未必发现）：
- * 1. `withSize=false` 时 `width`/`height` 必须**整个省略键**而非 `"width": null` —— 后者会让 no-size
- *    变体凭空多出字节，正是这个变体要省的东西；
- * 2. 字段名必须是 snake_case（对齐 v1 的线上契约，前端与 4 套生成 SDK 都按此消费）。
- */
 class ArkLevelSerializationTest {
-
-    /** 与生产同一份配置（SerializationConfig.kotlinJson 的 Json 实例）。 */
     private val json = SerializationConfig().kotlinJson()
 
     private fun body(width: Int? = null, height: Int? = null) = MaaResult.success(
@@ -74,7 +64,6 @@ class ArkLevelSerializationTest {
 
     @Test
     fun versionProbeBodyShape() {
-        // 探测端点两个键都必须在（缺一个客户端就没法判断该变体是否更新），且同样 snake_case
         val text = json.encodeToString(
             MaaResult.success(LevelVersions(full = "a".repeat(32), lite = "b".repeat(32))),
         )
@@ -84,8 +73,6 @@ class ArkLevelSerializationTest {
 
     @Test
     fun omitNullsIsGlobalDefaultJsonBehavior() {
-        // 说明「省略键」不是 LevelPayload 的局部行为，而是全局 Json 配置的效果：
-        // 若将来把 explicitNulls 改回 true，上面几条断言会先失败，指向这里
         val text = defaultJson.encodeToString(
             ArkLevelInfoV2(levelId = "a", stageId = "b", catOne = "c", catTwo = "d", catThree = "e", name = "f"),
         )

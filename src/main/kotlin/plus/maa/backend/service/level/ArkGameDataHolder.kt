@@ -15,11 +15,6 @@ import plus.maa.backend.repository.entity.gamedata.ArkTower
 import plus.maa.backend.repository.entity.gamedata.ArkZone
 import java.util.Locale
 
-/**
- * 游戏数据快照（stage / zone / activity / character / equip / tower / crisis_v2 七张表）。
- *
- * 构造函数为 internal 而非 private：回填相关的测试需要构造内存快照桩，避免触网。
- */
 class ArkGameDataHolder internal constructor(
     private val stageMap: Map<String, ArkStage>,
     private val zoneMap: Map<String, ArkZone>,
@@ -65,20 +60,9 @@ class ArkGameDataHolder internal constructor(
 
     fun findActivityByZoneId(zoneId: String) = zoneActivityMap[zoneId]
 
-    /**
-     * 通过 stageId 或者 seasonId 提取危机合约信息
-     *
-     * @param id stageId 或者 seasonId
-     * @return 危机合约信息，包含合约名、开始时间、结束时间等
-     */
+    /** id 可以是 stageId 或 seasonId。 */
     fun findCrisisV2InfoById(id: String?) = findCrisisV2InfoByKeyInfo(ArkLevelUtil.getKeyInfoById(id))
 
-    /**
-     * 通过地图系列的唯一标识提取危机合约信息
-     *
-     * @param keyInfo 地图系列的唯一标识
-     * @return 危机合约信息，包含合约名、开始时间、结束时间等
-     */
     fun findCrisisV2InfoByKeyInfo(keyInfo: String) = arkCrisisV2InfoMap[keyInfo]
 
     companion object {

@@ -12,15 +12,13 @@ import java.time.LocalDateTime
 @Serializable
 data class CopilotInfo(
     val id: Long,
-    // 作业类型
     val type: CopilotType,
-    // 视频链接，仅 VIDEO 类型有值，PRTS 为 null
+    // 仅 VIDEO 作业提供视频链接。
     val videoUrl: String? = null,
     @Contextual
     val uploadTime: LocalDateTime,
     val uploaderId: String,
     val uploader: String,
-    // 用于前端显示的格式化后的干员信息 [干员名]::[技能]
     val views: Long = 0,
     val hotScore: Double = 0.0,
     var available: Boolean = false,

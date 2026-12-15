@@ -4,9 +4,6 @@ import jakarta.validation.constraints.NotBlank
 import kotlinx.serialization.Serializable
 import org.hibernate.validator.constraints.Length
 
-/**
- * @author AnselYuki
- */
 @Serializable
 data class UserInfoUpdateDTO(
     @field:NotBlank(message = "用户名长度应在4-24位之间")

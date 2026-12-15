@@ -45,9 +45,7 @@ class SensitiveWordService(
     @Throws(SensitiveWordException::class)
     @PublishedApi
     internal fun internalValidate(value: String) {
-        // 使用白名单正则表达式移除文本中匹配的部分
         val sanitizedText = value.replace(whiteList, "")
-        // 使用处理后的文本进行敏感词匹配
         val detected = wordTree.matchAll(sanitizedText)
         if (detected.isNotEmpty()) throw SensitiveWordException("包含敏感词：$detected")
     }
@@ -56,7 +54,6 @@ class SensitiveWordService(
     final inline fun <reified T> validate(value: T) {
         if (value == null) return
 
-        // 将输入转换为字符串
         val text = if (value is String) value else json.encodeToString(value)
 
         return internalValidate(text)

@@ -20,22 +20,15 @@ import java.time.LocalDateTime
 class RatingRepository(
     private val jdbi: Jdbi,
 ) {
-
     private val dao: RatingDao = jdbi.onDemand(RatingDao::class.java)
 
     fun findByTypeAndKeyAndUserId(type: Rating.KeyType, key: String, userId: String): RatingEntity? =
         dao.findByTypeAndKeyAndUserId(type, key, userId)?.attachSnapshot()
 
-    /** 获取指定时间（严格大于）之后的评分统计，按 key 分组。 */
     fun getRatingCountAfter(after: LocalDateTime): List<RatingCount> = dao.getRatingCountAfter(after)
 
-    /** 获取所有评分统计，按 key 分组。 */
     fun getAllRatingCount(): List<RatingCount> = dao.getAllRatingCount()
 
-    /**
-     * `SELECT key, COUNT(id) FROM rating WHERE type=? AND key IN (...) AND rating=? AND rate_time >= ? GROUP BY key`。
-     * 空 keys 直接返回空列表（显式守卫，避免空 `IN ()` 语法错误）。
-     */
     fun countByTypeKeyInRatingAfter(
         type: Rating.KeyType,
         keys: Collection<String>,
@@ -46,7 +39,7 @@ class RatingRepository(
         return dao.countByTypeKeyInRatingAfter(type, keys, rating, startTime)
     }
 
-    /** Only a recent positive evaluation can renew evidence of use; this is not an execution log. */
+    /** 最近点赞只作为近期使用的证据，不代表实际执行记录。 */
     fun latestPositiveCopilotTimes(keys: List<String>): Map<String, LocalDateTime> {
         if (keys.isEmpty()) return emptyMap()
         return jdbi.withHandle<Map<String, LocalDateTime>, Exception> { handle ->
@@ -70,23 +63,12 @@ class RatingRepository(
     fun findAll(): List<RatingEntity> = dao.findAll().onEach { it.attachSnapshot() }
 
     fun insertEntity(entity: RatingEntity): RatingEntity {
-        // id == 0：自增列不参与 INSERT，回填生成主键；id != 0：保留显式 id（基线 Ktorm add 全列插入语义）
         entity.id = if (entity.id == 0L) dao.insert(entity) else dao.insertWithExplicitId(entity)
         entity.refreshSnapshot()
         return entity
     }
 
-    /**
-     * 原子“插入或获取”：对 (type, key, user_id) 执行 INSERT ... ON CONFLICT DO NOTHING，
-     * 随后按唯一三元组重读返回带 id 的权威行（附加快照）。
-     *
-     * 无论本次是新建还是并发请求已抢先写入，最终都返回同一行；从而消除
-     * [RatingService.rate] 中 find-then-insert 竞态下后到者撞 idx_rating_unique 抛
-     * DuplicateKeyException（未捕获 → 500）的问题。
-     *
-     * 注意：onDemand DAO 每次方法调用独立 handle，insert 与 select 不在同一事务，
-     * 但均为自动提交，insert 在 select 前已可见，语义正确。
-     */
+    /** 并发首次评分可能命中唯一约束。忽略插入冲突后重读，保证双方拿到同一条记录的 ID。 */
     fun insertOrGet(entity: RatingEntity): RatingEntity {
         dao.insertOnConflictDoNothing(entity)
         return dao.findByTypeAndKeyAndUserId(entity.type, entity.key, entity.userId)
@@ -96,10 +78,7 @@ class RatingRepository(
             )
     }
 
-    /**
-     * 保持基线 flushChanges 脏检查语义：仅更新与加载快照不同的列（快照见 [RatingEntity.snapshot]）；
-     * 无快照（工厂构造）的实体按全列 SET 处理。
-     */
+    /** 有快照时只更新变更列，否则更新全部非主键列。 */
     fun updateEntity(entity: RatingEntity): RatingEntity {
         val dirty = entity.dirtyColumns()
         if (dirty.isEmpty()) return entity
@@ -130,11 +109,7 @@ class RatingRepository(
     }
 }
 
-/**
- * rating 表 SQL 访问接口（Jdbi SqlObject 运行时代理）。
- */
 interface RatingDao {
-
     @SqlQuery(
         """
         SELECT id, type, key, user_id, rating, rate_time
@@ -206,7 +181,6 @@ interface RatingDao {
     @SqlQuery("SELECT COUNT(*) FROM rating")
     fun count(): Long
 
-    /** 无排序（基线：Ktorm `entities.toList()` 无 ORDER BY）。 */
     @SqlQuery(
         """
         SELECT id, type, key, user_id, rating, rate_time
@@ -226,11 +200,6 @@ interface RatingDao {
     @AllowUnusedBindings
     fun insert(@BindKotlin entity: RatingEntity): Long
 
-    /**
-     * 原子“插入或忽略”：对 (type, key, user_id) 执行 `INSERT ... ON CONFLICT DO NOTHING`，
-     * 命中唯一索引 idx_rating_unique 时静默跳过（0 行）。调用方须随后重读以拿到带 id 的权威行。
-     * 用于消除 RatingService.rate 的 find-then-insert 竞态。
-     */
     @SqlUpdate(
         """
         INSERT INTO rating (type, key, user_id, rating, rate_time)
@@ -241,9 +210,6 @@ interface RatingDao {
     @AllowUnusedBindings
     fun insertOnConflictDoNothing(@BindKotlin entity: RatingEntity): Int
 
-    /**
-     * save 语义：实体携带非零 id 且库中不存在该 id 时，按显式 id 插入（基线：Ktorm add 全列插入）。
-     */
     @SqlUpdate(
         """
         INSERT INTO rating (id, type, key, user_id, rating, rate_time)

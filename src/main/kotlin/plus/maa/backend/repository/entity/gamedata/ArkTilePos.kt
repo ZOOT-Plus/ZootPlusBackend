@@ -2,12 +2,6 @@ package plus.maa.backend.repository.entity.gamedata
 
 import kotlinx.serialization.Serializable
 
-/**
- * 地图格子数据
- *
- * @author dragove
- * created on 2022/12/23
- */
 @Serializable
 data class ArkTilePos(
     val code: String? = null,

@@ -26,9 +26,6 @@ import java.util.concurrent.atomic.AtomicBoolean
 
 private val log = KotlinLogging.logger { }
 
-/**
- * CopilotBackupTask
- */
 @Component
 class CopilotBackupTask(
     private val config: MaaCopilotProperties,
@@ -38,9 +35,6 @@ class CopilotBackupTask(
     private lateinit var git: Git
     private val running = AtomicBoolean()
 
-    /**
-     * 初始化Git对象，如果目录已经存在且存在文件，则直接当作git仓库，如果不存在则clone仓库
-     */
     @PostConstruct
     fun initGit() {
         val backup = config.backup
@@ -60,7 +54,6 @@ class CopilotBackupTask(
         try {
             Files.list(repoDir.toPath()).use { fileList ->
                 git = if (fileList.findFirst().isEmpty) {
-                    // 不存在文件则初始化
                     Git.cloneRepository().setURI(backup.uri).setDirectory(repoDir).setTransportConfigCallback(sshCallback).call()
                 } else {
                     Git.open(repoDir)
@@ -100,7 +93,6 @@ class CopilotBackupTask(
         val copilots = copilotRepository.findAllByUploadTimeAfterOrDeleteTimeAfter(monthAgo, monthAgo)
         copilots.forEach { copilot: CopilotEntity ->
             val level = levelService.findByLevelIdFuzzy(copilot.stageName) ?: return@forEach
-            // 暂时使用 copilotId 作为文件名
             val filePath = File(
                 java.lang.String.join(
                     File.separator,
@@ -113,10 +105,8 @@ class CopilotBackupTask(
             )
             val content = copilot.content
             if (copilot.delete || copilot.status == CopilotSetStatus.PRIVATE) {
-                // 删除文件
                 deleteCopilot(filePath)
             } else {
-                // 创建或者修改文件
                 upsertCopilot(filePath, content)
             }
         }

@@ -8,10 +8,6 @@ import java.io.StringWriter
 import java.nio.charset.StandardCharsets
 import java.util.Locale
 
-/**
- * @author dragove
- * created on 2023/1/17
- */
 object FreeMarkerUtils {
     private val cfg = Configuration(Configuration.VERSION_2_3_32)
 

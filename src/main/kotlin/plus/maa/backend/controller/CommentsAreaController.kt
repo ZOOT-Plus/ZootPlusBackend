@@ -23,10 +23,6 @@ import plus.maa.backend.controller.response.MaaResult.Companion.success
 import plus.maa.backend.controller.response.comments.CommentsAreaInfo
 import plus.maa.backend.service.CommentsAreaService
 
-/**
- * @author LoMu
- * Date  2023-02-17 14:56
- */
 @RestController
 @Tag(name = "CommentArea", description = "评论区管理接口")
 @RequestMapping("/comments")

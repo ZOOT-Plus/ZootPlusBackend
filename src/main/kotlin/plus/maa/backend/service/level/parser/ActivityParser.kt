@@ -5,15 +5,6 @@ import plus.maa.backend.repository.entity.gamedata.ArkTilePos
 import plus.maa.backend.service.level.ArkGameDataHolder
 import plus.maa.backend.service.level.ArkLevelType
 
-/**
- * @author john180
- *
- *
- * Activity level will be tagged like this:<br></br>
- * Activity -> ACT_NAME -> StageCode == activities/ACT_ID/LEVEL_ID<br></br>
- * eg:<br></br>
- * 活动关卡 -> 战地秘闻 -> SW-EV-1 == activities/act4d0/level_act4d0_01<br></br>
- */
 class ActivityParser(
     private val dataHolder: ArkGameDataHolder,
 ) : ArkLevelParser {

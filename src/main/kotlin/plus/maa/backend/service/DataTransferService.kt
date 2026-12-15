@@ -9,9 +9,6 @@ import org.springframework.stereotype.Service
 import org.springframework.util.MimeTypeUtils
 import java.io.IOException
 
-/**
- * @author AnselYuki
- */
 @Service
 class DataTransferService(val json: Json) {
     @OptIn(ExperimentalSerializationApi::class)

@@ -4,9 +4,6 @@ import jakarta.validation.constraints.NotBlank
 import kotlinx.serialization.Serializable
 import org.hibernate.validator.constraints.Length
 
-/**
- * @author AnselYuki
- */
 @Serializable
 data class PasswordUpdateDTO(
     @field:NotBlank(message = "请输入原密码")

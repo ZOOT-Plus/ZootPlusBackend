@@ -2,11 +2,6 @@ package plus.maa.backend.repository.entity
 
 import java.time.LocalDateTime
 
-/**
- * comments_area 表实体。
- *
- * - 属性保持可变（var）：服务层"读出 → 改字段 → updateEntity"依赖原地修改。
- */
 data class CommentsAreaEntity(
     var id: Long = 0,
     var copilotId: Long = 0,

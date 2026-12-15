@@ -78,8 +78,7 @@ dependencies {
     testImplementation("io.mockk:mockk:1.14.13")
     testImplementation("org.springframework.boot:spring-boot-starter-test")
 
-    // 平台 binary 按当前构建机自动选择（zonkyBinaryArtifact，见文件底部函数），不固定平台：
-    // 默认传递依赖会引入全部平台 jar，这里排除后只引入当前系统对应的一个
+    // 默认会拉取所有平台的 PostgreSQL 二进制包，测试只需当前平台。
     testImplementation("io.zonky.test:embedded-postgres:2.2.3") {
         exclude(group = "io.zonky.test.postgres")
     }
@@ -98,14 +97,13 @@ dependencies {
     implementation("com.github.therapi:therapi-runtime-javadoc:0.15.0")
     kapt("com.github.therapi:therapi-runtime-javadoc-scribe:0.15.0")
 
-    // kotlin
     implementation("org.jetbrains.kotlin:kotlin-reflect")
     implementation("org.jetbrains.kotlinx:kotlinx-coroutines-core")
+    // Spring MVC 分派挂起端点仍需 Reactor 协程适配器。
     implementation("org.jetbrains.kotlinx:kotlinx-coroutines-reactor")
     implementation("org.jetbrains.kotlinx:kotlinx-serialization-json")
     testImplementation("org.jetbrains.kotlinx:kotlinx-coroutines-test")
 
-    // kotlin-logging
     implementation("io.github.oshai:kotlin-logging-jvm:8.0.7")
 
     implementation("org.springframework.boot:spring-boot-starter-jdbc")
@@ -115,11 +113,10 @@ dependencies {
     implementation("org.jdbi:jdbi3-kotlin")
     implementation("org.jdbi:jdbi3-kotlin-sqlobject")
     implementation("org.jdbi:jdbi3-postgres")
-    // 动态 SQL 解析结果由 jdbi3-caffeine-cache 缓存
     implementation("org.jdbi:jdbi3-freemarker")
     implementation("org.jdbi:jdbi3-caffeine-cache")
     implementation("org.postgresql:postgresql:42.7.15")
-    // hutool 的邮箱工具类依赖
+    // Hutool MailUtil 使用 javax.mail，不能直接换成 jakarta.mail。
     implementation("com.sun.mail:javax.mail:1.6.2")
     implementation("cn.hutool:hutool-extra:$hutoolVersion")
     implementation("cn.hutool:hutool-jwt:$hutoolVersion")

@@ -20,7 +20,6 @@ class SiteMessageService(
         val displayTitle = copilotTitle.ifBlank { "未命名作业" }
         val title = "特关作者发布了新作业"
         val content = "你特关的作者 @${sender.userName} 发布了新作业《$displayTitle》"
-        // 无特关粉丝时下面的 INSERT...SELECT 会自然插入 0 行并返回 0
         return siteMessageRepository.insertCopilotPublishedNotifications(
             senderId = senderId,
             senderName = sender.userName,

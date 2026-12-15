@@ -24,8 +24,8 @@ jobs:
       - name: Checkout repository
         uses: actions/checkout@v7
         with:
-          ref: ${{ github.head_ref }}   # checkout the correct branch name
-          fetch-depth: 0                # fetch the whole repo history
+          ref: ${{ github.head_ref }}
+          fetch-depth: 0 # 预发布版本号依赖完整提交数。
 
       - uses: actions/setup-java@v6
         with:

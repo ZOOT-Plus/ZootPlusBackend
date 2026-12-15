@@ -1,39 +1,7 @@
 #!/usr/bin/env bash
-#
-# Copilot 搜索接口 oha 性能基准
-#
-# 目标接口（当前代码分词版本）:
-#   GET /copilot/query?page=1&limit=10&document=逻各斯&desc=true&orderBy=hot
-#
-# 用法:
-#   ./bench/copilot-query-bench.sh [run-label]
-#
-# 环境变量:
-#   BASE_URL     被测服务地址（默认 http://127.0.0.1:8848）
-#   CONCURRENCY  oha -c，默认 1（顺序请求，看单请求延迟；调大看吞吐）
-#   WARMUP       每个案例预热请求数（默认 10，不计入结果）
-#   LIMIT        每页条数（默认 10）
-#
-# 输出:
-#   bench/results/<run-label>/summary.tsv   各案例 p50/p90/p99/rps
-#   bench/results/<run-label>/<NN-case>.json  oha 原始 JSON
-#
-# 案例抽样自本地验证库（dbx 连接 [local]zoot），按词频从高到低取代表：
-#   SELECT w, (SELECT count(*) FROM copilot c
-#              WHERE c."delete" = false
-#                AND (c.title LIKE '%' || w || '%' OR c.details LIKE '%' || w || '%'))
-#   FROM unnest(ARRAY['挂机','作业','突袭','模组','单核','低配','磨难','标准',
-#                     '银灰','逻各斯','史尔特尔','锡兰']) AS w
-#   ORDER BY 2 DESC;
-#
-# 基线（2026-10-02，PG 18.1，无任何全文检索扩展）：
-#   copilot 全表 84080 行，未删除 61376，其中 PUBLIC 42075。
-# 期望值口径（2026-10-06 起）：PG + zhparser（chinese_zh + multi_duality=on + multi_zmain=on），
-#   即 plainto_tsquery 分词语义：单字已与 LIKE 子串一致（见 docs/zhparser-migration.md 1.3），
-#   多字仍有分词语义固有偏差（差异见各 case 的说明列）。
-#
-# 对比 PG 原生分词版本时以相同 label 方式各跑一次，直接对比 summary.tsv。
-#
+# 用法：./bench/copilot-query-bench.sh [run-label]，每次对比使用不同的标签。
+# BASE_URL 指定目标服务；CONCURRENCY 控制并发，WARMUP 和 LIMIT 分别控制预热请求数和每页条数。
+# bench/results/<run-label>/ 下保存 oha 原始 JSON 和 summary.tsv。
 set -euo pipefail
 
 BENCH_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
@@ -46,9 +14,9 @@ OUT_DIR="$BENCH_DIR/results/$LABEL"
 
 for bin in oha jq curl; do command -v "$bin" >/dev/null || { echo "缺少依赖: $bin" >&2; exit 1; }; done
 
-# 格式: 名称|document|page|请求数|基线 total|说明
-# total 为当前数据 + 当前分词口径下的基线值，用于校验实现返回结果一致（不一致会标 MISMATCH）
-# 括号内是与 LIKE 子串口径的差距，属分词语义固有偏差，不是回归
+# 名称|document|page|请求数|基线 total|说明
+# 基线来自固定数据集（42075 份公开作业，zhparser 开启 multi_duality 和 multi_zmain）。
+# 数据或词典不同也会导致 MISMATCH。括号内的 LIKE 命中数仅供比较分词差异。
 CASES=(
     "挂机-高频词|挂机|1|60|12646|高频词（LIKE 子串 12648）"
     "作业-高频词|作业|1|60|11084|高频词 ~11.1k（LIKE 11294，单字切分漏召）"
@@ -99,7 +67,7 @@ for case in "${CASES[@]}"; do
 
     json_file="$OUT_DIR/$slug.json"
     p50=-1 p90=-1 p99=-1 rps=-1 ok=0
-    # oha 退出 0 不代表五个数值解析成功（成功率 0 时百分位为 null，jq 报错），解析失败并入哨兵行分支
+    # 全部请求失败时 oha 仍可能退出 0，此时百分位为 null。
     if oha -n "$n" -c "$CONCURRENCY" --no-tui --output-format json "$url" >"$json_file" 2>"$OUT_DIR/$slug.err" &&
         metrics=$(jq -r '.latencyPercentiles as $l | [($l.p50*1000|round),($l.p90*1000|round),($l.p99*1000|round),
                      ((.summary.requestsPerSec*100|round)/100),.summary.successRate] | @tsv' "$json_file" 2>>"$OUT_DIR/$slug.err"); then

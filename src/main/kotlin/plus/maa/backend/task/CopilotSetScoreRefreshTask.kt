@@ -20,13 +20,9 @@ class CopilotSetScoreRefreshTask(
 ) {
     private val log = KotlinLogging.logger {}
 
-    /**
-     * 每天凌晨5点刷新作业集热度分数
-     */
     @Scheduled(cron = "0 0 5 * * ?", zone = "Asia/Shanghai")
     fun refresh() {
         try {
-            // 统计未删除的作业集总数
             val total = copilotSetRepository.countNotDeleted()
             if (total == 0L) {
                 log.info { "没有需要更新的作业集" }
@@ -57,7 +53,6 @@ class CopilotSetScoreRefreshTask(
                         }
                     }
 
-                    // 批量更新热度分数
                     if (scoreMap.isNotEmpty()) {
                         copilotSetRepository.batchUpdateHotScores(scoreMap)
                     }
@@ -76,14 +71,11 @@ class CopilotSetScoreRefreshTask(
         val now = LocalDateTime.now()
         val createTime = copilotSet.createTime
 
-        // 基础分
         var base = 5.0
 
-        // 时间衰减（相比创建时间过了多少周）
         val pastedWeeks = ChronoUnit.WEEKS.between(createTime, now) + 1
         base /= ln((pastedWeeks + 1).toDouble())
 
-        // 收录作业的平均热度分数
         val avgCopilotScore = if (copilots.isNotEmpty()) {
             copilots.map { it.hotScore }.average()
         } else {
@@ -93,10 +85,8 @@ class CopilotSetScoreRefreshTask(
         // 作业数量加成（但有上限，避免无意义堆积）
         val copilotCountBonus = min(copilots.size.toDouble() / 10.0, 2.0)
 
-        // 浏览量因子
         val viewsFactor = copilotSet.views / 100.0
 
-        // 综合计算
         val score = (avgCopilotScore * copilotCountBonus * max(viewsFactor, 1.0)) / pastedWeeks
         val order = ln(max(score, 1.0))
 

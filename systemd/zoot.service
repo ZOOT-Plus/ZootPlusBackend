@@ -1,4 +1,3 @@
-# Systemd >235
 [Unit]
 Description=ZootPlusBackend
 After=network.target
@@ -6,9 +5,7 @@ After=network.target
 [Service]
 Type=simple
 DynamicUser=yes
-# 工作目录
 WorkingDirectory=/opt/zoot
-# 记得更改 JAR 名
 ExecStart=/usr/bin/java -jar ZootPlusBackend.jar --spring.profiles.active=prod
 RuntimeDirectory=zoot
 SuccessExitStatus=143

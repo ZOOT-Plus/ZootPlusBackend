@@ -17,9 +17,6 @@ import java.time.Instant
 import kotlin.math.roundToLong
 import plus.maa.backend.cache.InternalComposeCache as Cache
 
-/**
- * @author AnselYuki
- */
 @Tag(name = "System", description = "系统管理接口")
 @RequestMapping("")
 @RestController
@@ -29,8 +26,8 @@ class SystemController(
     private val buildProperties: BuildProperties,
 ) {
     /**
-     * Tests if the server is ready.
-     * @return 系统启动信息
+     * 检查服务是否就绪
+     * @return 服务运行提示，响应会延迟一秒
      */
     @GetMapping("/")
     suspend fun test(): MaaResult<Nothing> {
@@ -39,8 +36,8 @@ class SystemController(
     }
 
     /**
-     * Gets the current version of the server.
-     * @return 系统版本信息
+     * 获取服务版本
+     * @return 构建版本和 Git 提交信息
      */
     @GetMapping("version")
     fun getSystemVersion(): MaaResult<MaaSystemInfo> {
@@ -51,7 +48,7 @@ class SystemController(
 
     /**
      * 返回进程内缓存统计信息
-     * @return [MaaResult<Map<String, CacheStatInfo>>]
+     * @return 按缓存名称分组的命中、加载和淘汰统计
      */
     @GetMapping("/cache/stat")
     fun getIntraProcessCacheStat(): MaaResult<Map<String, CacheStatInfo>> {
@@ -71,7 +68,7 @@ class SystemController(
         val missCount: Long,
         val loadCount: Long,
         val evictionCount: Long,
-        // 平均加载时间ms
+        // 平均加载时间（微秒）
         val averageLoadPenalty: Long,
     ) {
         companion object {

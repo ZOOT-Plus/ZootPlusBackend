@@ -2,47 +2,23 @@
 
 先在 Spring MVC 上精简，不同时迁移框架。目标是让分页、业务错误、数据同步和缓存策略脱离 Spring，保留 Jdbi、Flyway、kotlinx.serialization 和协程。暂不替换 Spring Security，也不为只有一种实现的类统一加接口。
 
-以下是后续实现的设计，不是已上线行为。建议顺序：清理无用依赖与构建插件 → HTTP、分页和进程内缓存 → 作业备份与共享状态 → 错误契约与认证 → 再比较 Ktor、Quarkus。备份方式、是否停用 Valkey 和旧接口 HTTP 状态码仍需单独决定。
+## 当前进度
 
-按 `ef696b1` 的可执行 JAR（100.19 MiB）估算，最大的两项是仅用于备份的 JGit、SSH 及相关依赖（约 16.7 MiB），以及换用 JDK HTTP 连接器可移除的 Reactor Netty 相关依赖（约 15.4 MiB，含五个平台的 QUIC 二进制）。手写分页和直接使用 Caffeine 的主要收益是去掉框架约束，而非缩小 JAR。
+- **已完成：依赖清理和出站 HTTP。** 已移除 MapStruct、pinyin4j、jdbi3-spring、Jackson 2 数据绑定、AspectJ 织入和 WebFlux。出站请求共用 JDK `HttpClient`，保留系统代理、30 秒读空闲超时和最多 20 个并发地图下载。
+- **下一步：分页、工具和进程内缓存。** 随后再评估作业备份和共享状态，最后处理错误契约、认证与文档生成。以下方案尚未实施。
 
-## 可以直接精简的依赖
+### 仍需保留的行为
 
-| 依赖 | 决定与依据 |
-| --- | --- |
-| MapStruct | 删除运行库、处理器和空的 `CopilotConverter`。另两个转换器已有完整 Kotlin 实现，改为普通函数，保留关卡空字符串兜底和作业集 `creatorId` 的字符串形式。 |
-| pinyin4j | `PinyinUtil` 的两个方法均无调用，连同依赖删除，不另写拼音转换。 |
-| jdbi3-spring | `JdbiConfig` 直接使用 `Jdbi.create(dataSource)`，未安装 Spring 事务插件。删除依赖，不改事务管理方式。 |
-| Jackson 2 Kotlin 模块 | 将 `CopilotCUDRequestSerializationTest` 改用已有的 Jackson 3 `JsonMapper` 和显式目标类型，删除旧模块，不必长期保留测试依赖。 |
+- Jackson 3 仍使用 [2.x annotations](https://github.com/FasterXML/jackson-annotations#readme)，不要整组排除 `com.fasterxml`。SpringDoc 使用 Jackson 注解，运行时由 kotlinx.serialization 解析；旧请求的 `type` 缺失或为 null 时按 PRTS 处理。
+- [Spring MVC 挂起端点](https://docs.spring.io/spring-framework/reference/languages/kotlin/coroutines.html)仍需 `kotlinx-coroutines-reactor`。移除前应通过真实 MVC 分派验证 `WebhookController` 和 `SystemController.test`。
+- 删除或转私有后同步失效首页缓存，避免旧内容继续可见。代理式 `@Async` 会让 Kotlin final 属性绕过目标对象，曾使 `RedisCache.expire` 从 60 秒变成 0。若改为异步，先让旧缓存不可读，再用显式 `Executor` 清理。
+- 关卡同步只在整批成功后记录 SHA，失败项下次重试。SHA 只编码一次且不过期。启动回填通过 `setCacheIfAbsent` 抢占 24 小时窗口，返回 true 才表示本次抢占成功。
 
-### JSON Schema 校验不需要换库
+### 待确认
 
-`e089d64` 已将 NetworkNT 从 1.5.8 升至 3.0.9。[3.x 使用 Jackson 3](https://github.com/networknt/json-schema-validator)，当前解析到 `tools.jackson` 的 databind 和 YAML 3.1.8。Swagger Core 3.0.0 也已使用 Jackson 3。`JsonSchemaMatchValidator` 依赖 `tools.jackson.core.JacksonException` 提取行列号。
-
-移除旧版 core、databind 和 Kotlin 模块后，PRTS、VIDEO 两份 Schema 仍能接受有效输入、拒绝缺字段及畸形 JSON，后者保留行列号。生成的 OpenAPI 不变。保留 [Jackson 3 共用的 2.x annotations](https://github.com/FasterXML/jackson-annotations#readme) 及 `@JsonTypeInfo`、`@JsonSubTypes`；不能按 `com.fasterxml` 整组排除。请求体仍由 kotlinx.serialization 解析，缺失或为 null 的 `type` 仍按 PRTS 处理。
-
-### AspectJ：移除织入，保留现有执行顺序
-
-[FreeFair](https://docs.freefair.io/gradle-plugins/current/reference/#_aspectpath) 确实在编译后调用 AJC，但当前 `aspect` 配置为空。`spring-aspects` 在运行类路径上不等于已经织入。无构建缓存重编后，应用字节码未见切面调用；在没有额外 Java Agent 的 Spring 上下文中，唯一的 `@Async` 方法 `RedisCache.removeCacheByPattern` 在调用线程执行 SCAN。
-
-- 删除织入插件、`aspectjrt`、`spring-aspects`、`@EnableAsync` 和该处 `@Async`。没有依据认为保留它们能加速启动；编译后织入也不等于 Spring AOT。
-- **先保留同步失效。** 删除或转私有后才清理首页缓存，直接改为异步会扩大旧内容可见的窗口。若以后需要异步清理，先让旧缓存不可读，再用显式 `Executor` 清理。不要直接切到默认代理式 `@Async`：代理上的 Kotlin final 属性会绕过目标对象，已复现默认 TTL 从 60 秒变成 0。
-- 当前没有业务 `@Transactional`。[Spring 的 AspectJ 事务模式](https://docs.spring.io/spring-framework/reference/data-access/transaction/declarative/annotations.html)可以拦截类内调用，但不会自动把独立 JDBC 连接纳入事务。跨 DAO 写入继续用 [Jdbi 管理事务](https://jdbi.org/releases/3.55.0/#_managed_transactions)，在同一 handle 上执行或 `attach`，用中途失败验证整体回滚。
-
-### 待复查的既有问题
-
-- **关卡搜索未命中时会丢失筛选条件。** `CopilotService.queriesCopilot` 在 `level_keyword` 查不到关卡时把文档关键词 `document` 赋给 `stageNameKeyword`。不传文档关键词时，`CopilotRepository` 因参数为 null 而不生成 `stage_name LIKE ?`。例如 `DP-EX-1` 存在于不参与匹配的 `cat_three`，用它或不存在的关卡词查询都返回全部公开作业，而用对应的 `act1dp_ex01` 则能正确筛选。需确认未命中时应返回空页还是按原关卡词查询。
-- **客户端断开连接会触发服务端错误日志。** 提前中止读取 `/arknights/level/v2` 响应时，`GlobalExceptionHandler` 将连接重置引发的 `AsyncRequestNotUsableException` 记录为多条 ERROR 和完整堆栈。可考虑仅对确认由客户端断开导致的异常降低日志级别。
-- **首页失效可能增加写请求延迟。** 删除或转私有的作业若同时出现在 hot、views、id 三个集合中，`deleteCacheWhenMatchCopilotId` 会在调用线程依次扫描三遍 Redis 键空间。SCAN 的 MATCH 只过滤结果，不缩小扫描范围。后续评估时应按实际键数测量耗时，同时保留同步失效顺序。
-
-## HTTP 与并发
-
-采用共享的 [JDK HttpClient](https://docs.oracle.com/en/java/javase/25/docs/api/java.net.http/java/net/http/HttpClient.html)。先用 `JdkClientHttpConnector` 和直接依赖 `spring-webflux` 替代 Reactor Netty 与 WebFlux starter；随后将 `GithubRepository`、`ArkGameDataHolder` 和 `ArkLevelService` 的出站请求改为 `sendAsync(...).await()`，删除 WebClient、代理工厂与 `awaitString`。若一次能覆盖全部调用点，可跳过过渡方案。
-
-- 地图下载沿用协程和 20 个并发的上限。用 `Semaphore.withPermit` 避免在等待许可时被取消却仍释放许可；重新抛出 `CancellationException`。批量过大时改用固定数量的协程消费任务，避免为每个文件创建等待任务。阻塞 JDBC 仍在 IO 调度器执行。
-- 内存主要受在途响应、解码后的对象和并发数影响。[虚拟线程](https://openjdk.org/jeps/444)适合阻塞调用，不会缩小响应体，也不能代替限流。无需给每个异步请求再套虚拟线程。
-- 保留系统代理、GitHub 请求头、路径编码、非成功状态处理和 30 秒超时意图。区分连接、整次请求与读空闲超时。GitHub 接口现有限制 20 MiB，原始资源另走全量缓冲，不能盲套同一上限；按实际文件大小限制读取并验证内存峰值。
-- 出站请求改完也不能直接删 `kotlinx-coroutines-reactor`。[Spring MVC 挂起端点](https://docs.spring.io/spring-framework/reference/languages/kotlin/coroutines.html)仍需要它。`WebhookController` 两个关卡入口只启动后台任务，可改普通函数；`SystemController.test` 需先决定是否保留 1 秒延迟。用真实 MVC 分派验证，不能只直接调用控制器方法。
+- `level_keyword` 未命中时，`CopilotService.queriesCopilot` 用 `document` 筛选 `stage_name`。未传 `document` 会丢失关卡筛选。需决定返回空页还是按原关卡词查询。
+- 客户端中断下载关卡列表时，是否降低 `AsyncRequestNotUsableException` 的日志级别？
+- 删除或转私有时最多扫描三遍 Redis 键空间。按实际键数测量写请求延迟后再决定是否调整。
 
 ## 分页、工具与本地缓存
 
@@ -83,14 +59,9 @@
 | 近期评分变化量 Top 100 | 当前 Lua 原子累加、续期和裁剪，定时任务读取后清理。不是按当前评分排序。改 SQL 要保留窗口语义，避免刷新时丢失并发增量。 |
 | 关卡同步 SHA、启动回填节流 | 允许重抓时可丢弃；若要求跨重启跳过已完成同步，使用普通表。任务成功后才推进标记，24 小时节流要原子抢占。 |
 
-更换客户端前，先单独修正关卡同步的两个问题：
-
-- `RedisCacheIfAbsentTest` 定义 **true = 本次成功占位**。`ArkLevelService.markStartupRepairRun` 与对应 mock 却把 true 当成“已经执行，应跳过”。修正调用方，覆盖首次、重复、过期和存储故障场景，不能反转全局契约。
-- `RedisCache.setData` 先序列化再交给 `setCache` 重复序列化。写入 `abc` 后，`getCache<String>` 读回的是带引号的 `"abc"`，致使 `workIfStale` 不能跳过未变的 SHA。改为只编码一次并保留无过期语义。同步中若有文件下载失败，不能推进整批 SHA，否则失败项要等上游再更新才能重试。
-
 [UNLOGGED 表](https://www.postgresql.org/docs/18/sql-createtable.html)不是内存表。异常停机后会被清空，不复制到备用节点，仍需主动处理过期、清理、VACUUM 和连接池压力。只有确认 Valkey 可整体下线、可接受相应丢失语义且实测有收益时，才考虑新增持久化结构。
 
-若只想替换客户端，先比较现有 Lettuce 与阻塞式 [valkey-java](https://valkey.io/clients/)。[GLIDE Java](https://github.com/valkey-io/valkey-glide/tree/main/java) 有 Rust 原生核心，不能假定更轻。[Maven Central](https://repo.maven.apache.org/maven2/io/valkey/valkey-glide/2.6.0/) 已发布 musl 构件，2.6.0 的 Linux musl x86-64 单包约 8.8 MiB；需按目标容器而非构建机选架构，并验证原生加载、RSS 和延迟。当前没有为集群或高并发引入它的明确需求。
+若只换客户端，先比较现有 Lettuce 和阻塞式 [valkey-java](https://valkey.io/clients/)。[GLIDE Java](https://github.com/valkey-io/valkey-glide/tree/main/java) 依赖原生库，需要在目标容器上验证架构、musl 兼容性、RSS 和延迟。
 
 ## 错误契约与 Hutool
 
@@ -118,9 +89,9 @@ Hutool 按功能退出，不换成另一个工具包：
 
 只把对客户端有用的文字写成 Swagger 注解，内部实现原因保留在 KDoc。控制器用 `@Operation`、`@ApiResponse` 和 Swagger 的 `@RequestBody`（与 Spring 同名，使用导入别名），模型用 `@Schema`，构造参数属性用 `@field:Schema`。
 
-直接删除 Therapi 会丢失 42 处描述、3 个摘要，另有 3 处响应描述退回 `OK`。显式注解可以补齐；`CopilotSetStatus` 的 `@Schema` 描述还会传播到 `/copilot/query`、`CopilotCUDRequest` 和 `CopilotInfo` 的 `status`。比较 `generateSpec` 的 JSON 时将文案差异与结构差异分开，重点保护必填性、可空性、snake_case、PRTS/VIDEO 判别映射和响应结构。
+移除 Therapi 前后分别运行 `./gradlew generateSpec`。对比摘要、描述、响应和请求体说明，再核对必填性、可空性、snake_case、PRTS/VIDEO 判别映射和响应结构。注意 `CopilotSetStatus` 的描述还会传播到查询参数和模型属性。
 
-移除 Therapi 运行库、scribe 处理器和 `src/openapi` 中的 `SpringDocJavadocConfiguration` 导入。MapStruct 和 Therapi 都移除后，KAPT 还用于 Spring Boot 配置元数据；是否放弃配置提示单独决定。不因此移除线上 Scalar 或 `/v3/api-docs`。
+替换完成后再移除 Therapi 运行库、scribe 处理器与 `src/openapi` 中的 `SpringDocJavadocConfiguration`。KAPT 还用于 Spring Boot 配置元数据；是否放弃配置提示单独决定。保留线上 Scalar 和 `/v3/api-docs`。
 
 ## 何时比较框架
 

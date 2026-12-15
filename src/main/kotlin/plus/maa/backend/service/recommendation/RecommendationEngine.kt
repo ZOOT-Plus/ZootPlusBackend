@@ -19,7 +19,6 @@ import kotlin.math.ln
 import kotlin.math.pow
 import kotlin.math.sqrt
 
-/** Pure calculations: the clock, source rows and game catalog are explicit inputs. */
 internal class RecommendationEngine(catalog: List<RecommendationOperator> = emptyList()) {
     private val log = KotlinLogging.logger { }
     private val operatorsByName = catalog.groupBy { it.name }
@@ -451,7 +450,6 @@ internal class RecommendationEngine(catalog: List<RecommendationOperator> = empt
         )
     }
 
-    /** 两份 32 位校验和组成的 64 位指纹，比 SHA-256 快一个数量级。 */
     internal data class Fingerprint(val first: Int, val second: Int)
 
     /** 按字段直接写入，避免拼接大字符串。 */

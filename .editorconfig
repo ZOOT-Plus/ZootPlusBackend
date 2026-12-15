@@ -1,4 +1,3 @@
-# https://editorconfig.org
 root = true
 
 [*]
@@ -20,19 +19,13 @@ ktlint_ignore_back_ticked_identifier = true
 
 ktlint_standard = enabled
 
-# Experimental rules run by default run on the ktlint code base itself. Experimental rules should not be released if
-# we are not pleased ourselves with the results on the ktlint code base.
 ktlint_experimental = disabled
 
-# disable rules on class signature, condition and function body
 ktlint_standard_class-signature = disabled
 ktlint_standard_condition-wrapping = disabled
 ktlint_standard_function-expression-body = disabled
 
-# Don't allow any wildcard imports
 ij_kotlin_packages_to_use_import_on_demand = unset
-
-# Prevent wildcard imports
 ij_kotlin_name_count_to_use_star_import = 99
 ij_kotlin_name_count_to_use_star_import_for_members = 99
 

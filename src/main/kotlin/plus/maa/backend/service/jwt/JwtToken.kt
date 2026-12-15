@@ -6,9 +6,7 @@ import cn.hutool.jwt.JWTUtil
 import cn.hutool.jwt.RegisteredPayload
 import java.time.Instant
 
-/**
- * 对 [JWT] 的包装增强，某些 payload 被标记为 MUST
- */
+/** 既有令牌的 iat、exp、nbf 使用毫秒，而非 JWT 标准的秒。 */
 open class JwtToken {
     protected val jwt: JWT
 
@@ -20,7 +18,6 @@ open class JwtToken {
         jwt.setKey(key)
         this.payload = jwt.payloads
 
-        // jwtId is nullable
         if (requiredType != type ||
             payload.getStr(RegisteredPayload.SUBJECT) == null ||
             payload.getLong(RegisteredPayload.ISSUED_AT) == null ||
@@ -67,9 +64,6 @@ open class JwtToken {
             payload[CLAIM_TYPE] = type
         }
 
-    /**
-     * 签名后的 jwt 字符串
-     */
     val value: String get() = jwt.sign()
 
     @Throws(JwtExpiredException::class)

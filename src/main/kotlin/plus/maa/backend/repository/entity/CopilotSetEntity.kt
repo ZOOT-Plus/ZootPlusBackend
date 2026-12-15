@@ -8,7 +8,7 @@ data class CopilotSetEntity(
     var id: Long = 0,
     var name: String = "",
     var description: String = "",
-    var copilotIds: List<Long> = emptyList(), // JSON格式存储作业ID列表
+    var copilotIds: List<Long> = emptyList(),
     var views: Long = 0,
     var hotScore: Double = 0.0,
     var creatorId: Long = 0,
@@ -18,9 +18,6 @@ data class CopilotSetEntity(
     var delete: Boolean = false,
 )
 
-/**
- * 设置作业ID列表（序列化为JSON字符串）
- */
 fun CopilotSetEntity.setCopilotIdsWithCheck(ids: Collection<Long>) {
     val result = when {
         ids.isEmpty() || ids.size == 1 -> ids

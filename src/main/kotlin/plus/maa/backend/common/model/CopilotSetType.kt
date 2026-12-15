@@ -2,10 +2,6 @@ package plus.maa.backend.common.model
 
 import org.springframework.util.Assert
 
-/**
- * @author dragove
- * create on 2024-01-01
- */
 interface CopilotSetType {
     val copilotIds: MutableList<Long>
 

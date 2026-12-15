@@ -13,28 +13,8 @@ import plus.maa.backend.service.model.SiteMessageType
 import java.time.LocalDateTime
 import java.time.temporal.ChronoUnit
 
-/**
- * SiteMessageRepository 的真实数据库集成测试（zonky embedded-postgres + Flyway 迁移）。
- *
- * 覆盖范围：repository 全部 public 方法（含继承的 findAll/save/count）。
- *
- * 服务层 SiteMessageService 仅做空 title 兜底与分页参数规整，其唯一 DB 逻辑已由本测试逐方法覆盖。
- *
- * 数据准备 helper 独立于被测 repository：直接经 jdbi 手写 SQL 写表，避免跨模块测试耦合。
- *
- * 基线行为记录：
- * 1. insertCopilotPublishedNotifications 对"作者特关自己"不做特殊处理 —— 若作者把自己加为特关粉丝，
- *    也会给自己插入一条通知（INSERT...SELECT 无 self 排除）。见 insertNotifications_senderSpecialFollowsSelf_keepsBaseline。
- * 2. created_at / read_at 为 timestamp(3)，毫秒以下精度被数据库截断（jdbi 与原生 JDBC 路径一致）。
- * 3. markRead 幂等：已读后再次调用返回 false 且不覆盖原 read_at。
- */
 class SiteMessageRepositoryTest : TestDbSupport() {
-
     private val repository = SiteMessageRepository(jdbi)
-
-    // ------------------------------------------------------------------
-    // 数据准备 helpers（独立于被测 repository，经 jdbi 手写 SQL 直接写表）
-    // ------------------------------------------------------------------
 
     private fun insertFollow(
         userId: Long,
@@ -57,7 +37,6 @@ class SiteMessageRepositoryTest : TestDbSupport() {
         }
     }
 
-    /** 直接插一条站内信，返回自增 id。所有时间戳保持毫秒精度，避免 timestamp(3) 舍入歧义。 */
     private fun insertMessage(
         receiverId: Long,
         senderId: Long = 1L,
@@ -90,7 +69,6 @@ class SiteMessageRepositoryTest : TestDbSupport() {
         }
     }
 
-    /** 全表读取（数据准备断言用），按 id 升序保证确定性。 */
     private fun allMessages(): List<SiteMessageEntity> {
         return jdbi.withHandle<List<SiteMessageEntity>, Exception> { handle ->
             handle.createQuery(
@@ -130,19 +108,12 @@ class SiteMessageRepositoryTest : TestDbSupport() {
         assertEquals(createdAt, row.createdAt)
     }
 
-    // ------------------------------------------------------------------
-    // insertCopilotPublishedNotifications（INSERT...SELECT 批量通知）
-    // ------------------------------------------------------------------
-
     @Test
     fun insertNotifications_createsOneMessagePerSpecialFollower() {
         val senderId = 1L
         insertFollow(userId = 10L, followUserId = senderId, specialFollow = true)
         insertFollow(userId = 11L, followUserId = senderId, specialFollow = true)
-        // 非特关粉丝：不应收到
         insertFollow(userId = 12L, followUserId = senderId, specialFollow = false)
-        // 未关注作者的人：不应收到
-        // 其他作者的粉丝：不应收到
         insertFollow(userId = 20L, followUserId = 99L, specialFollow = true)
 
         val createdAt = LocalDateTime.of(2025, 6, 1, 12, 30, 0)
@@ -234,7 +205,6 @@ class SiteMessageRepositoryTest : TestDbSupport() {
     fun insertNotifications_createdAtTruncatedToMillis() {
         insertFollow(userId = 10L, followUserId = 1L, specialFollow = true)
 
-        // 纳秒精度超出 timestamp(3)：数据库截断到毫秒（基线记录）
         val createdAt = LocalDateTime.of(2025, 6, 1, 12, 0, 0, 123_456_000)
         repository.insertCopilotPublishedNotifications(
             senderId = 1L,
@@ -252,7 +222,6 @@ class SiteMessageRepositoryTest : TestDbSupport() {
 
     @Test
     fun insertNotifications_senderSpecialFollowsSelf_keepsBaseline() {
-        // 基线行为：作者把自己加为特关粉丝时，也会给自己发一条通知（SQL 无 self 排除）
         insertFollow(userId = 1L, followUserId = 1L, specialFollow = true)
 
         val affected = repository.insertCopilotPublishedNotifications(
@@ -270,21 +239,15 @@ class SiteMessageRepositoryTest : TestDbSupport() {
         assertEquals(1L, row.senderId)
     }
 
-    // ------------------------------------------------------------------
-    // findByReceiverId（receiver 过滤 + unreadOnly + created_at DESC, id DESC + 分页）
-    // ------------------------------------------------------------------
-
     @Test
     fun findByReceiverId_filtersByReceiver_andOrdersCreatedDescIdDesc() {
         val t1 = LocalDateTime.of(2025, 1, 1, 10, 0, 0)
         val t2 = LocalDateTime.of(2025, 1, 2, 10, 0, 0)
         val t3 = LocalDateTime.of(2025, 1, 3, 10, 0, 0)
-        // 插入顺序即 id 递增：id1(t1) < id2(t2) < id3(t1) < id4(t3)
         val id1 = insertMessage(receiverId = 100L, title = "m1", createdAt = t1)
         val id2 = insertMessage(receiverId = 100L, title = "m2", createdAt = t2)
         val id3 = insertMessage(receiverId = 100L, title = "m3", createdAt = t1)
         val id4 = insertMessage(receiverId = 100L, title = "m4", createdAt = t3)
-        // 其他 receiver 的消息不应出现
         insertMessage(receiverId = 200L, title = "other", createdAt = t3)
 
         val page = repository.findByReceiverId(100L, unreadOnly = false, pageable = PageRequest.of(0, 10))
@@ -346,10 +309,6 @@ class SiteMessageRepositoryTest : TestDbSupport() {
         assertEquals(listOf(id2, id1), page.content.map { it.id })
     }
 
-    // ------------------------------------------------------------------
-    // countUnreadByReceiverId
-    // ------------------------------------------------------------------
-
     @Test
     fun countUnreadByReceiverId_countsOnlyUnreadOfThatReceiver() {
         insertMessage(receiverId = 100L)
@@ -365,10 +324,6 @@ class SiteMessageRepositoryTest : TestDbSupport() {
     fun countUnreadByReceiverId_noMessages_returnsZero() {
         assertEquals(0, repository.countUnreadByReceiverId(100L))
     }
-
-    // ------------------------------------------------------------------
-    // markRead（条件更新，幂等语义）
-    // ------------------------------------------------------------------
 
     @Test
     fun markRead_unread_setsReadAtAndReturnsTrue() {
@@ -404,10 +359,6 @@ class SiteMessageRepositoryTest : TestDbSupport() {
         assertFalse(repository.markRead(100L, 9999L, LocalDateTime.of(2025, 1, 2, 8, 0, 0)))
     }
 
-    // ------------------------------------------------------------------
-    // markAllRead（条件批量更新）
-    // ------------------------------------------------------------------
-
     @Test
     fun markAllRead_marksAllUnreadAndReturnsCount() {
         insertMessage(receiverId = 100L)
@@ -422,7 +373,6 @@ class SiteMessageRepositoryTest : TestDbSupport() {
         val rows = allMessages()
         assertEquals(4, rows.size)
         assertEquals(3, rows.count { it.readAt == readAt })
-        // 原先已读的行不受影响
         assertEquals(1, rows.count { it.readAt == LocalDateTime.of(2025, 1, 1, 8, 0, 0) })
     }
 
@@ -442,10 +392,6 @@ class SiteMessageRepositoryTest : TestDbSupport() {
         assertEquals(0, repository.countUnreadByReceiverId(100L))
         assertEquals(1, repository.countUnreadByReceiverId(200L), "其他 receiver 的未读不受影响")
     }
-
-    // ------------------------------------------------------------------
-    // findById / existsById / deleteById（通用 CRUD）
-    // ------------------------------------------------------------------
 
     @Test
     fun findById_hitAndMiss() {
@@ -485,10 +431,6 @@ class SiteMessageRepositoryTest : TestDbSupport() {
         assertNotNull(loadMessage(keep))
         assertEquals(1, repository.count())
     }
-
-    // ------------------------------------------------------------------
-    // insertEntity / updateEntity / save / findAll / count
-    // ------------------------------------------------------------------
 
     @Test
     fun insertEntity_backfillsIdAndPersistsAllColumns() {
@@ -582,7 +524,6 @@ class SiteMessageRepositoryTest : TestDbSupport() {
 
         val loaded = loadMessage(entity.id)!!
         assertEquals("新标题", loaded.title)
-        // 未变更列保持不变
         assertEquals("原内容", loaded.content)
         assertEquals(42L, loaded.copilotId)
         assertEquals(7L, loaded.senderId)

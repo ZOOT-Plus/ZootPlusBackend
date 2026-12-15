@@ -4,9 +4,6 @@ import io.swagger.v3.oas.annotations.media.Schema
 import io.swagger.v3.oas.annotations.media.Schema.RequiredMode.REQUIRED
 import kotlinx.serialization.Serializable
 
-/**
- * @author john180
- */
 @Serializable
 data class ArkLevelInfo(
     val levelId: String,

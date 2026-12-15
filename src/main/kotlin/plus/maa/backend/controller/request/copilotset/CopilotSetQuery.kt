@@ -7,10 +7,6 @@ import jakarta.validation.constraints.PositiveOrZero
 import kotlinx.serialization.Serializable
 import org.springframework.web.bind.annotation.BindParam
 
-/**
- * @author dragove
- * create on 2024-01-06
- */
 @Schema(title = "作业集列表查询接口参数")
 @Serializable
 data class CopilotSetQuery(

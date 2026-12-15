@@ -11,16 +11,7 @@ import kotlin.test.assertFalse
 import kotlin.test.assertTrue
 import kotlin.time.Duration.Companion.seconds
 
-/**
- * [RedisCache.setCacheIfAbsent] 语义回归测试（回归 #242）。
- *
- * 契约：返回 true 表示 key 原先不存在、本次成功写入；false 表示 key 已存在、未写入。
- * 曾因带 TTL 分支误将 setIfAbsent 结果取反，导致验证码发送限流完全倒置
- * （首次/过期后必 403，限流窗口内重试反而放行），作业浏览量计数同理。
- *
- * setCacheIfAbsent 是 inline 函数无法直接 mock，只能替换其内部使用的 redisTemplate
- * （故需要 opt-in 到 RedisCache 的内部 API，与 ArkLevelNameRepairTest 同一手法）。
- */
+/** setCacheIfAbsent 是内联函数，需要模拟底层 Redis 操作。 */
 @OptIn(RedisCache.RedisCacheInternalApi::class)
 class RedisCacheIfAbsentTest {
     private val values = mockk<ValueOperations<String, String>>()

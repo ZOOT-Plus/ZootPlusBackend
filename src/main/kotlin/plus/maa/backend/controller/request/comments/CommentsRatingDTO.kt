@@ -5,10 +5,6 @@ import jakarta.validation.constraints.NotNull
 import kotlinx.serialization.Serializable
 import plus.maa.backend.config.validation.RatingType
 
-/**
- * @author LoMu
- * Date  2023-02-19 13:39
- */
 @Serializable
 data class CommentsRatingDTO(
     @field:NotNull(message = "评分id不可为空")

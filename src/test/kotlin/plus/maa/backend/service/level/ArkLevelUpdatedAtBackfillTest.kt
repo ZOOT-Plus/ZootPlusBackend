@@ -24,17 +24,8 @@ import plus.maa.backend.repository.entity.github.GithubTrees
 import plus.maa.backend.repository.ktorm.ArkLevelRepository
 import java.time.LocalDateTime
 
-/**
- * 存量行 `updated_at` 回填（[ArkLevelService.backfillUpdatedAt]）的行为测试。
- *
- * 真实 embedded PG + 真实 repository；GitHub API 用 mockk 桩（[GithubRepository]）。
- * 只桩 `getTrees` 与 `getCommitsOfPath`——回填**不应**下载任何地图文件，测试也不提供下载路径。
- *
- * 桩里的目录结构与 `maa-copilot.github.tilePosPath` 的默认值（resource/Arknights-Tile-Pos）一致：
- * 回填要先取边界 commit 的根 tree，再逐级下钻两级到地图目录。
- */
+/** 只提供提交和目录树，回填不应下载地图文件。 */
 class ArkLevelUpdatedAtBackfillTest : TestDbSupport() {
-
     private val repository = ArkLevelRepository(jdbi)
     private val githubRepo = mockk<GithubRepository>(relaxed = true)
     private val eventPublisher = mockk<ApplicationEventPublisher>(relaxed = true)
@@ -49,7 +40,6 @@ class ArkLevelUpdatedAtBackfillTest : TestDbSupport() {
 
     private val properties = MaaCopilotProperties()
 
-    /** 边界 commit 的 sha 与逐级 tree 的 sha（值本身无意义，只用于串起 mock 的调用链）。 */
     private val boundaryCommit = GithubCommit(sha = "boundary-commit")
     private val resourceTreeSha = "tree-resource"
     private val tilePosTreeSha = "tree-tile-pos"
@@ -62,13 +52,6 @@ class ArkLevelUpdatedAtBackfillTest : TestDbSupport() {
         url = "https://api.github.com/placeholder/$path",
     )
 
-    /**
-     * 桩：边界时刻的地图目录里有 [insert] 产出的 `old` 行对应的上游文件，没有 `new` 行对应的文件。
-     * 文件名须按上游命名规则构造（`{stageId}-{levelId 中 / 替换为 -}.json`，如
-     * `old-activities-act-old.json`），回填按文件名判定行的窗口归属。
-     *
-     * @param filePaths 边界时刻地图目录下的文件清单
-     */
     private fun stubBoundaryTrees(filePaths: List<String> = listOf("old-activities-act-old.json")) {
         coEvery { githubRepo.getCommitsOfPath(any(), any(), any()) } returns listOf(boundaryCommit)
         coEvery { githubRepo.getTrees(any(), boundaryCommit.sha) } returns GithubTrees(
@@ -119,16 +102,12 @@ class ArkLevelUpdatedAtBackfillTest : TestDbSupport() {
         val oldUpdatedAt = repository.findById(old.id)!!.updatedAt!!
         assertTrue(freshUpdatedAt >= windowStart, "窗口内的行必须落在 lite 窗口内，实测 $freshUpdatedAt")
         assertTrue(oldUpdatedAt < windowStart, "窗口外的行必须落在窗口外，实测 $oldUpdatedAt")
-        // 该行随后会被 lite 查询命中，端到端验证一次
         assertEquals(setOf(fresh.id), repository.findAllUpdatedSince(windowStart).map { it.id }.toSet())
     }
 
     @Test
     fun staleRowOfAModifiedFileStaysOutOfWindow() = runTest {
-        // 同步对每个新 blob sha 都插入新行且不删旧行，所以「边界前被修改过的文件」在库里有同一路径的
-        // 两个版本行：旧版本行的 sha 不在边界树中（树里只有修改后的 sha），但该关卡在边界时刻早已
-        // 存在。按 sha 判定会把旧行误判为窗口内新增、永久泄漏进 lite（上游实测 2025-06~2026-06 间
-        // 有 17 个活动地图文件在边界前被修改）；必须按文件名判定。
+        // 边界树只含最新版本的 SHA，但同一路径的旧版本也应排除在窗口外。
         stubBoundaryTrees() // 边界树里 old 文件的 sha = blob-sha-0
         val staleRow = insert(stageId = "old", sha = "sha-before-modification")
         val currentRow = insert(stageId = "old", sha = "blob-sha-0")
@@ -149,8 +128,6 @@ class ArkLevelUpdatedAtBackfillTest : TestDbSupport() {
 
     @Test
     fun rowsWithoutUpstreamFileNameFallOutOfWindow() = runTest {
-        // stageId/levelId 缺失的行构造不出上游文件名，无法判定窗口归属：按「宁可少返」口径判窗口外，
-        // 而不是抛异常或猜测窗口内
         stubBoundaryTrees()
         val row = repository.insertEntity(
             ArkLevelEntity(
@@ -206,7 +183,6 @@ class ArkLevelUpdatedAtBackfillTest : TestDbSupport() {
 
         assertEquals(2, first.written)
         assertEquals(0, second.scanned, "第二次已无待回填行")
-        // 第二次不再调 API（门禁在 COUNT 之后、触网之前）
         coVerify(exactly = 1) { githubRepo.getCommitsOfPath(any(), any(), any()) }
     }
 
@@ -236,16 +212,13 @@ class ArkLevelUpdatedAtBackfillTest : TestDbSupport() {
 
     @Test
     fun doesNotOverwriteRowWrittenByConcurrentSync() = runTest {
-        // 并发场景：回填读到 NULL 行之后、写入之前，同步任务把该行 upsert 成了真实时刻。
-        // 用 mock 在 findAllNullUpdatedAt 的返回点上插入这次并发写，构造出确定性的交错——
-        // 条件更新（updated_at IS NULL）必须挡住覆盖，否则同步刚写入的真实时刻会被回填值盖掉。
+        // 在读取待回填行和条件更新之间插入一次并发写入。
         stubBoundaryTrees()
         val row = insert(stageId = "old", sha = "blob-sha-0")
         val concurrent = LocalDateTime.of(2026, 9, 25, 3, 0, 0)
         val racing = mockk<ArkLevelRepository> {
             every { countNullUpdatedAt() } answers { repository.countNullUpdatedAt() }
             every { findAllNullUpdatedAt() } answers {
-                // 先按真实语义读出待回填行，再模拟另一路写者抢先落库
                 val blanks = repository.findAllNullUpdatedAt()
                 repository.updateUpdatedAtByIds(listOf(row.id to concurrent))
                 blanks
@@ -262,7 +235,6 @@ class ArkLevelUpdatedAtBackfillTest : TestDbSupport() {
 
     @Test
     fun fillsAllTypesAndLiteIgnoresType() = runTest {
-        // 回填对所有分类生效（updated_at 是通用列）；lite 查询同样不限类型，窗口内的行一律命中
         stubBoundaryTrees()
         val mainline = insert(stageId = "main_01-07", sha = "blob-sha-0", catOne = ArkLevelType.MAINLINE.display)
         val freshActivity = insert(stageId = "new", sha = "blob-sha-99")
@@ -277,8 +249,7 @@ class ArkLevelUpdatedAtBackfillTest : TestDbSupport() {
 
     @Test
     fun excludesFilteredUpstreamFilesFromBoundarySet() = runTest {
-        // 上游目录里有肉鸽/训练/overview 等同步逻辑不会入库的文件；它们即便出现也不该影响判定，
-        // 且此处 filePaths 里只有非地图文件时，全部行都应判为窗口内（等价的空边界集）
+        // 目录中只有同步时排除的文件，等价于没有旧地图。
         stubBoundaryTrees(filePaths = listOf("overview.json", "roguelike/ro1.json", "tr_01.json"))
         val row = insert(stageId = "new", sha = "blob-sha-99")
 
@@ -291,8 +262,6 @@ class ArkLevelUpdatedAtBackfillTest : TestDbSupport() {
 
     @Test
     fun usesConfiguredTilePosPathWhenWalkingTrees() = runTest {
-        // 逐级下钻依赖 maa-copilot.github.tilePosPath；此处断言默认配置下的两级路径确实被走到，
-        // 配置改成一层的自定义值时回填会失败（保持 NULL），而不是静默按错误的目录判定
         stubBoundaryTrees()
         insert(stageId = "old", sha = "blob-sha-0")
 
@@ -303,7 +272,6 @@ class ArkLevelUpdatedAtBackfillTest : TestDbSupport() {
         coVerify(exactly = 1) { githubRepo.getTrees(properties.github.token, tilePosTreeSha) }
     }
 
-    /** 用给定 repository 构造一个与本类同构的 service（其余依赖与 [service] 一致）。 */
     private fun serviceWith(repository: ArkLevelRepository): ArkLevelService = ArkLevelService(
         properties = MaaCopilotProperties(),
         githubRepo = githubRepo,
@@ -313,11 +281,8 @@ class ArkLevelUpdatedAtBackfillTest : TestDbSupport() {
         eventPublisher = eventPublisher,
     )
 
-    // ------------------------------------------------------------------ 快照缓存事件
-
     @Test
     fun publishesSyncEventWhenRowsAreWritten() = runTest {
-        // updated_at 回填会改变 lite 的行集合：写完后必须发事件，v2 快照缓存才会失效并预热
         stubBoundaryTrees()
         insert(stageId = "old", sha = "blob-sha-0")
         insert(stageId = "new", sha = "blob-sha-99")

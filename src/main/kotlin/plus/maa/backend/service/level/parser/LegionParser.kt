@@ -8,15 +8,6 @@ import plus.maa.backend.service.level.ArkLevelType
 
 private val log = KotlinLogging.logger { }
 
-/**
- * @author john180
- *
- *
- * Legion level will be tagged like this:<br></br>
- * LEGION -> POSITION -> StageCode == obt/legion/TOWER_ID/LEVEL_ID<br></br>
- * eg:<br></br>
- * 保全派驻 -> 阿卡胡拉丛林 -> LT-1 == obt/legion/lt06/level_lt06_01<br></br>
- */
 class LegionParser(
     private val dataHolder: ArkGameDataHolder,
 ) : ArkLevelParser {

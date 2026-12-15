@@ -10,9 +10,6 @@ import plus.maa.backend.controller.response.MaaResult.Companion.fail
 import plus.maa.backend.service.DataTransferService
 import java.io.IOException
 
-/**
- * @author AnselYuki
- */
 @Component
 class AccessDeniedHandlerImpl(private val dataTransferService: DataTransferService) : AccessDeniedHandler {
     @Throws(IOException::class)

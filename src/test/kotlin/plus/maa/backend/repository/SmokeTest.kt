@@ -8,12 +8,7 @@ import plus.maa.backend.repository.ktorm.UserRepository
 import java.time.Instant
 import java.time.temporal.ChronoUnit
 
-/**
- * 测试基础设施冒烟测试：验证 embedded postgres 启动、Flyway 建表（与生产共用 db/migration）、
- * jdbi 读写链路与 truncateAll 数据隔离均可用。
- */
 class SmokeTest : TestDbSupport() {
-
     @Test
     fun insertUserThenSelectBack() {
         val userRepo = UserRepository(jdbi)
@@ -30,7 +25,6 @@ class SmokeTest : TestDbSupport() {
         userRepo.insertEntity(user)
         assertTrue(user.userId > 0, "bigserial 主键应回填")
 
-        // select 回来断言
         val loaded = userRepo.findById(user.userId)
         assertTrue(loaded != null, "插入的行应能查询到")
         assertEquals(user.userId, loaded!!.userId)

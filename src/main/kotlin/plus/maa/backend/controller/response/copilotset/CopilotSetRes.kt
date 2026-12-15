@@ -6,10 +6,6 @@ import kotlinx.serialization.Serializable
 import plus.maa.backend.service.model.CopilotSetStatus
 import java.time.LocalDateTime
 
-/**
- * @author dragove
- * create on 2024-01-06
- */
 @Schema(title = "作业集响应")
 @Serializable
 data class CopilotSetRes(

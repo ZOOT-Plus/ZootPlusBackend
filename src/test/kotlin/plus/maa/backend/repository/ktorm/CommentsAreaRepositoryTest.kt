@@ -13,26 +13,8 @@ import plus.maa.backend.repository.TestDbSupport
 import plus.maa.backend.repository.entity.CommentsAreaEntity
 import java.time.LocalDateTime
 
-/**
- * [CommentsAreaRepository] 基线集成测试（真实数据库：zonky embedded-postgres）。
- *
- * 通用场景（自增 ID 回填、NULL 往返、删除影响行数、唯一约束冲突、分页边界）同样覆盖。
- * 测试数据经基类 [TestDbSupport] 的 TRUNCATE ... RESTART IDENTITY 隔离，每用例自增从 1 开始。
- *
- * 覆盖方法清单：
- * - 本类：findByMainCommentId(Long)、findByMainCommentId(List<Long>)、
- *   findByCopilotIdAndDeleteAndMainCommentIdExists、findByCopilotId(Collection, Boolean)、
- *   countByCopilotId、findById、deleteById、existsById、insertEntity、updateEntity
- * - 继承：findAll、save、count
- *
- * 未覆盖点及原因：
- * - 复合主键：comments_area 只有单列自增主键 id；复合主键场景（user_follow 表）属 user 模块。
- */
 class CommentsAreaRepositoryTest : TestDbSupport() {
-
     private val repository = CommentsAreaRepository(jdbi)
-
-    // ---------- 测试数据工厂 ----------
 
     private fun newComment(block: CommentsAreaEntity.() -> Unit = {}): CommentsAreaEntity {
         val entity = CommentsAreaEntity(
@@ -54,7 +36,6 @@ class CommentsAreaRepositoryTest : TestDbSupport() {
 
     private fun insertComment(block: CommentsAreaEntity.() -> Unit = {}): CommentsAreaEntity = repository.insertEntity(newComment(block))
 
-    /** 直接执行 SQL（用于模拟实体感知之外的并发外部修改）。 */
     private fun execUpdate(sql: String, vararg args: Any?) {
         dataSource.connection.use { conn ->
             conn.prepareStatement(sql).use { ps ->
@@ -64,11 +45,9 @@ class CommentsAreaRepositoryTest : TestDbSupport() {
         }
     }
 
-    /** 在异常链中查找 PSQLException（ktorm 经 Spring 转换器/直接 JDBC 抛出时可能包装多层）。 */
     private fun findPsqlException(t: Throwable): PSQLException? =
         generateSequence(t) { it.cause }.filterIsInstance<PSQLException>().firstOrNull()
 
-    /** 唯一约束/主键冲突：PG SQLState 23505（duplicate key）。 */
     private fun assertUniqueConstraintViolation(block: () -> Unit) {
         val ex = assertThrows(Exception::class.java) { block() }
         val psql = findPsqlException(ex)
@@ -92,8 +71,6 @@ class CommentsAreaRepositoryTest : TestDbSupport() {
         assertEquals(expected.notification, actual.notification)
     }
 
-    // ---------- 通用 CRUD ----------
-
     @Test
     fun insertEntityBackfillsAutoIncrementIdAndRoundTripsAllColumns() {
         val e1 = insertComment {
@@ -116,14 +93,12 @@ class CommentsAreaRepositoryTest : TestDbSupport() {
         assertEquals(2L, e2.id)
         assertEquals(3L, e3.id)
 
-        // 全列读回一致（含可空列 NULL 往返）
         val loaded = repository.findById(e1.id)!!
         assertCommentFields(e1, loaded)
         assertNull(loaded.fromCommentId)
         assertNull(loaded.deleteTime)
         assertNull(loaded.mainCommentId)
 
-        // 可空列非 NULL 往返
         val loaded3 = repository.findById(e3.id)!!
         assertCommentFields(e3, loaded3)
         assertEquals(2L, loaded3.copilotId)
@@ -144,7 +119,6 @@ class CommentsAreaRepositoryTest : TestDbSupport() {
         assertTrue(repository.existsById(5L))
         assertEquals(1L, repository.count())
 
-        // 唯一约束冲突：重复主键 → 抛异常（PG duplicate key，SQLState 23505）
         assertUniqueConstraintViolation {
             repository.insertEntity(
                 newComment {
@@ -208,11 +182,8 @@ class CommentsAreaRepositoryTest : TestDbSupport() {
         assertFalse(repository.deleteById(e1.id))
         assertFalse(repository.deleteById(999L))
 
-        // 删除后自增序列不回退
         assertEquals(3L, insertComment().id)
     }
-
-    // ---------- findByMainCommentId ----------
 
     @Test
     fun findByMainCommentIdSingleIdReturnsAllSubCommentsIncludingDeleted() {
@@ -231,11 +202,9 @@ class CommentsAreaRepositoryTest : TestDbSupport() {
         }
         val otherMain = insertComment { message = "other-main" }
 
-        // 命中所有子评论，delete=true 的也返回（不过滤）
         val subs = repository.findByMainCommentId(main.id)
         assertEquals(setOf(sub1.id, sub2.id), subs.map { it.id }.toSet())
 
-        // main_comment_id = NULL 的主评论自身不命中
         assertTrue(subs.none { it.id == main.id })
         assertTrue(subs.none { it.id == otherMain.id })
 
@@ -260,7 +229,6 @@ class CommentsAreaRepositoryTest : TestDbSupport() {
             message = "a2"
         }
 
-        // IN 命中多个 main_comment_id（顺序不保证，按 id 集合断言）
         val found = repository.findByMainCommentId(listOf(main1.id, main2.id))
         assertEquals(setOf(subA.id, subB.id, subA2.id), found.map { it.id }.toSet())
 
@@ -271,8 +239,6 @@ class CommentsAreaRepositoryTest : TestDbSupport() {
     fun findByMainCommentIdEmptyListReturnsEmpty() {
         assertTrue(repository.findByMainCommentId(emptyList()).isEmpty())
     }
-
-    // ---------- softDeleteByMainCommentId ----------
 
     @Test
     fun softDeleteByMainCommentIdMarksAllSubsAndPreservesOtherColumns() {
@@ -291,7 +257,6 @@ class CommentsAreaRepositoryTest : TestDbSupport() {
             delete = true
             deleteTime = LocalDateTime.of(2024, 1, 1, 0, 0, 0)
         }
-        // 另一条主评论的子评论不应被误删
         val otherMain = insertComment { message = "other-main" }
         val otherSub = insertComment {
             mainCommentId = otherMain.id
@@ -308,24 +273,18 @@ class CommentsAreaRepositoryTest : TestDbSupport() {
         assertEquals(deleteTime, s1.deleteTime)
         assertTrue(s2.delete)
         assertEquals(deleteTime, s2.deleteTime)
-        // 其余列保持原值
         assertEquals(5L, s1.likeCount)
         assertEquals("sub-1", s1.message)
         assertTrue(s1.topping)
 
-        // 非该主评论下的评论不受影响
         val other = repository.findById(otherSub.id)!!
         assertFalse(other.delete)
         assertNull(other.deleteTime)
 
-        // 主评论自身不命中（main_comment_id IS NULL）
         assertFalse(repository.findById(main.id)!!.delete)
 
-        // 不存在的 main_comment_id 返回 0
         assertEquals(0, repository.softDeleteByMainCommentId(999L, deleteTime))
     }
-
-    // ---------- findByCopilotId (Collection) ----------
 
     @Test
     fun findByCopilotIdFiltersByCollectionAndDeleteFlag() {
@@ -352,7 +311,6 @@ class CommentsAreaRepositoryTest : TestDbSupport() {
             message = "e"
         }
 
-        // IN 命中多 copilot_id + delete 过滤
         val notDeleted = repository.findByCopilotId(listOf(10L, 20L), false)
         assertEquals(setOf(a.id, b.id, d.id), notDeleted.map { it.id }.toSet())
 
@@ -367,8 +325,6 @@ class CommentsAreaRepositoryTest : TestDbSupport() {
     fun findByCopilotIdEmptyCollectionReturnsEmpty() {
         assertTrue(repository.findByCopilotId(emptyList(), false).isEmpty())
     }
-
-    // ---------- 组合条件 + paginate 分页 ----------
 
     @Test
     fun findByCopilotIdAndDeleteAndMainCommentIdExistsExistsTrueOnlyNonNullMainIds() {
@@ -397,7 +353,6 @@ class CommentsAreaRepositoryTest : TestDbSupport() {
             message = "other-copilot-sub"
         }
 
-        // exists=true：main_comment_id IS NOT NULL，且 delete / copilotId 均匹配
         val page = repository.findByCopilotIdAndDeleteAndMainCommentIdExists(
             10L,
             delete = false,
@@ -429,7 +384,6 @@ class CommentsAreaRepositoryTest : TestDbSupport() {
             message = "other-copilot-main"
         }
 
-        // exists=false：main_comment_id IS NULL + delete=false + copilotId 匹配
         val page = repository.findByCopilotIdAndDeleteAndMainCommentIdExists(
             10L,
             delete = false,
@@ -439,7 +393,6 @@ class CommentsAreaRepositoryTest : TestDbSupport() {
         assertEquals(1L, page.totalElements)
         assertEquals(setOf(main1.id), page.content.map { it.id }.toSet())
 
-        // delete=true 分支：只返回已删除的主评论
         val deletedPage = repository.findByCopilotIdAndDeleteAndMainCommentIdExists(
             10L,
             delete = true,
@@ -468,7 +421,7 @@ class CommentsAreaRepositoryTest : TestDbSupport() {
             copilotId = 10L
             mainCommentId = m1.id
             message = "s1"
-        } // 子评论，不计入 exists=false
+        }
 
         val page0 = repository.findByCopilotIdAndDeleteAndMainCommentIdExists(
             10L,
@@ -489,7 +442,6 @@ class CommentsAreaRepositoryTest : TestDbSupport() {
         assertEquals(3L, page1.totalElements)
         assertEquals(setOf(m3.id), page1.content.map { it.id }.toSet())
 
-        // 越界页：空 content，total 仍正确
         val page2 = repository.findByCopilotIdAndDeleteAndMainCommentIdExists(
             10L,
             false,
@@ -499,7 +451,6 @@ class CommentsAreaRepositoryTest : TestDbSupport() {
         assertEquals(0, page2.content.size)
         assertEquals(3L, page2.totalElements)
 
-        // 无命中：空 content + total=0
         val none = repository.findByCopilotIdAndDeleteAndMainCommentIdExists(
             999L,
             false,
@@ -509,8 +460,6 @@ class CommentsAreaRepositoryTest : TestDbSupport() {
         assertEquals(0, none.content.size)
         assertEquals(0L, none.totalElements)
     }
-
-    // ---------- countByCopilotId ----------
 
     @Test
     fun countByCopilotIdCountsWithDeleteFilter() {
@@ -527,8 +476,6 @@ class CommentsAreaRepositoryTest : TestDbSupport() {
         assertEquals(0L, repository.countByCopilotId(999L, false))
     }
 
-    // ---------- updateEntity / save ----------
-
     @Test
     fun updateEntityFlushChangesWritesChangedColumnsOnly() {
         val e = insertComment {
@@ -536,7 +483,6 @@ class CommentsAreaRepositoryTest : TestDbSupport() {
             likeCount = 1L
         }
 
-        // 模拟并发外部修改：绕过实体直接改 like_count
         execUpdate("UPDATE comments_area SET like_count = 999 WHERE id = ?", e.id)
 
         val loaded = repository.findById(e.id)!!
@@ -557,7 +503,6 @@ class CommentsAreaRepositoryTest : TestDbSupport() {
         val e = insertComment { message = "keep" }
         val loaded = repository.findById(e.id)!!
 
-        // 无变更时 flushChanges 返回 0（不抛异常、不写库）
         repository.updateEntity(loaded)
 
         val reloaded = repository.findById(e.id)!!
@@ -607,7 +552,6 @@ class CommentsAreaRepositoryTest : TestDbSupport() {
         assertEquals(1L, repository.count())
         assertEquals("after", repository.findById(e.id)!!.message)
 
-        // save 是整行 UPDATE（区别于 updateEntity 的脏检查）：外部修改会被实体值覆盖
         execUpdate("UPDATE comments_area SET like_count = 999 WHERE id = ?", e.id)
         val loaded2 = repository.findById(e.id)!!
         loaded2.likeCount = 2L

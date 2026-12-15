@@ -12,9 +12,6 @@ import plus.maa.backend.service.level.parser.RuneParser
 import plus.maa.backend.service.level.parser.UnknownParser
 import plus.maa.backend.service.level.parser.WeeklyParser
 
-/**
- * @author john180
- */
 class ArkLevelParserDelegate(holder: ArkGameDataHolder) {
     private val log = KotlinLogging.logger { }
     private val parsers = listOf(
@@ -28,12 +25,6 @@ class ArkLevelParserDelegate(holder: ArkGameDataHolder) {
         WeeklyParser(holder),
     )
 
-    /**
-     * 具体地图信息生成规则见
-     * [GameDataParser](https://github.com/MaaAssistantArknights/MaaCopilotServer/blob/main/src/MaaCopilotServer.GameData/GameDataParser.cs)
-     * 尚未全部实现 <br></br>
-     * TODO 完成剩余字段实现
-     */
     fun parseLevel(tilePos: ArkTilePos, sha: String): ArkLevel? {
         val level = ArkLevel(
             levelId = tilePos.levelId,
@@ -55,7 +46,6 @@ class ArkLevelParserDelegate(holder: ArkGameDataHolder) {
         }
         val parser = parsers.firstOrNull { it.supportType(type) }
         if (parser == null) {
-            // 类型存在但无对应Parser直接跳过
             return ArkLevel.EMPTY
         }
         return parser.parseLevel(level, tilePos)

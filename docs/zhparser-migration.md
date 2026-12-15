@@ -10,17 +10,11 @@ PostgreSQL 18 使用 `chinese_zh` 对作业标题和详情分词，查询用 `pl
 - 已能正确分词的词不重复添加。SCWS 优先匹配长词，添加 `变格凯尔希` 会使 `凯尔希` 漏检。连写导致错分时只补缺失段，例如为 `凯尔希思衡托` 补 `思衡托`。
 - 更新后按第 5 节重建索引。用 `tsvector_to_array(to_tsvector('chinese_zh', 词))` 检查是否含完整词元，并对比真实语料的全文与字面命中数。中英文混排如 `D32钢` 可能拆分，需单独验证。
 
-### 1.2 长词与双字检索
+### 1.2 匹配边界
 
-`zhparser.multi_duality=on` 保留相邻双字，使 `挂机` 能命中 `挂机流`，但不能恢复三字以上的子串。长词查询也须命中拆出的双字。
-
-### 1.3 单字检索
-
-`zhparser.multi_zmain=on` 使 `望` 能命中 `希望`。停用字（如 `的`、`和`）不产生词元，返回零条结果，不跳过过滤。无需开启 `multi_zall`。
-
-### 1.4 无 zhparser 时的降级
-
-首次搜索时应用检查当前 schema 的 `chinese_zh` 并缓存结果。缺失时记录警告，改为不区分大小写的子串匹配，`%` 和 `_` 按字面处理。降级查询无法使用 GIN 索引；补建后须重启应用。
+- `zhparser.multi_duality=on` 保留相邻双字，使 `挂机` 能命中 `挂机流`，但不能恢复三字以上的子串。长词查询也须命中拆出的双字。
+- `zhparser.multi_zmain=on` 使 `望` 能命中 `希望`。只有停用字（如 `的`、`和`）的查询不产生词元，返回零条结果。
+- 首次搜索时应用检查当前 schema 的 `chinese_zh` 并缓存结果。缺失时改为不区分大小写的子串匹配，`%` 和 `_` 按字面处理。降级查询不能使用全文索引，补建后须重启应用。
 
 ## 2. Flyway V4
 
@@ -30,16 +24,16 @@ PostgreSQL 18 使用 `chinese_zh` 对作业标题和详情分词，查询用 `pl
 
 ## 3. 线上数据库迁移步骤
 
-> 线上是**分开部署的多份 compose**（valkey / postgres / 应用各自独立）：本节命令默认在 **PG 所在 compose 目录**执行（服务名 `database`、数据目录 `./data/`）；应用侧启停需切到应用 compose 目录。仓库内 `docker/docker-compose.yml` 服务名为 `db`，请勿混用。
+以下示例假定数据库 Compose 服务名为 `database`，数据目录为 `./data/`，应用单独部署。执行前按实际部署替换服务名和路径。[仓库示例](../docker/docker-compose.yml) 使用 `db` 和 `../data/`。
 
 ### 3.1 预检
 
 ```bash
-docker exec postgres sh -c 'echo "$PGDATA $PG_VERSION"'
-ls -l ./data/18/docker/PG_VERSION && cat ./data/18/docker/PG_VERSION
+docker compose exec -T database sh -c 'echo "$PGDATA $PG_VERSION"'
+cat ./data/18/docker/PG_VERSION
 ```
 
-如果只存在 `./data/data/PG_VERSION`（旧布局），**不要继续**，先按官方 PG18 镜像旧数据目录说明迁移路径后再操作。
+确认挂载目录中的集群版本为 18，且对应容器的 `PGDATA`。若只有旧布局 `./data/data/PG_VERSION`，先迁移目录，**不要直接换镜像**，否则可能初始化空库。
 
 ### 3.2 备份
 
@@ -72,35 +66,21 @@ docker rm -f pg-zh-dryrun && sudo rm -rf ./data-dryrun
 
 ### 3.4 正式切换 PG 镜像
 
-停止数据库，修改 compose（核心是将镜像换为 `docker.io/abcfy2/zhparser:18-alpine`、挂载 `arknights.txt`，并通过 `command` 开启三个启动参数）：
-
-```yaml
-services:
-  database:
-    image: docker.io/abcfy2/zhparser:18-alpine
-    container_name: postgres
-    restart: always
-    command: ["postgres", "-c", "zhparser.extra_dicts=arknights.txt", "-c", "zhparser.multi_duality=on", "-c", "zhparser.multi_zmain=on"]
-    volumes:
-      - ./data/:/var/lib/postgresql/
-      - ./arknights.txt:/usr/local/share/postgresql/tsearch_data/arknights.txt:ro
-    environment:
-      POSTGRES_PASSWORD: ...
-    ports:
-      - 5432:5432
-```
-
-执行切换并确认日志出现 `Skipping initialization`：
+停止数据库后，参考[数据库服务配置](../docker/docker-compose.yml)替换镜像、挂载词典并设置 `command`。保留原集群的数据挂载、端口和连接配置。生产环境建议固定镜像摘要。
 
 ```bash
 docker compose stop database && docker compose pull database && docker compose up -d database
+docker compose logs database
+docker compose exec -T database pg_isready -U postgres
 ```
+
+确认日志包含 `Skipping initialization`，并核对业务库和表行数后再启动应用。
 
 ### 3.5 启动应用，执行 Flyway
 
-确认 PG 就绪（`docker compose exec -T database pg_isready -U postgres`）后启动应用；若应用账号无扩展权限，先由超级用户执行 `CREATE EXTENSION IF NOT EXISTS zhparser;`。
+若应用账号无扩展权限，先由超级用户在业务库执行 `CREATE EXTENSION IF NOT EXISTS zhparser;`。建索引会阻塞写入并占用磁盘，须预留维护窗口。大表可由 DBA 按 V4 的表达式预建有效的同名并发索引，建索引时按第 5 节关闭并行。
 
-> 若本地库曾运行未发布的拆分版迁移，先核对迁移历史和索引定义。仅执行 `flyway repair` 不会重建索引。
+启动应用前核对迁移历史。V4 已执行但当时没有扩展时，按第 4 节补建。曾用过未发布的拆分版迁移时，先核对索引定义，`flyway repair` 不会重建索引。
 
 ### 3.6 验证与检索回归
 
@@ -111,8 +91,8 @@ SHOW zhparser.multi_zmain;
 SELECT to_tsvector('chinese_zh', '挂机流');  -- 应同时含 '挂机流' 与 '挂机'
 SELECT to_tsvector('chinese_zh', '希望');    -- 应含单字 '望'
 SELECT * FROM ts_debug('chinese_zh', '阿米娅 危机合约 挂机流');
-SELECT plainto_tsquery('chinese_zh', '精二');       -- 应为 '精' & '二'
-SELECT plainto_tsquery('chinese_zh', '阿米娅挂机'); -- 应为 '阿米娅' & '挂机'
+SELECT plainto_tsquery('chinese_zh', '精二');       -- 应保留数词“二”
+SELECT plainto_tsquery('chinese_zh', '阿米娅挂机'); -- 应包含“阿米娅”和“挂机”
 
 SELECT t.alias, m.maptokentype
 FROM pg_ts_config_map m
@@ -122,7 +102,7 @@ JOIN LATERAL ts_token_type(p.oid) t ON t.tokid = m.maptokentype
 WHERE c.cfgname = 'chinese_zh'
 ORDER BY t.alias; -- 应包含 a,d,e,i,l,m,n,r,t,v
 
--- 2) 关卡号 / 字母数字归一化回归（把 H17 换成 IW-EX-1 / S3 / CE-5 / 1-7 再跑一次；fts_hits 为 0 说明归一化未生效）
+-- 2) 关卡号 / 字母数字归一化回归（选库中已有的关卡号进行对照）
 WITH q AS (
     SELECT plainto_tsquery('chinese_zh', regexp_replace('H17', '([A-Za-z0-9]+)', ' \1 ', 'g')) AS tsq
 )
@@ -136,14 +116,16 @@ SELECT count(*) FILTER (
 FROM copilot, q
 WHERE "delete" = FALSE;
 
--- 3) 确认命中表达式 GIN 索引（应看到 Bitmap Index Scan on idx_copilot_document_tsv）
-SET enable_seqscan = off;
+-- 3) 确认索引可用，计划中应出现 idx_copilot_document_tsv
+BEGIN;
+SET LOCAL enable_seqscan = off;
 EXPLAIN (COSTS OFF)
 SELECT copilot_id
 FROM copilot
 WHERE "delete" = FALSE
   AND to_tsvector('chinese_zh', regexp_replace(coalesce(title, '') || ' ' || coalesce(details, ''), '([A-Za-z0-9]+)', ' \1 ', 'g'))
       @@ plainto_tsquery('chinese_zh', regexp_replace('H17', '([A-Za-z0-9]+)', ' \1 ', 'g'));
+ROLLBACK;
 ```
 
 ## 4. 手工补建（仅限 V4 已在无 zhparser 环境执行过的情况）
@@ -165,43 +147,42 @@ WHERE n.nspname = current_schema()
 
 ## 5. 词典与索引维护
 
-- **参数必须走启动配置**：`zhparser.extra_dicts`、`zhparser.multi_duality`、`zhparser.multi_zmain` 必须通过服务端启动参数（`-c`）或 `postgresql.conf` 指定并重启 PG 生效；**不要用会话级 `SET` 验证或变更**，并行 worker 会忽略会话设置并按另一套口径切词，导致同一查询在并行/非并行计划下命中不一致。
-- **重建索引必须关闭并行**：修改词典或 `multi_duality` / `multi_zmain` 开关后，先用 `SHOW` 确认新参数已生效，再关闭并行执行 `REINDEX`（并行 maintenance worker 拿不到 `extra_dicts`，会静默漏写词典词元 posting）：
+通过 `postgresql.conf` 或启动参数 `-c` 设置 `zhparser.extra_dicts`、`zhparser.multi_duality`、`zhparser.multi_zmain`，重启 PostgreSQL 后用 `SHOW` 核对。会话级设置可能不被并行进程继承。
+
+修改词典或分词参数后，在同一连接中执行以下语句。并行建索引的进程可能拿不到自定义词典，导致漏检。`REINDEX CONCURRENTLY` 不能放在事务块内。
 
 ```sql
 SET max_parallel_maintenance_workers = 0;
 REINDEX INDEX CONCURRENTLY idx_copilot_document_tsv;
+RESET max_parallel_maintenance_workers;
 ```
 
-- **重建后一致性自检**：分别在 `enable_seqscan = off`（强制走索引）和 `on`（允许顺序扫描）下对比命中行数与行集合哈希，两者 `n` 与 `h` 必须逐字一致（可把 `'望'` 替换为 `'挂机'`、`'ZT-EX-8'` 等多字或关卡号关键词再测）：
+验证时在同一数据快照内比较索引和顺序扫描，避免并发写入干扰。用 `EXPLAIN` 核对实际计划；两次查询的行数和 ID 摘要应一致。可替换为 `挂机`、`ZT-EX-8` 等关键词复查。
 
-```bash
-podman exec -i postgres psql -U postgres -d zoot -X -A -F'|' -f - <<'SQL'
-SET enable_seqscan = off;
-SELECT count(*) AS n, md5(string_agg(copilot_id::text, ',' ORDER BY copilot_id)) AS h
-FROM copilot WHERE status='PUBLIC' AND "delete"=false
+```sql
+BEGIN ISOLATION LEVEL REPEATABLE READ;
+CREATE TEMP VIEW search_hits AS
+SELECT copilot_id FROM copilot WHERE status='PUBLIC' AND "delete"=false
   AND to_tsvector('chinese_zh', regexp_replace(coalesce(title,'')||' '||coalesce(details,''),'([A-Za-z0-9]+)',' \1 ','g'))
       @@ plainto_tsquery('chinese_zh', regexp_replace('望','([A-Za-z0-9]+)',' \1 ','g'));
-SET enable_seqscan = on;
-SELECT count(*) AS n, md5(string_agg(copilot_id::text, ',' ORDER BY copilot_id)) AS h
-FROM copilot WHERE status='PUBLIC' AND "delete"=false
-  AND to_tsvector('chinese_zh', regexp_replace(coalesce(title,'')||' '||coalesce(details,''),'([A-Za-z0-9]+)',' \1 ','g'))
-      @@ plainto_tsquery('chinese_zh', regexp_replace('望','([A-Za-z0-9]+)',' \1 ','g'));
-SQL
+
+SET LOCAL enable_seqscan = off;
+SELECT count(*), md5(string_agg(copilot_id::text, ',' ORDER BY copilot_id)) FROM search_hits;
+SET LOCAL enable_seqscan = on;
+SET LOCAL enable_bitmapscan = off;
+SET LOCAL enable_indexscan = off;
+SELECT count(*), md5(string_agg(copilot_id::text, ',' ORDER BY copilot_id)) FROM search_hits;
+ROLLBACK;
 ```
 
 ## 6. 回滚
 
-- **仅切换镜像、尚未启动新版应用**：将 compose 中 PG 镜像改回 `postgres:18-alpine` 启动即可（PG18 同大版本数据目录兼容）。
-- **已创建扩展和索引**：先停应用，执行以下 SQL 后再切回官方镜像（或直接用 3.2 的 `./data` 备份恢复）：
+先停应用。若尚未创建 zhparser 对象，可切回原 PG18 镜像。否则在切回前核对所有业务库中的依赖，确认以下对象仅供本服务使用后再移除。若仍有其他依赖，停止回滚，不要强制级联删除。
 
 ```sql
 DROP INDEX IF EXISTS idx_copilot_document_tsv;
 DROP TEXT SEARCH CONFIGURATION IF EXISTS chinese_zh;
-DROP EXTENSION IF EXISTS zhparser CASCADE;
+DROP EXTENSION IF EXISTS zhparser;
 ```
 
-## 7. 风险与注意事项
-
-1. **`CREATE INDEX` 会锁写并消耗磁盘**：`copilot` 数据量较大时，建议在维护窗口由 DBA 预先关闭并行并执行 `CREATE INDEX CONCURRENTLY idx_copilot_document_tsv ...`，V4 中的 `IF NOT EXISTS` 会自动跳过。
-2. **生产镜像建议固定 digest 或自行构建**：`abcfy2/zhparser:18-alpine` 为浮动 tag，每周跟随上游重建。
+移除 zhparser 的启动参数和词典挂载，再恢复原镜像。若从第 3.2 节的备份恢复，须先处理备份后的新增数据。

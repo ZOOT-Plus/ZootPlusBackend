@@ -4,9 +4,6 @@ import kotlinx.serialization.Contextual
 import kotlinx.serialization.Serializable
 import java.time.Instant
 
-/**
- * @author AnselYuki
- */
 @Serializable
 data class MaaUser(
     val userId: String? = null,
@@ -19,7 +16,6 @@ data class MaaUser(
     var followingCount: Int = 0,
     var fansCount: Int = 0,
 ) {
-
     companion object {
         val UNKNOWN: MaaUser = MaaUser(
             userId = "0",

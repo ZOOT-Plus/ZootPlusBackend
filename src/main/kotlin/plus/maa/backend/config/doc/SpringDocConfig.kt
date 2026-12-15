@@ -16,9 +16,6 @@ import org.springframework.context.annotation.Bean
 import org.springframework.context.annotation.Configuration
 import plus.maa.backend.config.external.MaaCopilotProperties
 
-/**
- * @author AnselYuki
- */
 @Configuration
 class SpringDocConfig(
     properties: MaaCopilotProperties,

@@ -3,9 +3,6 @@ package plus.maa.backend.controller.response
 import io.swagger.v3.oas.annotations.media.Schema
 import kotlinx.serialization.Serializable
 
-/**
- * @author AnselYuki
- */
 @Serializable
 data class MaaResult<out T>(
     val statusCode: Int,

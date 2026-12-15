@@ -7,7 +7,6 @@ import kotlinx.serialization.Serializable
 import plus.maa.backend.repository.entity.CopilotEntity
 import java.time.LocalDateTime
 
-/** Daily use, permanent-stage catch-up, and long-term reference from the current snapshot. */
 enum class RecommendationScope { RECENT, PERMANENT, HISTORY }
 
 data class RecommendationQuery(

@@ -5,10 +5,6 @@ import jakarta.validation.constraints.NotNull
 import kotlinx.serialization.Serializable
 import plus.maa.backend.service.model.CopilotSetStatus
 
-/**
- * @author dragove
- * create on 2024-01-02
- */
 @Schema(title = "作业集更新请求")
 @Serializable
 data class CopilotSetUpdateReq(

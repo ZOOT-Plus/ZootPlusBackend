@@ -17,34 +17,10 @@ import plus.maa.backend.service.model.CopilotType
 import java.time.LocalDateTime
 import java.time.temporal.ChronoUnit
 
-/**
- * 模块「copilot_set」集成测试。
- *
- * 覆盖范围：
- * 1. CopilotSetRepository 全部 public 方法（findAll/count 为自有方法）。
- * 2. 服务层查询逻辑的 DB 部分（以 querySets() 复刻后直接测试，测试数据不经过服务层）：
- *    - CopilotSetService.query：delete=false / 权限过滤 / user_follow 关注子查询 / creatorId（含 ME 特判）/
- *      关键词 LIKE / copilot_ids @> jsonb / id 倒序分页 / COUNT。
- *    - CopilotSetScoreRefreshTask：countNotDeleted、findNotDeletedPage（无 ORDER BY 基线）、
- *      findByIdsAndNotDeleted（跨 copilot 表，走 copilot 模块的 CopilotRepository）、batchUpdateHotScores。
- *
- * 未覆盖点及原因（服务依赖过重，只测到 repository/查询逻辑层）：
- * - CopilotSetService.create/addCopilotIds/removeCopilotIds/update/delete/get 完整流程：依赖
- *   RedisCache(StringRedisTemplate)、UserService，且 get() 走 redis 计数 + 虚拟线程。
- *   其中 setCopilotIdsWithCheck 的 ≤1000 断言属服务层纯逻辑（本测试以 insertEntity 大列表用例记录 repository 层不拦的基线）。
- * - CopilotSetScoreRefreshTask.refresh() 主流程与 score() 公式：定时任务编排 + 时间衰减公式，非 DB 行为。
- * - CopilotSetService.query 中 userId==null 时 ME 特判与"关注子查询不生效"分支已含在 querySets 复刻逻辑内。
- */
 class CopilotSetRepositoryTest : TestDbSupport() {
-
     private val repository = CopilotSetRepository(jdbi)
     private val copilotRepository = CopilotRepository(jdbi)
 
-    // ------------------------------------------------------------------
-    // 工具方法
-    // ------------------------------------------------------------------
-
-    /** 构造一个全部非空列已赋值的作业集实体（id 不赋值，交由 bigserial 自增）。 */
     private fun newEntity(
         name: String = "测试作业集",
         description: String = "默认描述",
@@ -71,7 +47,6 @@ class CopilotSetRepositoryTest : TestDbSupport() {
 
     private fun now(): LocalDateTime = LocalDateTime.now().truncatedTo(ChronoUnit.MILLIS)
 
-    /** 原生 SQL 写入 user_follow（复合主键 (user_id, follow_user_id)）。 */
     private fun insertFollow(userId: Long, followUserId: Long, specialFollow: Boolean = false) {
         dataSource.connection.use { conn ->
             conn.prepareStatement(
@@ -86,10 +61,6 @@ class CopilotSetRepositoryTest : TestDbSupport() {
         }
     }
 
-    /**
-     * 原生 SQL 写入 copilot 行（供 task 的 findByIdsAndNotDeleted 跨表查询使用）。
-     * 用原生 SQL 而非实体构造，避免依赖 copilot 模块的实体形态。
-     */
     private fun insertCopilot(deleted: Boolean): Long {
         return dataSource.connection.use { conn ->
             conn.prepareStatement(
@@ -129,11 +100,7 @@ class CopilotSetRepositoryTest : TestDbSupport() {
         }
     }
 
-    /**
-     * 复刻 CopilotSetService.query 的 DB 查询逻辑，返回 (列表, 总数, hasNext)。
-     * 服务层的 redis 访问计数、UserService 缓存回源、converter 转换不在此复刻。
-     * ME 特判与非法 creatorId 解析留在复刻层（服务层行为），DB 查询委托给 CopilotSetRepository.querySets。
-     */
+    /** ME 和非法 ID 由测试辅助方法模拟，只验证仓库查询。 */
     private fun querySets(
         userId: Long?,
         onlyFollowing: Boolean = false,
@@ -143,7 +110,6 @@ class CopilotSetRepositoryTest : TestDbSupport() {
         page: Int = 1,
         limit: Int = 10,
     ): Triple<List<CopilotSetEntity>, Long, Boolean> {
-        // creatorId 过滤（ME 特判：登录时等价于自己；非法字符串直接返回空）
         val targetCreatorId: Long? = if (!creatorId.isNullOrBlank()) {
             if (creatorId == ME && userId != null) {
                 userId
@@ -154,10 +120,8 @@ class CopilotSetRepositoryTest : TestDbSupport() {
             null
         }
 
-        // 关键词：name LIKE %k% OR description LIKE %k%
         val kw = keyword?.takeIf { it.isNotBlank() }?.let { "%$it%" }
 
-        // jsonb @> 查询：requiredIds 先去重（toSet）再编码；空列表不生成该条件（保持服务层守卫）
         val requiredIds = copilotIds?.takeIf { it.isNotEmpty() }?.toSet()
 
         val offset = (page - 1) * limit
@@ -174,15 +138,10 @@ class CopilotSetRepositoryTest : TestDbSupport() {
         return Triple(sets, total, hasNext)
     }
 
-    /** 复刻 CopilotSetScoreRefreshTask.refresh：按 id 集合取未删除作业（复用 copilot 模块 DAO）。 */
     private fun findByIdsAndNotDeleted(ids: List<Long>): List<CopilotEntity> {
-        if (ids.isEmpty()) return emptyList() // 与任务中 s.copilotIds.isEmpty() 守卫一致
+        if (ids.isEmpty()) return emptyList()
         return copilotRepository.findByIdsAndNotDeleted(ids)
     }
-
-    // ------------------------------------------------------------------
-    // CopilotSetRepository 公共方法
-    // ------------------------------------------------------------------
 
     @Test
     fun findById_hitAndMiss() {
@@ -208,7 +167,6 @@ class CopilotSetRepositoryTest : TestDbSupport() {
         assertFalse(repository.deleteById(a.id), "重复删除应返回 false")
         assertFalse(repository.deleteById(99999L), "删除不存在的 id 应返回 false")
 
-        // 删除后自增序列不回退：下一个插入 id 继续递增
         val c = repository.insertEntity(newEntity(name = "c"))
         assertEquals(3L, c.id)
         assertEquals(2L, repository.count(), "现存行应为 b、c 两行")
@@ -275,7 +233,7 @@ class CopilotSetRepositoryTest : TestDbSupport() {
         assertEquals(emptyList<Long>(), repository.findById(empty.id)!!.copilotIds, "空列表 [] 应往返")
         assertEquals(listOf(1L, 2L, 3L), repository.findById(values.id)!!.copilotIds)
         assertEquals(listOf(5L), repository.findById(single.id)!!.copilotIds)
-        // 基线记录：repository 层不去重，重复元素原样往返（去重由服务层 setCopilotIdsWithCheck 负责）
+        // 作业 ID 去重由 setCopilotIdsWithCheck 负责，仓库保留原序列。
         assertEquals(listOf(1L, 1L, 2L), repository.findById(dup.id)!!.copilotIds)
     }
 
@@ -283,14 +241,13 @@ class CopilotSetRepositoryTest : TestDbSupport() {
     fun insertEntity_largeCopilotIdsListBeyondServiceCap() {
         val large = (1L..1500L).toList()
         val entity = repository.insertEntity(newEntity(copilotIds = large))
-        // 基线记录：>1000 上限由服务层 setCopilotIdsWithCheck 的 Assert.state 拦截，
-        // repository 层不拦，DB jsonb 无长度限制，1500 条可直接插入并往返。
+        // 1000 条上限由 setCopilotIdsWithCheck 检查，不是 JSONB 列的限制。
         assertEquals(large, repository.findById(entity.id)!!.copilotIds)
     }
 
     @Test
     fun insertEntity_dbDefaultsAppliedForOmittedColumns() {
-        // 用原生 SQL 省略带默认值的列，验证 DB 默认值（repository insert 走全列绑定，此处只验证 DB 层）
+        // 仓库插入会绑定全部列，需直接写 SQL 验证数据库默认值。
         val id = dataSource.connection.use { conn ->
             conn.prepareStatement(
                 "INSERT INTO copilot_set (name, copilot_ids, creator_id, create_time, update_time) " +
@@ -349,7 +306,6 @@ class CopilotSetRepositoryTest : TestDbSupport() {
             ),
         )
 
-        // 只改 jsonb 列：全列 SET 写入的是实体其余列的原值，读回应与原值一致
         entity.copilotIds = listOf(10L, 20L)
         repository.updateEntity(entity)
         val reloaded = repository.findById(entity.id)!!
@@ -443,7 +399,7 @@ class CopilotSetRepositoryTest : TestDbSupport() {
     @Test
     fun incrViews_nonExistentIdNoSideEffect() {
         val entity = repository.insertEntity(newEntity(views = 3L))
-        repository.incrViews(99999L) // 不抛异常，0 行更新
+        repository.incrViews(99999L)
         assertEquals(3L, repository.findById(entity.id)!!.views, "其他行不受影响")
     }
 
@@ -454,7 +410,6 @@ class CopilotSetRepositoryTest : TestDbSupport() {
 
         val a = repository.insertEntity(newEntity(name = "a"))
         val b = repository.insertEntity(newEntity(name = "b"))
-        // 无排序保证，只断言内容集合
         assertEquals(setOf(a.id, b.id), repository.findAll().map { it.id }.toSet())
     }
 
@@ -467,10 +422,6 @@ class CopilotSetRepositoryTest : TestDbSupport() {
         repository.insertEntity(newEntity())
         assertEquals(3L, repository.count())
     }
-
-    // ------------------------------------------------------------------
-    // 原生查询点 1：CopilotSetService.query 的 DB 逻辑（§3 #5）
-    // ------------------------------------------------------------------
 
     @Test
     fun querySets_anonymousSeesOnlyPublicNotDeleted() {
@@ -494,7 +445,6 @@ class CopilotSetRepositoryTest : TestDbSupport() {
         assertEquals(setOf(own.id, pub.id), sets.map { it.id }.toSet(), "登录用户可见 PUBLIC 或自己的（含自己的 PRIVATE）")
         assertEquals(2L, total)
 
-        // 匿名看不到自己的 PRIVATE（与 userId=null 分支对比）
         val (anon, anonTotal) = querySets(userId = null)
         assertEquals(listOf(pub.id), anon.map { it.id })
         assertEquals(1L, anonTotal)
@@ -512,12 +462,10 @@ class CopilotSetRepositoryTest : TestDbSupport() {
         assertEquals(setOf(alice.id, bob.id), sets.map { it.id }.toSet())
         assertEquals(2L, total)
 
-        // 未关注任何人：子查询 0 行 → 空结果
         val (none, noneTotal) = querySets(userId = 2L, onlyFollowing = true)
         assertTrue(none.isEmpty())
         assertEquals(0L, noneTotal)
 
-        // 关闭 onlyFollowing 时不受关注关系影响
         val (all, allTotal) = querySets(userId = 1L)
         assertEquals(3, all.size)
         assertEquals(3L, allTotal)
@@ -544,17 +492,14 @@ class CopilotSetRepositoryTest : TestDbSupport() {
         assertEquals(listOf(mine.id), mineOnly.map { it.id })
         assertEquals(1L, total)
 
-        // ME 特判：登录时等价于自己的 id
         val (meSets, meTotal) = querySets(userId = 42L, creatorId = ME)
         assertEquals(listOf(mine.id), meSets.map { it.id })
         assertEquals(1L, meTotal)
 
-        // 匿名 + ME：toLongOrNull() 失败 → 空结果（服务层行为）
         val (anonMe, anonMeTotal) = querySets(userId = null, creatorId = ME)
         assertTrue(anonMe.isEmpty())
         assertEquals(0L, anonMeTotal)
 
-        // 非法 creatorId → 空结果
         val (bad, badTotal) = querySets(userId = null, creatorId = "abc")
         assertTrue(bad.isEmpty())
         assertEquals(0L, badTotal)
@@ -567,23 +512,19 @@ class CopilotSetRepositoryTest : TestDbSupport() {
         repository.insertEntity(newEntity(name = "无关", description = "无"))
         val mySet = repository.insertEntity(newEntity(name = "MySet"))
 
-        // name 或 description 命中
         val (byName, nameTotal) = querySets(userId = null, keyword = "高难")
         assertEquals(2, byName.size, "name 与 description 均应命中")
         assertEquals(2L, nameTotal)
 
-        // PG LIKE 大小写敏感（ASCII）
         val (caseMiss, _) = querySets(userId = null, keyword = "myset")
         assertTrue(caseMiss.isEmpty())
         val (caseHit, _) = querySets(userId = null, keyword = "MySet")
         assertEquals(listOf(mySet.id), caseHit.map { it.id })
 
-        // 无命中
         val (none, noneTotal) = querySets(userId = null, keyword = "不存在的关键词")
         assertTrue(none.isEmpty())
         assertEquals(0L, noneTotal)
 
-        // 基线记录：keyword 中的 % 未转义，按通配符处理
         val (wild, _) = querySets(userId = null, keyword = "My%")
         assertEquals(listOf(mySet.id), wild.map { it.id })
     }
@@ -593,7 +534,6 @@ class CopilotSetRepositoryTest : TestDbSupport() {
         val a = repository.insertEntity(newEntity(copilotIds = listOf(1L, 2L, 3L)))
         val b = repository.insertEntity(newEntity(copilotIds = listOf(5L)))
 
-        // 全部 required id 都被包含才命中
         val (hit, hitTotal) = querySets(userId = null, copilotIds = listOf(1L, 2L))
         assertEquals(listOf(a.id), hit.map { it.id })
         assertEquals(1L, hitTotal)
@@ -604,11 +544,9 @@ class CopilotSetRepositoryTest : TestDbSupport() {
         val (single, _) = querySets(userId = null, copilotIds = listOf(5L))
         assertEquals(listOf(b.id), single.map { it.id })
 
-        // requiredIds 去重：toSet 后 [1,1] 等价于 [1]
         val (dedup, _) = querySets(userId = null, copilotIds = listOf(1L, 1L))
         assertEquals(listOf(a.id), dedup.map { it.id })
 
-        // 空 copilotIds：服务层有 !isNullOrEmpty() 守卫，不生成 @> 条件 → 全量返回
         val (all, allTotal) = querySets(userId = null, copilotIds = emptyList())
         assertEquals(2, all.size)
         assertEquals(2L, allTotal)
@@ -619,8 +557,7 @@ class CopilotSetRepositoryTest : TestDbSupport() {
         val a = repository.insertEntity(newEntity(copilotIds = listOf(1L, 2L)))
         val b = repository.insertEntity(newEntity(copilotIds = emptyList()))
 
-        // 原生 SQL 复刻 `copilot_ids @> ?::jsonb`（空 JSON 数组）：jsonb [] @> [] = true，匹配所有行；
-        // 服务层 query() 因 !req.copilotIds.isNullOrEmpty() 守卫不会以空集合触达该条件。
+        // JSONB 空数组是任意数组的子集；服务层遇到空集合会直接省略该条件。
         val hits = jdbi.withHandle<List<Long>, Exception> { handle ->
             handle.createQuery("SELECT id FROM copilot_set WHERE copilot_ids @> :ids::jsonb")
                 .bind("ids", "[]")
@@ -647,7 +584,6 @@ class CopilotSetRepositoryTest : TestDbSupport() {
         assertEquals(listOf(ids[0]), p3.map { it.id })
         assertFalse(h3, "最后一页 hasNext=false")
 
-        // offset 超界 → 空列表，但 total 不变
         val (p4, t4, h4) = querySets(userId = null, page = 4, limit = 2)
         assertTrue(p4.isEmpty())
         assertEquals(5L, t4)
@@ -681,13 +617,8 @@ class CopilotSetRepositoryTest : TestDbSupport() {
         assertFalse(hasNext)
     }
 
-    // ------------------------------------------------------------------
-    // 原生查询点 2：CopilotSetScoreRefreshTask（§3 #13/#14/#15）
-    // ------------------------------------------------------------------
-
     @Test
     fun task_countNotDeleted() {
-        // 迁移后 countNotDeleted 返回 Long（ktorm EntitySequence.count() 原为 Int，见 ANALYSIS §3 #13 类型备注）
         assertEquals(0L, repository.countNotDeleted())
         repository.insertEntity(newEntity(deleted = false))
         repository.insertEntity(newEntity(deleted = false))
@@ -698,7 +629,6 @@ class CopilotSetRepositoryTest : TestDbSupport() {
     @Test
     fun task_findNotDeletedPage() {
         val ids = (1..5).map { repository.insertEntity(newEntity(name = "p$it", deleted = it % 2 == 0)).id }
-        // 未删除的为 id=1,3,5 → ids[0], ids[2], ids[4]
 
         val all = mutableListOf<Long>()
         var offset = 0
@@ -708,10 +638,8 @@ class CopilotSetRepositoryTest : TestDbSupport() {
             all += page.map { it.id }
             offset += 2
         }
-        // 基线记录：findNotDeletedPage 无 ORDER BY，分页顺序不稳定，只断言集合一致
         assertEquals(setOf(ids[0], ids[2], ids[4]), all.toSet())
 
-        // offset 超界 → 空页（终止条件）
         val beyond = repository.findNotDeletedPage(100, 2)
         assertTrue(beyond.isEmpty())
     }
@@ -725,7 +653,6 @@ class CopilotSetRepositoryTest : TestDbSupport() {
         val found = findByIdsAndNotDeleted(listOf(alive1, alive2, deleted, 99999L))
         assertEquals(setOf(alive1, alive2), found.map { it.copilotId }.toSet(), "已删除与不存在的 id 应排除")
 
-        // 空 ids：调用方守卫直接短路为空（任务中 s.copilotIds.isEmpty() 分支）
         assertTrue(findByIdsAndNotDeleted(emptyList()).isEmpty())
     }
 
@@ -747,17 +674,10 @@ class CopilotSetRepositoryTest : TestDbSupport() {
         assertEquals(3.0, repository.findById(c.id)!!.hotScore, "不在 map 中的行不受影响")
     }
 
-    // ------------------------------------------------------------------
-    // 复合主键 / 唯一约束（user_follow，本模块裸查询涉及的表）
-    // ------------------------------------------------------------------
-
     @Test
     fun userFollow_compositePrimaryKeyRejectsDuplicate() {
         insertFollow(1L, 2L)
-        // 基线记录：user_follow 复合主键 (user_id, follow_user_id)，重复插入抛唯一约束异常；
-        // follow 为 check-then-act，无 ON CONFLICT。
         assertThrows(Exception::class.java) { insertFollow(1L, 2L) }
-        // 不同 follow_user_id 可插入
         insertFollow(1L, 3L)
     }
 }

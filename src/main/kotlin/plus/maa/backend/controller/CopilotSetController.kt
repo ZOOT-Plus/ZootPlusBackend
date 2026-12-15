@@ -25,10 +25,6 @@ import plus.maa.backend.controller.response.copilotset.CopilotSetListRes
 import plus.maa.backend.controller.response.copilotset.CopilotSetRes
 import plus.maa.backend.service.CopilotSetService
 
-/**
- * @author dragove
- * create on 2024-01-01
- */
 @Tag(name = "CopilotSet", description = "作业集相关接口")
 @RequestMapping("/set")
 @RestController

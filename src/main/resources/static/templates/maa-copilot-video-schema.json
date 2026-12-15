@@ -1,7 +1,7 @@
 {
   "$schema": "http://json-schema.org/draft-07/schema",
   "title": "Arknights Video Operation",
-  "description": "Video job content schema. Provides operator/group lists and a video link for a level, no automation actions.",
+  "description": "Video walkthrough with an optional roster, not an automation script.",
   "properties": {
     "stage_name": {
       "$ref": "#/definitions/stage_name"
@@ -11,14 +11,12 @@
     },
     "opers": {
       "type": "array",
-      "description": "Operator list.",
       "items": {
         "$ref": "#/definitions/operator"
       }
     },
     "groups": {
       "type": "array",
-      "description": "Group list.",
       "items": {
         "$ref": "#/definitions/group"
       }
@@ -39,16 +37,13 @@
     },
     "doc": {
       "type": "object",
-      "description": "The title and detail description for this operation",
       "properties": {
         "title": {
           "type": "string",
-          "description": "Operation title",
           "minLength": 1
         },
         "details": {
-          "type": "string",
-          "description": "Operation description"
+          "type": "string"
         },
         "title_color": {
           "type": "string",
@@ -67,16 +62,14 @@
     "operator": {
       "type": "object",
       "title": "Operator definition",
-      "description": "Arknights operator info",
       "properties": {
         "name": {
           "type": "string",
-          "description": "The official full name of the operator in your language.",
+          "description": "Use the official operator name in your language.",
           "minLength": 1
         },
         "skill": {
           "type": "integer",
-          "description": "The skill of the operator to use in the operation.",
           "minimum": 1,
           "maximum": 3,
           "default": 1
@@ -97,7 +90,7 @@
     },
     "operator_requirements": {
       "type": "object",
-      "description": "Operator requirements, empty by default.",
+      "description": "Omit to specify no training requirements.",
       "properties": {
         "elite": {
           "type": "integer",
@@ -131,7 +124,6 @@
     },
     "group": {
       "type": "object",
-      "description": "Operator group",
       "properties": {
         "name": {
           "type": "string",
@@ -152,7 +144,7 @@
     },
     "video_url": {
       "type": "string",
-      "description": "Video link for the operation. Must be http(s) and on an allowlisted host.",
+      "description": "HTTP or HTTPS video URL.",
       "format": "uri",
       "pattern": "^https?://",
       "minLength": 8

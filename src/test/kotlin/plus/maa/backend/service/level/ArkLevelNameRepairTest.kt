@@ -18,20 +18,8 @@ import plus.maa.backend.repository.entity.gamedata.ArkStage
 import plus.maa.backend.repository.ktorm.ArkLevelRepository
 import kotlin.time.Duration.Companion.hours
 
-/**
- * 活动名回填（[ArkLevelService.repairMissingActivityNames]）行为测试。
- *
- * 真实 embedded PG + 真实 [ArkLevelRepository]；游戏数据快照用内存构造的 [ArkGameDataHolder]
- * 桩（`internal constructor`），全程不触网。
- *
- * 未覆盖点：抓取远端快照（[ArkGameDataHolder.fetch]）本身，以及只有真 Redis 才能验的 TTL 语义
- * （节流只断言「key 存在即跳过 / 不存在即执行」，不验证 24h 过期）。
- *
- * 需要 opt-in 到 [RedisCache] 的内部 API：节流的桩打在非 inline 的 setCacheStringIfAbsent 上。
- */
 @OptIn(RedisCache.RedisCacheInternalApi::class)
 class ArkLevelNameRepairTest : TestDbSupport() {
-
     private val repository = ArkLevelRepository(jdbi)
     private val redisCache = mockk<RedisCache>(relaxed = true)
     private val eventPublisher = mockk<ApplicationEventPublisher>(relaxed = true)
@@ -61,7 +49,6 @@ class ArkLevelNameRepairTest : TestDbSupport() {
         arkCrisisV2InfoMap = emptyMap(),
     )
 
-    /** 空快照：模拟上游缺失该活动的 stage/activity 数据（如 act38rune）。 */
     private fun emptyHolder(): ArkGameDataHolder = ArkGameDataHolder(
         stageMap = emptyMap(),
         zoneMap = emptyMap(),
@@ -102,7 +89,6 @@ class ArkLevelNameRepairTest : TestDbSupport() {
         assertEquals(0, stat.skipped)
         assertEquals(0, stat.stillEmpty)
         assertEquals("登临意", repository.findById(row.id)!!.catTwo)
-        // cat_two 进 v2 摘要：写过行必须发事件，v2 快照缓存才会失效并预热
         verify(exactly = 1) { eventPublisher.publishEvent(ArkLevelsSyncedEvent) }
     }
 
@@ -117,13 +103,11 @@ class ArkLevelNameRepairTest : TestDbSupport() {
         assertEquals(0, second.repaired, "重复执行第二次应为 0 变更")
         assertEquals(0, second.scanned, "已修复的行不再命中空值查询")
         assertEquals(1, repository.count(), "回填不新增行")
-        // 第二次没写过任何行，不得再发事件（无谓的快照重建）
         verify(exactly = 1) { eventPublisher.publishEvent(ArkLevelsSyncedEvent) }
     }
 
     @Test
     fun repairKeepsUnresolvableRowBlank() = runTest {
-        // 上游数据缺失：解析出的 cat_two 仍是空串，此时不写库、不抛异常，留待下一轮重试
         val row = insertLevel(levelId = "activities/act38rune/level_act38rune_01", stageId = "act38rune_01", catThree = "R-1")
 
         val stat = service.repairMissingActivityNames(emptyHolder())
@@ -136,8 +120,7 @@ class ArkLevelNameRepairTest : TestDbSupport() {
 
     @Test
     fun repairIgnoresNonActivityCategories() = runTest {
-        // 主题曲/剿灭/悖论模拟等分类的 parser 会覆写 cat_three，不能用 cat_three 重建地图文件，
-        // 因此回填范围必须严格限定在「活动关卡」（见方案 §6.1）
+        // 其他类型的解析器可能改写 cat_three，无法据此还原地图编号。
         val mainline = insertLevel(
             levelId = "obt/main/level_main_01-07",
             stageId = "main_01-07",
@@ -163,7 +146,6 @@ class ArkLevelNameRepairTest : TestDbSupport() {
 
     @Test
     fun repairFallsBackToStageIdWhenCatThreeIsNull() = runTest {
-        // cat_three 可空（见「所有关卡code可空处理」）：code 对不上时 findStage 退回按 stage_id 查找
         val row = insertLevel(catThree = null)
 
         service.repairMissingActivityNames(holder())
@@ -173,7 +155,6 @@ class ArkLevelNameRepairTest : TestDbSupport() {
 
     @Test
     fun repairContinuesAfterMalformedRow() = runTest {
-        // 历史脏数据可能让 parser 的空断言失败（如 stage_id 缺失）；单行异常不应中断整批回填
         val broken = insertLevel(stageId = null, catThree = null)
         val healthy = insertLevel()
 
@@ -188,8 +169,7 @@ class ArkLevelNameRepairTest : TestDbSupport() {
 
     @Test
     fun repairCountsLostRaceAsSkipped() = runTest {
-        // 「查询到空值行之后、写入之前，该行已被并发写入填好」这一交错无法用真实 DB 确定性地
-        // 构造，故用 mock 注入：条件更新影响 0 行时应计为 skipped，而不是 repaired。
+        // 模拟读到空名后被另一任务抢先填好，条件更新应计为 skipped。
         val racedRepository = mockk<ArkLevelRepository> {
             every { findAllBlankCatTwoByCatOne(any()) } returns listOf(
                 ArkLevelEntity(
@@ -222,9 +202,6 @@ class ArkLevelNameRepairTest : TestDbSupport() {
 
     @Test
     fun gateStopsBeforeSnapshotWhenNoActivityRowIsBlank() = runTest {
-        // 门禁统计的是「活动关卡」的空名行：其它分类全空也不该触发回填。
-        // 若门禁口径写错（例如漏掉 cat_one 条件），就会走到取快照（触网）并在失败后返回
-        // scanned = 空值行数 —— 断言 stat 全零即可捕获该回归。
         val mainline = insertLevel(
             levelId = "obt/main/level_main_01-07",
             stageId = "main_01-07",
@@ -269,7 +246,6 @@ class ArkLevelNameRepairTest : TestDbSupport() {
         verify(exactly = 1) { repo.countBlankCatTwoByCatOne(ArkLevelType.ACTIVITIES.display) }
     }
 
-    /** 用给定 repository 构造一个与本类同构的 service（其余依赖与 [service] 一致）。 */
     private fun serviceWith(repository: ArkLevelRepository): ArkLevelService = ArkLevelService(
         properties = MaaCopilotProperties(),
         githubRepo = mockk<GithubRepository>(relaxed = true),

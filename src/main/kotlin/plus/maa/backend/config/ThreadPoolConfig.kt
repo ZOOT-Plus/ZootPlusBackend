@@ -23,12 +23,9 @@ class ThreadPoolConfig {
 
     @Bean
     fun emailTaskExecutor(): ThreadPoolTaskExecutor {
-        // 在默认线程池配置的基础上修改了核心线程数和线程名称
         val taskExecutor = ThreadPoolTaskExecutor()
-        // I/O 密集型配置
         taskExecutor.corePoolSize = Runtime.getRuntime().availableProcessors() * 2
         taskExecutor.setThreadNamePrefix("email-task-")
-        // 动态的核心线程数量
         taskExecutor.setAllowCoreThreadTimeOut(true)
         return taskExecutor
     }

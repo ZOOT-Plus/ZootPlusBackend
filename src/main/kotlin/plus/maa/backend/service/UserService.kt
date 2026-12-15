@@ -27,9 +27,6 @@ import java.time.Instant
 import java.time.temporal.ChronoUnit
 import plus.maa.backend.cache.InternalComposeCache as Cache
 
-/**
- * @author AnselYuki
- */
 @Service
 class UserService(
     private val userRepository: UserRepository,
@@ -40,18 +37,11 @@ class UserService(
 ) {
     private val log = KotlinLogging.logger { }
 
-    /**
-     * 登录方法
-     *
-     * @param loginDTO 登录参数
-     * @return 携带了token的封装类
-     */
     fun login(loginDTO: LoginDTO): MaaLoginRsp {
         val user = userRepository.findByEmail(loginDTO.email)
         if (user == null || !passwordEncoder.matches(loginDTO.password, user.password)) {
             throw MaaResultException(401, "用户不存在或者密码错误")
         }
-        // 未激活的用户
         if (user.status == 0) {
             throw MaaResultException(MaaStatusCode.MAA_USER_NOT_ENABLED)
         }
@@ -72,12 +62,6 @@ class UserService(
         )
     }
 
-    /**
-     * 修改密码
-     *
-     * @param userId      当前用户
-     * @param rawPassword 新密码
-     */
     fun modifyPassword(userId: Long, rawPassword: String, originPassword: String? = null, verifyOriginPassword: Boolean = true) {
         val userEntity = userRepository.findById(userId) ?: return
         val maaUser = userEntity.toMaaUser()
@@ -88,24 +72,16 @@ class UserService(
             check(passwordEncoder.matches(originPassword, maaUser.password)) {
                 "原密码错误"
             }
-            // 通过原密码修改密码不能过于频繁
             check(ChronoUnit.MINUTES.between(maaUser.pwdUpdateTime, Instant.now()) >= 10L) {
                 "密码修改过于频繁"
             }
         }
-        // 修改密码的逻辑，应当使用与 authentication provider 一致的编码器
         userEntity.password = passwordEncoder.encode(rawPassword)!!
         userEntity.pwdUpdateTime = Instant.now()
         userRepository.save(userEntity)
         Cache.invalidateMaaUserById(userId.toString())
     }
 
-    /**
-     * 用户注册
-     *
-     * @param registerDTO 传入用户参数
-     * @return 返回注册成功的用户摘要（脱敏）
-     */
     fun register(registerDTO: RegisterDTO): MaaUserInfo {
         val userName = registerDTO.userName.trim()
         check(userName.length in 4..24) { "用户名长度应在4-24位之间" }
@@ -113,7 +89,6 @@ class UserService(
             "用户名已存在，请重新取个名字吧"
         }
 
-        // 校验验证码
         emailService.verifyVCode(registerDTO.email, registerDTO.registrationToken)
 
         val encoded = passwordEncoder.encode(registerDTO.password)!!
@@ -136,21 +111,13 @@ class UserService(
         }
     }
 
-    /**
-     * 更新用户信息
-     *
-     * @param userId    用户id
-     * @param updateDTO 更新参数
-     */
     fun updateUserInfo(userId: Long, updateDTO: UserInfoUpdateDTO) {
         val userEntity = userRepository.findById(userId) ?: return
         val newName = updateDTO.userName.trim()
         if (newName == userEntity.userName) {
-            // 暂时只支持修改用户名，如果有其他字段修改需要同步修改该逻辑
             return
         }
         check(newName.length in 4..24) { "用户名长度应在4-24位之间" }
-        // 用户名需要trim
         check(!userRepository.existsByUserName(newName)) {
             "用户名已存在，请重新取个名字吧"
         }
@@ -159,11 +126,6 @@ class UserService(
         Cache.invalidateMaaUserById(userId.toString())
     }
 
-    /**
-     * 刷新token
-     *
-     * @param token token
-     */
     fun refreshToken(token: String): MaaLoginRsp {
         try {
             val old = jwtService.verifyAndParseRefreshToken(token)
@@ -175,7 +137,6 @@ class UserService(
                 throw MaaResultException(401, "invalid token")
             }
 
-            // 刚签发不久的 refreshToken 重新使用
             val refreshToken = if (ChronoUnit.MINUTES.between(old.issuedAt, Instant.now()) < 5) {
                 old
             } else {
@@ -202,40 +163,24 @@ class UserService(
         }
     }
 
-    /**
-     * 通过邮箱激活码更新密码
-     *
-     * @param passwordResetDTO 通过邮箱修改密码请求
-     */
     fun modifyPasswordByActiveCode(passwordResetDTO: PasswordResetDTO) {
         emailService.verifyVCode(passwordResetDTO.email, passwordResetDTO.activeCode)
         val userEntity = userRepository.findByEmail(passwordResetDTO.email)
         modifyPassword(userEntity!!.userId, passwordResetDTO.password, verifyOriginPassword = false)
     }
 
-    /**
-     * 根据邮箱校验用户是否存在
-     *
-     * @param email 用户邮箱
-     */
     fun checkUserExistByEmail(email: String) {
         if (null == userRepository.findByEmail(email)) {
             throw MaaResultException(MaaStatusCode.MAA_USER_NOT_FOUND)
         }
     }
 
-    /**
-     * 注册时发送验证码
-     */
     fun sendRegistrationToken(regDTO: SendRegistrationTokenDTO) {
-        // 判断用户是否存在
         val userEntity = userRepository.findByEmail(regDTO.email)
         if (userEntity != null) {
-            // 用户已存在
             log.info { "send registration token: user exists for email: ${regDTO.email}" }
             throw MaaResultException(MaaStatusCode.MAA_USER_EXISTS)
         }
-        // 发送验证码
         emailService.sendVCode(regDTO.email)
     }
 
@@ -257,25 +202,16 @@ class UserService(
 
     fun get(userId: Long): MaaUserInfo? = userRepository.findById(userId)?.run(::MaaUserInfo)
 
-    /**
-     * 用户名模糊搜索（LIKE 通配符转义，搜索词中的 %/_ 按字面匹配；粉丝数降序 + 分页）
-     */
     fun search(userName: String, offset: Int, limit: Int): List<UserEntity> {
         return userRepository.searchByUserName(userName, offset, limit)
     }
 
-    /**
-     * 获取当前登录用户信息
-     */
     fun getMe(userId: Long): MaaUserInfo {
         val userEntity = userRepository.findById(userId)
             ?: throw ResponseStatusException(HttpStatus.NOT_FOUND)
         return MaaUserInfo(userEntity)
     }
 
-    /**
-     * 获取用户信息并附带与当前用户的关系
-     */
     fun getWithRelation(targetId: Long, currentUserId: Long?): MaaUserInfo {
         val userEntity = userRepository.findById(targetId)
             ?: throw ResponseStatusException(HttpStatus.NOT_FOUND)
@@ -288,20 +224,14 @@ class UserService(
         )
     }
 
-    /**
-     * 批量获取用户信息（可选附带关系）
-     */
     fun getBatchUserInfos(ids: List<Long>, currentUserId: Long?): List<MaaUserInfo> {
         if (ids.isEmpty()) return emptyList()
         val users = userRepository.findAllById(ids)
-        // 保证结果顺序与输入 ids 一致
         val userMap = users.associateBy { it.userId }
         if (currentUserId == null) {
             return ids.mapNotNull { userMap[it] }.map { MaaUserInfo(it) }
         }
-        // 当前用户关注了哪些目标
         val iFollowIds = userRepository.getFollowedTargetIds(currentUserId, ids)
-        // 哪些目标关注了当前用户
         val theyFollowMeIds = userRepository.getFollowerTargetIds(ids, currentUserId)
         val specialFollowIds = userRepository.getSpecialFollowedTargetIds(currentUserId, ids)
         return ids.mapNotNull { userMap[it] }.map { user ->
@@ -322,9 +252,6 @@ class UserService(
         }
     }
 
-    /**
-     * 解析当前用户与目标用户的关系
-     */
     private fun resolveRelation(currentUserId: Long, targetUserId: Long): RelationType {
         if (currentUserId == targetUserId) return RelationType.SELF
         val iFollow = userRepository.isFollowing(currentUserId, targetUserId)

@@ -6,10 +6,6 @@ import org.springframework.web.bind.annotation.BindParam
 import plus.maa.backend.service.model.CopilotSetStatus
 import plus.maa.backend.service.model.CopilotType
 
-/**
- * @author LoMu
- * Date 2022-12-26 2:48
- */
 @Serializable
 data class CopilotQueriesRequest(
     val page: Int = 0,

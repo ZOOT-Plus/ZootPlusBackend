@@ -33,10 +33,6 @@ import plus.maa.backend.service.recommendation.OperatorRecommendationService
 import plus.maa.backend.service.recommendation.RecommendationQuery
 import plus.maa.backend.service.recommendation.RecommendationResult
 
-/**
- * @author LoMu
- * Date  2022-12-25 17:08
- */
 @RestController
 @RequestMapping("/copilot")
 @Tag(name = "CopilotController", description = "作业本体管理接口")
@@ -83,7 +79,7 @@ class CopilotController(
     @ApiResponse(description = "作业信息")
     @GetMapping("/query")
     fun queriesCopilot(@ParameterObject parsed: @Valid CopilotQueriesRequest): MaaResult<CopilotPageInfo> {
-        // 三秒防抖，缓解前端重复请求问题
+        // 短暂复用重复查询，结果可能包含个人数据，不允许共享缓存。
         response.setHeader(HttpHeaders.CACHE_CONTROL, "private, max-age=3, must-revalidate")
         return success(copilotService.queriesCopilot(helper.obtainUserId()?.toLongOrNull(), parsed))
     }

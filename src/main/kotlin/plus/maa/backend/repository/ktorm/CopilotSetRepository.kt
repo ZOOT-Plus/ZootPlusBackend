@@ -27,14 +27,6 @@ import java.sql.ResultSet
 import java.sql.Types
 import java.util.Optional
 
-/**
- * jsonb 数组（copilot_ids 列）绑定：`List<Long>` → PGobject(type=json)。
- *
- * @BindKotlin 按属性声明的类型（`List<Long>`）查找 ArgumentFactory，故用
- * [AbstractArgumentFactory] 的泛型参数匹配；读写格式为 defaultJson.encodeToString(List<Long>)。
- *
- * 通过 DAO 接口上的 [RegisterArgumentFactory] 注册，仅对本模块 DAO 生效。
- */
 class CopilotIdsArgumentFactory : AbstractArgumentFactory<List<Long>>(Types.OTHER) {
     override fun build(value: List<Long>, config: ConfigRegistry): Argument {
         return Argument { position, statement, _ ->
@@ -47,14 +39,7 @@ class CopilotIdsArgumentFactory : AbstractArgumentFactory<List<Long>>(Types.OTHE
     }
 }
 
-/**
- * jsonb 数组列（copilot_ids）读回：`List<Long>` 属性默认被 jdbi 当作 PG 数组列映射
- * （CollectorColumnMapper → PgArray 解码，jsonb 列上抛 ArrayIndexOutOfBoundsException），
- * 这里用 `rs.getString` + defaultJson 解码覆盖。
- *
- * 在 [CopilotSetRepository] init 时注册到注入的 Jdbi 实例，DAO 与 querySets 的
- * 手写 SQL 映射均生效。
- */
+/** Jdbi 默认把 List<Long> 当作 PostgreSQL 数组，copilot_ids 实际是 JSONB。 */
 class CopilotIdsColumnMapper : ColumnMapper<List<Long>> {
     override fun map(rs: ResultSet, columnNumber: Int, ctx: StatementContext): List<Long> {
         val raw = rs.getString(columnNumber) ?: return emptyList()
@@ -62,11 +47,7 @@ class CopilotIdsColumnMapper : ColumnMapper<List<Long>> {
     }
 }
 
-/**
- * [CopilotIdsColumnMapper] 的工厂注册：Kotlin 反射对 `List<Long>` 会给出精确
- * （`java.util.List<java.lang.Long>`）与协变（`List<? extends Long>`）两种 Java 类型形态，
- * 两者不相等，需显式匹配两种形态；注册到注入的 Jdbi 实例（DAO 与 querySets 手写 SQL 均生效）。
- */
+/** Kotlin 反射可能返回 List<Long> 或 List<? extends Long>，两种类型都要匹配。 */
 class CopilotIdsColumnMapperFactory : ColumnMapperFactory {
     override fun build(type: java.lang.reflect.Type, config: ConfigRegistry): Optional<ColumnMapper<*>> {
         val t = type
@@ -87,7 +68,6 @@ class CopilotIdsColumnMapperFactory : ColumnMapperFactory {
 
 @RegisterArgumentFactory(CopilotIdsArgumentFactory::class)
 interface CopilotSetDao {
-
     @SqlQuery(
         """
         SELECT id, name, description, copilot_ids, views, hot_score, creator_id,
@@ -117,7 +97,6 @@ interface CopilotSetDao {
     @AllowUnusedBindings
     fun insert(@BindKotlin entity: CopilotSetEntity): Long
 
-    /** save() 中"显式指定 id 且 DB 中不存在"的插入路径（id 列一并写入，不回推序列，保持 ktorm 基线）。 */
     @SqlUpdate(
         """
         INSERT INTO copilot_set (id, name, description, copilot_ids, views, hot_score, creator_id,
@@ -128,9 +107,6 @@ interface CopilotSetDao {
     )
     fun insertWithExplicitId(@BindKotlin entity: CopilotSetEntity)
 
-    /**
-     * 全列 SET 更新（本项目更新路径均为"读出→改→写回"，未改列写入原值，行为等价）。
-     */
     @SqlUpdate(
         """
         UPDATE copilot_set
@@ -162,10 +138,7 @@ interface CopilotSetDao {
     @SqlQuery("SELECT COUNT(*) FROM copilot_set WHERE \"delete\" = false")
     fun countNotDeleted(): Long
 
-    /**
-     * 分页取未删除作业集。必须带 ORDER BY id：无排序的 LIMIT/OFFSET 在页间发生 UPDATE 后行序漂移，
-     * 导致重复/遗漏行（CopilotSetScoreRefreshTask 分页循环踩坑）。
-     */
+    /** 热度刷新会边翻页边写回，必须固定行序。 */
     @SqlQuery(
         """
         SELECT id, name, description, copilot_ids, views, hot_score, creator_id,
@@ -179,12 +152,6 @@ interface CopilotSetDao {
     @RegisterKotlinMapper(CopilotSetEntity::class)
     fun findNotDeletedPage(offset: Int, limit: Int): List<CopilotSetEntity>
 
-    /**
-     * 作业集分页查询（动态条件）。
-     *
-     * @param copilotIdsJson copilotIds 非空时为其 JSON 数组文本（调用方编码，绑定 `@> ?::jsonb`）；
-     *   copilotIds 为 null 时传空串（模板不引用，被 [AllowUnusedBindings] 容忍）
-     */
     @SqlQuery(
         """
         SELECT cs.id, cs.name, cs.description, cs.copilot_ids, cs.views, cs.hot_score,
@@ -226,7 +193,6 @@ interface CopilotSetDao {
         @Bind("offset") offset: Int,
     ): List<CopilotSetEntity>
 
-    /** 与 [querySets] 相同的动态条件，取总数（querySets 分页用）。 */
     @SqlQuery(
         """
         SELECT COUNT(*) FROM copilot_set cs
@@ -267,7 +233,6 @@ class CopilotSetRepository(
     private val jdbi: Jdbi,
 ) {
     init {
-        // jsonb 列映射注册：见 CopilotIdsColumnMapperFactory 说明
         jdbi.registerColumnMapper(CopilotIdsColumnMapperFactory())
     }
 
@@ -279,10 +244,7 @@ class CopilotSetRepository(
 
     fun existsById(id: Any): Boolean = dao.existsById(id as Long) > 0
 
-    /**
-     * 插入并回填自增 id（原地写入传入实体，保持 ktorm `add` 的回填语义，
-     * 服务层 `create()` 依赖 `entity.id` 读取）。
-     */
+    /** 创建作业集后，调用方直接读取回填的 entity.id。 */
     fun insertEntity(entity: CopilotSetEntity): CopilotSetEntity {
         entity.id = dao.insert(entity)
         return entity
@@ -297,10 +259,6 @@ class CopilotSetRepository(
         return findById(id)?.let { Optional.of(it) } ?: Optional.empty()
     }
 
-    /**
-     * isNewEntity = (id == 0L || DB 中不存在该 id)；与 ktorm 基类语义一致。
-     * 显式指定 id 且不存在时走 [CopilotSetDao.insertWithExplicitId]（id 列一并写入，序列不回推）。
-     */
     fun save(entity: CopilotSetEntity): CopilotSetEntity {
         return if (isNewEntity(entity)) {
             if (entity.id == 0L) {
@@ -322,13 +280,10 @@ class CopilotSetRepository(
 
     fun count(): Long = dao.countAll()
 
-    /** 未删除作业集总数（CopilotSetScoreRefreshTask 用）。 */
     fun countNotDeleted(): Long = dao.countNotDeleted()
 
-    /** 分页取未删除作业集（CopilotSetScoreRefreshTask 用，按 id 排序）。 */
     fun findNotDeletedPage(offset: Int, limit: Int): List<CopilotSetEntity> = dao.findNotDeletedPage(offset, limit)
 
-    /** 批量写 hot_score；空 map no-op。 */
     fun batchUpdateHotScores(scoreMap: Map<Long, Double>) {
         if (scoreMap.isEmpty()) return
         jdbi.useHandle<Exception> { handle ->
@@ -340,14 +295,6 @@ class CopilotSetRepository(
         }
     }
 
-    /**
-     * 作业集分页查询。
-     *
-     * 动态条件委托 [CopilotSetDao.querySets] / [CopilotSetDao.countSets]。
-     *
-     * @param copilotIds 非空时以 defaultJson 编码为 JSON 数组字符串绑定 `@> ?::jsonb`（调用方保证已去重、非空）
-     * @return (当前页列表, 总数)；hasNext/totalPages 由调用方按 (offset+limit)<total 计算
-     */
     fun querySets(
         userId: Long?,
         onlyFollowing: Boolean,

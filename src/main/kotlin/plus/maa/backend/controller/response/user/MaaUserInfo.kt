@@ -6,11 +6,7 @@ import plus.maa.backend.repository.entity.MaaUser
 import plus.maa.backend.repository.entity.UserEntity
 import java.time.Instant
 
-/**
- * 用户可对外公开的信息
- *
- * @author AnselYuki
- */
+/** 用户可对外公开的信息 */
 @Serializable
 data class MaaUserInfo(
     val id: String,

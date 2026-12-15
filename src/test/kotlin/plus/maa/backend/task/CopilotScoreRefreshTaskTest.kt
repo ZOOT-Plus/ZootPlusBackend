@@ -11,16 +11,8 @@ import plus.maa.backend.repository.ktorm.RatingRepository
 import plus.maa.backend.service.level.ArkLevelService
 import java.time.LocalDateTime
 
-/**
- * 热度刷入任务的防回归测试：refreshHotScores 曾存在 offset 双重叠加 bug，
- * 导致每隔一页的作业被跳过。
- *
- * 用真实 embedded PG + 真实 repository，mock 掉 ArkLevelService（关卡查询）与
- * RedisCache（缓存清理）：插入 2500 条作业（3 页），刷新后断言全部被更新，
- * 覆盖分页循环的跨页逻辑。
- */
+/** 数据量要跨过两次翻页，才能发现重复累加 offset 导致的跳页。 */
 class CopilotScoreRefreshTaskTest : TestDbSupport() {
-
     private val copilotRepo = CopilotRepository(jdbi)
     private val ratingRepo = RatingRepository(jdbi)
     private val arkLevelService = mockk<ArkLevelService> {

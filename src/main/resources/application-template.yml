@@ -1,5 +1,4 @@
 spring:
-  # 不是本地部署的Redis或者修改端口的记得修改Redis配置
   data:
     redis:
       port: 6379
@@ -10,7 +9,7 @@ spring:
     username: root
     password: admin
   flyway:
-    # 已有库表的老项目首次接入 Flyway 时需打开以下两项，建立 baseline 后 V1__init.sql 会被跳过，不会破坏现有结构
+    # 仅限已有表且已确认可跳过 V1 的库首次接入，见 README 的部署说明。
     # baseline-on-migrate: true
     # baseline-version: 1
 
@@ -28,43 +27,35 @@ maa-copilot:
     frontend-domain: https://prts.plus
   jwt:
     header: Authorization
-    # 默认的JwtToken过期时间，以秒为单位
-    expire: 21600
-    # JwtToken的加密密钥
+    expire: 21600 # 秒
+    # 部署时必须替换示例密钥。
     secret: $I_Am_The_Bone_Of_My_Sword!Steel_Is_My_Body_And_Fire_Is_My_Blood!$
   github:
-    # GitHub api token
+    # 关卡同步时填写完整的 Authorization 请求头值，如 "Bearer <token>"。
     token: github_pat_xxx
   vcode:
-    #默认的验证码失效时间,以秒为单位
-    expire: 600
+    expire: 600 # 秒，重发间隔为有效期的十分之一。
   cache:
-    default-expire: 60
+    default-expire: 60 # 秒
   task-cron:
+    # "-" 停用对应的定时任务。
     ark-level: "-"
     copilot-update: "-"
   mail:
-    # 邮件通知
-    notification: true
+    notification: true # 仅控制评论通知，不影响验证码。
   mails:
-    # 邮件服务器的SMTP地址
+    # user 按服务商要求填写邮箱地址或前缀，pass 使用 SMTP 授权码。
     - host: smtp.163.com
-      # 邮件服务器的SMTP的端口 (qq为465,网易为25)
       port: 25
-      # 发件人（必须正确，否则发送失败）
       from: user@163.com
-      # 用户名(foxmail和qq为发件人邮箱前缀，阿里云邮箱和网易的user是邮箱的完整地址)
       user: user@163.com
-      # 密码(拿到的授权码)
       pass: wysqm
       starttls: true
       ssl: false
     - host: smtp.qq.com
-      # 使用 ssl 的情况，使用STARTTLS时应该为587（未测试）
       port: 465
       from: user@qq.com
       user: user
-      # QQ邮箱的授权码
       pass: qqsqm
       ssl: true
       starttls: false
@@ -73,23 +64,14 @@ maa-copilot:
   sensitive-word:
     path: "classpath:sensitive-word.txt"
 
-
 springdoc:
   swagger-ui:
-    # 开启Swagger UI界面
     enabled: true
   api-docs:
-    # 开启api-docs
     enabled: true
-  # 配置需要生成接口文档的扫描包
   packages-to-scan: plus.maa.backend
 
-# 调试设置，禁用邮箱发送，改为本地控制台打印验证码
+# 仅限本地调试：验证码写入日志，不发送验证码邮件。
 # debug:
 #  email:
 #    no-send: true
-
-# 如果需要打印SQL，启用下面日志
-# logging:
-#   level:
-#     org.jdbi.sql: debug

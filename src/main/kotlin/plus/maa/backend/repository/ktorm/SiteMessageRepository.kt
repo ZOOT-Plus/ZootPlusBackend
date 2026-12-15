@@ -15,7 +15,6 @@ import plus.maa.backend.repository.entity.SiteMessageEntity
 import java.time.LocalDateTime
 
 interface SiteMessageDao {
-
     @SqlUpdate(
         """
         INSERT INTO site_message (receiver_id, sender_id, sender_name, type, title, content, copilot_id, read_at, created_at)
@@ -26,7 +25,6 @@ interface SiteMessageDao {
     @AllowUnusedBindings
     fun insert(@BindKotlin entity: SiteMessageEntity): Long
 
-    /** save 语义：实体携带非零 id 且库中不存在该 id 时，按显式 id 插入（基线：Ktorm add 全列插入）。 */
     @SqlUpdate(
         """
         INSERT INTO site_message (id, receiver_id, sender_id, sender_name, type, title, content, copilot_id, read_at, created_at)
@@ -35,10 +33,7 @@ interface SiteMessageDao {
     )
     fun insertWithExplicitId(@BindKotlin entity: SiteMessageEntity)
 
-    /**
-     * 一条 SQL 完成对作者所有特关粉丝的「作业发布」站内信批量写入（INSERT...SELECT），
-     * 避免把粉丝列表与消息实体全部载入应用内存。返回受影响行数（即通知人数，可为 0）。
-     */
+    /** 在数据库内批量通知，避免把全部特别关注者加载到应用内存。 */
     @SqlUpdate(
         """
         INSERT INTO site_message
@@ -57,7 +52,6 @@ interface SiteMessageDao {
         @Bind("createdAt") createdAt: LocalDateTime,
     ): Int
 
-    /** markRead 幂等语义：仅未读（read_at IS NULL）时更新，返回更新行数（0 = 已读/不存在/不匹配）。 */
     @SqlUpdate(
         """
         UPDATE site_message SET read_at = :readAt
@@ -92,7 +86,6 @@ interface SiteMessageDao {
     @SqlQuery("SELECT COUNT(*) FROM site_message")
     fun count(): Long
 
-    /** 无排序（基线：Ktorm `entities.toList()` 无 ORDER BY）。 */
     @SqlQuery(
         """
         SELECT id, receiver_id, sender_id, sender_name, type, title, content, copilot_id, read_at, created_at
@@ -104,7 +97,6 @@ interface SiteMessageDao {
     @SqlQuery("SELECT COUNT(*) FROM site_message WHERE receiver_id = :receiverId AND read_at IS NULL")
     fun countUnreadByReceiverId(@Bind("receiverId") receiverId: Long): Long
 
-    /** 全列 SET（本项目更新路径均为整对象读写，未改列写入原值，行为等价）。 */
     @SqlUpdate(
         """
         UPDATE site_message SET
@@ -123,15 +115,10 @@ interface SiteMessageDao {
     fun update(@BindKotlin entity: SiteMessageEntity): Int
 }
 
-/**
- * 站内信 Repository。内部全部手写 SQL：固定语句走 [SiteMessageDao]，
- * 条件分页（unreadOnly 动态 WHERE）用 handle.createQuery + mapTo(data class)。
- */
 @Repository
 class SiteMessageRepository(
     private val jdbi: Jdbi,
 ) {
-
     private val dao: SiteMessageDao = jdbi.onDemand(SiteMessageDao::class.java)
 
     fun insertCopilotPublishedNotifications(
@@ -143,10 +130,6 @@ class SiteMessageRepository(
         createdAt: LocalDateTime,
     ): Int = dao.insertCopilotPublishedNotifications(senderId, senderName, copilotId, title, content, createdAt)
 
-    /**
-     * receiver 过滤 + 可选未读过滤，ORDER BY created_at DESC, id DESC（同 created_at 时 id 大者在前），
-     * COUNT 一次 + LIMIT/OFFSET 一次，返回 Spring [Page]。
-     */
     fun findByReceiverId(receiverId: Long, unreadOnly: Boolean, pageable: Pageable): Page<SiteMessageEntity> {
         val unreadClause = if (unreadOnly) " AND read_at IS NULL" else ""
         return jdbi.withHandle<Page<SiteMessageEntity>, Exception> { handle ->
@@ -205,7 +188,6 @@ class SiteMessageRepository(
         return entity
     }
 
-    /** isNewEntity 语义（基线）：id == 0L 或库中不存在该 id → insert；否则全列 UPDATE。 */
     fun save(entity: SiteMessageEntity): SiteMessageEntity =
         if (entity.id == 0L || !existsById(entity.id)) insertEntity(entity) else updateEntity(entity)
 }
