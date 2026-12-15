@@ -3,17 +3,16 @@ package plus.maa.backend.controller
 import io.mockk.every
 import io.mockk.mockk
 import io.mockk.verify
-import org.eclipse.jgit.api.Git
 import org.junit.jupiter.api.Test
 import org.springframework.http.HttpStatus
 import org.springframework.mock.web.MockHttpServletRequest
-import org.springframework.test.util.ReflectionTestUtils
 import org.springframework.test.web.servlet.request.MockMvcRequestBuilders.asyncDispatch
 import org.springframework.test.web.servlet.request.MockMvcRequestBuilders.post
 import org.springframework.test.web.servlet.result.MockMvcResultMatchers.status
 import org.springframework.test.web.servlet.setup.MockMvcBuilders
 import org.springframework.web.server.ResponseStatusException
 import plus.maa.backend.config.external.MaaCopilotProperties
+import plus.maa.backend.repository.ktorm.CopilotRepository
 import plus.maa.backend.task.ArkLevelSyncTask
 import plus.maa.backend.task.CopilotBackupTask
 import java.util.concurrent.CountDownLatch
@@ -50,20 +49,20 @@ class WebhookControllerTest {
 
     @Test
     fun `webhook and scheduler share one backup slot and release it on failure`() {
-        val task = CopilotBackupTask(properties, mockk(), mockk())
+        val repository = mockk<CopilotRepository>()
+        val task = CopilotBackupTask(properties, repository, mockk(), mockk())
         val controller = WebhookController(properties, mockk(), task)
         request.addHeader("X-API-Key", "test")
         assertFalse(task.backupCopilots())
 
         val workers = LinkedBlockingQueue<Thread>()
         val release = CountDownLatch(1)
-        val git = mockk<Git>()
-        every { git.pull() } answers {
+        properties.backup.token = "test"
+        every { repository.findAllByUploadTimeAfterOrDeleteTimeAfter(any(), any()) } answers {
             workers.add(Thread.currentThread())
             release.await(5, TimeUnit.SECONDS)
-            error("simulated pull failure")
+            error("simulated query failure")
         }
-        ReflectionTestUtils.setField(task, "git", git)
 
         controller.syncCopilots(request)
         val thread = checkNotNull(workers.poll(5, TimeUnit.SECONDS))
@@ -78,6 +77,6 @@ class WebhookControllerTest {
         assertFalse(thread.isAlive)
         controller.syncCopilots(request)
         checkNotNull(workers.poll(5, TimeUnit.SECONDS)).join(5000)
-        verify(exactly = 2) { git.pull() }
+        verify(exactly = 2) { repository.findAllByUploadTimeAfterOrDeleteTimeAfter(any(), any()) }
     }
 }

@@ -6,7 +6,8 @@
 
 - **已完成：依赖清理和出站 HTTP。** 已移除 MapStruct、pinyin4j、jdbi3-spring、Jackson 2 数据绑定、AspectJ 织入和 WebFlux。出站请求共用 JDK `HttpClient`，保留系统代理、30 秒读空闲超时和最多 20 个并发地图下载。
 - **已完成：分页、工具和进程内缓存。** 分页使用 Kotlin 类型，关卡缓存直接使用 Caffeine。Spring Data Commons 仍由 Spring Data Redis 引入。
-- **下一步：评估作业备份。** 随后评估共享状态，最后处理错误契约、认证与文档生成。
+- **已完成：作业备份。** 改用 GitHub REST，移除 JGit、SSH Agent 和 Bouncy Castle。
+- **下一步：评估共享状态。** 随后处理错误契约、认证与文档生成。
 
 ### 仍需保留的行为
 
@@ -23,17 +24,17 @@
 - 客户端中断下载关卡列表时，是否降低 `AsyncRequestNotUsableException` 的日志级别？
 - 删除或转私有时最多扫描三遍 Redis 键空间。按实际键数测量写请求延迟后再决定是否调整。
 
-## 作业备份：可以不落地 Git 仓库
+## 作业备份：GitHub Git 数据 REST 接口
 
-关卡资源下载与作业备份是两条数据流。前者只读；后者需要写目标仓库。**若目标是同时去掉 JGit、SSH 和工作树，首选 GitHub Git 数据 REST 接口。** 目标分支须已初始化。为备份单独配置限目标仓库的[细粒度令牌](https://docs.github.com/en/authentication/keeping-your-account-and-data-secure/managing-your-personal-access-tokens)（Contents: write）或 GitHub App 安装令牌，遵守分支保护。只通过请求头传令牌，不写进 URL 或日志，不复用下载令牌或入站 Webhook 密钥。
+`maa-copilot.backup` 默认指向 [ZOOT-Plus/zoot-plus-store](https://github.com/ZOOT-Plus/zoot-plus-store) 的 `main` 分支。`username` 和 `email` 同时指定 Git 作者与提交者，默认 `maacopilotbot <copilot@maa.plus>`，与令牌所属账号无关。
 
-`CopilotBackupTask` 每次查询近 60 天上传或删除的作业，并非完整快照。保留分类目录、文件名、JSON 原文、日期提交消息与提交者配置。只删除明确已删除或转私有的作业；窗口外、无法匹配关卡都不代表删除。分类变更或关卡失配可能留下旧路径，需按作业 ID 核对，不能只看新路径。删除当前文件也不会抹掉 Git 历史。
+按模板通过 `COPILOT_BACKUP_TOKEN` 注入 `backup.token`，使用仅限该仓库的[细粒度令牌](https://docs.github.com/en/authentication/keeping-your-account-and-data-secure/managing-your-personal-access-tokens)（Contents: write）。不复用下载令牌或 Webhook 密钥。旧的 `dir` 和 SSH 密钥不再使用，切换前检查工作树是否有未推送的提交。
 
-1. 读取分支头提交和根树，按路径与文件内容筛选实际差异。递归[读树](https://docs.github.com/en/rest/git/trees#get-a-tree)有 10 万项和 7 MB 限制；遇到 `truncated` 改为逐层读取，缺失信息不能当作文件不存在。
-2. [批量建树](https://docs.github.com/en/rest/git/trees#create-a-tree)时传 `base_tree` 保留无关文件，增改用 `content`，删除已存在路径用显式 `"sha": null`。**项目 `defaultJson` 会省略 null**，删除项应显式写 `JsonNull`，不能全局修改序列化策略。无变化不提交。
-3. 以旧分支头为父[创建提交](https://docs.github.com/en/rest/git/commits#create-a-commit)，再以 `force=false` [快进更新分支](https://docs.github.com/en/rest/git/refs#update-a-reference)。冲突或超时先重读远端，确认是否已经成功；同路径冲突停止，禁止强推。定时任务与 Webhook 继续共用单机互斥，受理不等于备份成功。
+`CopilotBackupTask` 只查询近 60 天上传或删除的作业，不是完整快照。专用仓库中以 `<作业 ID>.json` 命名的普通文件视为备份：分类变更时移除旧路径，删除或转私有时按 ID 清理，窗口外或关卡未匹配的公开作业保持原样。删除当前文件不会抹掉 Git 历史。
 
-上线前量取实际变更数、请求体字节数和树大小，验证纯删除、空差异、重试与限流。小批量且不要求自定义提交者时可用 [GraphQL createCommitOnBranch](https://docs.github.com/en/graphql/reference/commits#mutation-createcommitonbranch)，用 `expectedHeadOid` 精确校验旧头。若批量过大或需兼容非 GitHub 远端，则在 **Alpine 容器内** 安装 Git，使用 HTTPS 凭据助手和专用工作树；仅宿主机安装无效。先 `git add -A` 再检查暂存区，避免漏掉纯删除。确定替代方案后再一起移除 JGit、SSH Agent 和仅为 SSH 引入的 Bouncy Castle。
+递归[读树](https://docs.github.com/en/rest/git/trees#get-a-tree)被截断时逐层读取。[批量建树](https://docs.github.com/en/rest/git/trees#create-a-tree)以旧树为基准，删除项显式传 `"sha": null`。无差异不提交，只[快进更新分支](https://docs.github.com/en/rest/git/refs#update-a-reference)。更新失败时重读分支头确认结果，不强推。定时任务与 Webhook 共用单机互斥，受理不等于备份成功。
+
+上线前仍需在实际目标仓库核对树大小、单批变更数和请求体字节数，确认分支保护及 API 配额允许写入。
 
 ## 共享状态：先保留 Valkey
 

@@ -71,7 +71,6 @@ repositories {
 
 dependencies {
     val hutoolVersion = "5.8.48"
-    val jgitVersion = "8.0.0.202612020050-r"
 
     kapt("org.springframework.boot:spring-boot-configuration-processor")
 
@@ -121,9 +120,6 @@ dependencies {
     implementation("cn.hutool:hutool-jwt:$hutoolVersion")
     implementation("cn.hutool:hutool-dfa:$hutoolVersion")
 
-    implementation("org.eclipse.jgit:org.eclipse.jgit:$jgitVersion")
-    implementation("org.eclipse.jgit:org.eclipse.jgit.ssh.apache.agent:$jgitVersion")
-    runtimeOnly("org.bouncycastle:bcprov-jdk18on:1.87")
     implementation("org.freemarker:freemarker:2.3.35")
     implementation("com.github.ben-manes.caffeine:caffeine:3.3.1")
     implementation("com.networknt:json-schema-validator:3.0.9")

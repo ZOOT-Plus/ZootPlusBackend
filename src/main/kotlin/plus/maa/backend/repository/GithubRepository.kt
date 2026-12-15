@@ -6,6 +6,7 @@ import kotlinx.coroutines.future.await
 import kotlinx.coroutines.launch
 import kotlinx.serialization.ExperimentalSerializationApi
 import kotlinx.serialization.json.Json
+import kotlinx.serialization.json.JsonObject
 import kotlinx.serialization.json.decodeFromStream
 import plus.maa.backend.common.serialization.defaultJson
 import plus.maa.backend.repository.entity.github.GithubCommit
@@ -49,23 +50,35 @@ class GithubRepository(
     suspend fun getContents(token: String, path: String): List<GithubContent> =
         api(token, "contents/" + path.split('/').joinToString("/", transform = ::encode))
 
-    private suspend inline fun <reified T> api(token: String, path: String): T {
-        val uri = URI.create("$apiBase/repos/MaaAssistantArknights/MaaAssistantArknights/$path")
+    private suspend inline fun <reified T> api(token: String, path: String): T =
+        request(token, "MaaAssistantArknights/MaaAssistantArknights", path)
+
+    internal suspend inline fun <reified T> request(
+        token: String,
+        repository: String,
+        path: String,
+        method: String = "GET",
+        body: JsonObject? = null,
+    ): T {
+        val uri = URI.create("$apiBase/repos/$repository/$path")
         val request = HttpRequest.newBuilder(uri)
             .header("Accept", "application/vnd.github+json")
             .header("X-GitHub-Api-Version", "2022-11-28")
             .header("Authorization", token)
-            .build()
-        return json.decodeFromStream(get(request, 20L * 1024 * 1024).inputStream())
+        if (body != null) {
+            request.header("Content-Type", "application/json")
+                .method(method, HttpRequest.BodyPublishers.ofString(body.toString()))
+        }
+        return json.decodeFromStream(send(request.build(), 20L * 1024 * 1024).inputStream())
     }
 
     // 原始游戏文件用 camelCase，不继承 GitHub API 的 snake_case 和鉴权头。
     internal suspend inline fun <reified T> getRawJson(url: String, maxBytes: Long): T =
         defaultJson.decodeFromStream(getRaw(url, maxBytes).inputStream())
 
-    internal suspend fun getRaw(url: String, maxBytes: Long): ByteArray = get(HttpRequest.newBuilder(URI.create(url)).build(), maxBytes)
+    internal suspend fun getRaw(url: String, maxBytes: Long): ByteArray = send(HttpRequest.newBuilder(URI.create(url)).build(), maxBytes)
 
-    private suspend fun get(request: HttpRequest, maxBytes: Long): ByteArray = coroutineScope {
+    private suspend fun send(request: HttpRequest, maxBytes: Long): ByteArray = coroutineScope {
         // JDK 25 的请求超时只管到响应头；大文件持续有数据时不应被 30 秒总时限截断。
         val lastRead = AtomicLong(System.nanoTime())
         val timer = launch {

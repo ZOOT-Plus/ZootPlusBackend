@@ -2,10 +2,16 @@ package plus.maa.backend.config.external
 
 data class CopilotBackup(
     var disabled: Boolean = false,
-    var dir: String = "/home/dove/copilotBak",
-    var uri: String = "git@github.com:dragove/maa-copilot-store.git",
+    var branch: String = "main",
+    var uri: String = "https://github.com/ZOOT-Plus/zoot-plus-store.git",
     /** Git 提交者姓名 */
-    var username: String = "dragove",
+    var username: String = "maacopilotbot",
     /** Git 提交者邮箱 */
-    var email: String = "dragove@qq.com",
-)
+    var email: String = "copilot@maa.plus",
+) {
+    var token: String = ""
+
+    internal val repository: String?
+        get() = Regex("""(?:git@github\.com:|https://github\.com/)([\w-]+/[\w.-]+)""")
+            .matchEntire(uri.removeSuffix(".git"))?.groupValues?.get(1)
+}

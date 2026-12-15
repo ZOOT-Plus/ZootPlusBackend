@@ -1,26 +1,15 @@
 package plus.maa.backend.task
 
 import io.github.oshai.kotlinlogging.KotlinLogging
-import jakarta.annotation.PostConstruct
-import org.eclipse.jgit.api.Git
-import org.eclipse.jgit.api.TransportConfigCallback
-import org.eclipse.jgit.api.errors.GitAPIException
-import org.eclipse.jgit.lib.PersonIdent
-import org.eclipse.jgit.transport.SshTransport
-import org.eclipse.jgit.transport.Transport
-import org.eclipse.jgit.transport.sshd.SshdSessionFactoryBuilder
-import org.eclipse.jgit.util.FS
+import kotlinx.coroutines.runBlocking
 import org.springframework.scheduling.annotation.Scheduled
 import org.springframework.stereotype.Component
 import plus.maa.backend.config.external.MaaCopilotProperties
-import plus.maa.backend.repository.entity.CopilotEntity
+import plus.maa.backend.repository.GithubBackup
+import plus.maa.backend.repository.GithubRepository
 import plus.maa.backend.repository.ktorm.CopilotRepository
 import plus.maa.backend.service.level.ArkLevelService
 import plus.maa.backend.service.model.CopilotSetStatus
-import java.io.File
-import java.io.IOException
-import java.nio.file.Files
-import java.time.LocalDate
 import java.time.LocalDateTime
 import java.util.concurrent.atomic.AtomicBoolean
 
@@ -31,47 +20,22 @@ class CopilotBackupTask(
     private val config: MaaCopilotProperties,
     private val copilotRepository: CopilotRepository,
     private val levelService: ArkLevelService,
+    private val github: GithubRepository,
 ) {
-    private lateinit var git: Git
     private val running = AtomicBoolean()
-
-    @PostConstruct
-    fun initGit() {
-        val backup = config.backup
-        if (backup.disabled) {
-            log.info { "Copilot backup disabled" }
-            return
-        }
-        val repoDir = File(backup.dir)
-        if (repoDir.mkdirs()) {
-            log.info { "directory not exist, created: ${backup.dir}" }
-        } else {
-            log.info { "directory already exists, dir: ${backup.dir}" }
-        }
-        if (!repoDir.isDirectory) {
-            return
-        }
-        try {
-            Files.list(repoDir.toPath()).use { fileList ->
-                git = if (fileList.findFirst().isEmpty) {
-                    Git.cloneRepository().setURI(backup.uri).setDirectory(repoDir).setTransportConfigCallback(sshCallback).call()
-                } else {
-                    Git.open(repoDir)
-                }
-            }
-        } catch (e: IOException) {
-            log.error { "init copilot backup repo failed, repoDir: $repoDir, $e" }
-        } catch (e: GitAPIException) {
-            log.error { "init copilot backup repo failed, repoDir: $repoDir, $e" }
-        }
-    }
 
     @Scheduled(cron = $$"${maa-copilot.task-cron.copilot-update:-}", zone = "Asia/Shanghai")
     fun backupCopilots(): Boolean {
-        if (config.backup.disabled || !::git.isInitialized || !running.compareAndSet(false, true)) return false
+        val backup = config.backup
+        if (backup.disabled) return false
+        if (backup.token.isBlank() || backup.repository == null || backup.branch.isBlank()) {
+            log.warn { "Copilot backup requires a GitHub repository, branch and dedicated token" }
+            return false
+        }
+        if (!running.compareAndSet(false, true)) return false
         Thread.startVirtualThread {
             try {
-                runBackup()
+                runBlocking { runBackup() }
             } catch (e: Exception) {
                 log.error(e) { "Copilot backup failed" }
             } finally {
@@ -81,102 +45,21 @@ class CopilotBackupTask(
         return true
     }
 
-    private fun runBackup() {
-        try {
-            git.pull().setTransportConfigCallback(sshCallback).call()
-        } catch (e: GitAPIException) {
-            log.error { "git pull execute failed, msg: ${e.message}, $e" }
-        }
-
-        val monthAgo = LocalDateTime.now().minusDays(60L)
-        val baseDirectory = git.repository.workTree
-        val copilots = copilotRepository.findAllByUploadTimeAfterOrDeleteTimeAfter(monthAgo, monthAgo)
-        copilots.forEach { copilot: CopilotEntity ->
-            val level = levelService.findByLevelIdFuzzy(copilot.stageName) ?: return@forEach
-            val filePath = File(
-                java.lang.String.join(
-                    File.separator,
-                    baseDirectory.path,
-                    level.catOne,
-                    level.catTwo,
-                    level.catThree,
-                    copilot.copilotId.toString() + ".json",
-                ),
-            )
-            val content = copilot.content
+    internal suspend fun runBackup() {
+        val since = LocalDateTime.now().minusDays(60)
+        val files = mutableMapOf<Long, GithubBackup.File?>()
+        for (copilot in copilotRepository.findAllByUploadTimeAfterOrDeleteTimeAfter(since, since)) {
+            val id = copilot.copilotId
             if (copilot.delete || copilot.status == CopilotSetStatus.PRIVATE) {
-                deleteCopilot(filePath)
-            } else {
-                upsertCopilot(filePath, content)
+                files[id] = null
+                continue
             }
+            val level = levelService.findByLevelIdFuzzy(copilot.stageName) ?: continue
+            val path = listOf(level.catOne, level.catTwo, level.catThree, "$id.json")
+                .joinToString("/") { it.toString() }.split('/').filter { it.isNotEmpty() }
+            require(path.none { it == "." || it == ".." || it.equals(".git", ignoreCase = true) })
+            files[id] = GithubBackup.File(path.joinToString("/"), copilot.content)
         }
-
-        doCommitAndPush()
-    }
-
-    private fun upsertCopilot(file: File, content: String) {
-        if (!file.exists()) {
-            if (!file.parentFile.mkdirs()) {
-                log.warn { "folder may exists, mkdir failed" }
-            }
-        }
-        try {
-            Files.writeString(file.toPath(), content)
-        } catch (e: IOException) {
-            log.error { "write file failed, path: ${file.path}, message: ${e.message}, $e" }
-        }
-    }
-
-    private fun deleteCopilot(file: File) {
-        if (file.exists()) {
-            if (file.delete()) {
-                log.info { "delete copilot file: ${file.path}" }
-            } else {
-                log.error { "delete copilot failed, file: ${file.path}" }
-            }
-        } else {
-            log.info { "file does not exists, no need to delete" }
-        }
-    }
-
-    private fun doCommitAndPush() {
-        try {
-            val status = git.status().call()
-            if (status.added.isEmpty() &&
-                status.changed.isEmpty() &&
-                status.removed.isEmpty() &&
-                status.untracked.isEmpty() &&
-                status.modified.isEmpty() &&
-                status.added.isEmpty()
-            ) {
-                log.info { "copilot backup with no new added or changes" }
-                return
-            }
-            git.add().addFilepattern(".").call()
-            val backup = config.backup
-            val committer = PersonIdent(backup.username, backup.email)
-            git.commit().setCommitter(committer)
-                .setMessage(LocalDate.now().toString())
-                .call()
-            git.push()
-                .setTransportConfigCallback(sshCallback)
-                .call()
-        } catch (e: GitAPIException) {
-            log.error { "git committing failed, msg: ${e.message}, $e" }
-        }
-    }
-
-    companion object {
-        private val DEFAULT_SSH_DIR = File(FS.DETECTED.userHome(), "/.ssh")
-
-        private val sshCallback = TransportConfigCallback { transport: Transport ->
-            if (transport is SshTransport) {
-                transport.sshSessionFactory = SshdSessionFactoryBuilder()
-                    .setPreferredAuthentications("publickey")
-                    .setHomeDirectory(FS.DETECTED.userHome())
-                    .setSshDirectory(DEFAULT_SSH_DIR)
-                    .build(null)
-            }
-        }
+        if (files.isNotEmpty()) GithubBackup(github, config.backup).publish(files)
     }
 }

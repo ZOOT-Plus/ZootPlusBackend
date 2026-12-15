@@ -15,11 +15,12 @@ spring:
 
 maa-copilot:
   backup:
-    dir: /home/dove/copilotBak
-    uri: git@github.com:dragove/zoot-copilot-store.git
+    uri: https://github.com/ZOOT-Plus/zoot-plus-store.git
+    branch: main
+    token: ${COPILOT_BACKUP_TOKEN:}
     disabled: true
-    username: dragove
-    email: dragove@qq.com
+    username: maacopilotbot
+    email: copilot@maa.plus
   info:
     title: ZOOT Plus Backend API
     description: ZOOT Plus Backend API
