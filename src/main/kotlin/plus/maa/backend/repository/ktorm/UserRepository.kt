@@ -1,10 +1,9 @@
 package plus.maa.backend.repository.ktorm
 
 import org.jdbi.v3.core.Jdbi
-import org.springframework.data.domain.Page
-import org.springframework.data.domain.PageImpl
-import org.springframework.data.domain.Pageable
 import org.springframework.stereotype.Repository
+import plus.maa.backend.common.Page
+import plus.maa.backend.common.PageRequest
 import plus.maa.backend.repository.entity.MaaUser
 import plus.maa.backend.repository.entity.UserEntity
 import plus.maa.backend.repository.entity.UserFollowEntity
@@ -248,7 +247,7 @@ class UserRepository(
         }
     }
 
-    fun follows(userId: Long, pageable: Pageable): Page<UserEntity> {
+    fun follows(userId: Long, request: PageRequest): Page<UserEntity> {
         val whereSql = "SELECT * FROM \"user\" WHERE user_id IN (SELECT follow_user_id FROM user_follow WHERE user_id = :userId)"
         val total = jdbi.withHandle<Long, Exception> { handle ->
             handle.createQuery(
@@ -261,15 +260,15 @@ class UserRepository(
         val data = jdbi.withHandle<List<UserEntity>, Exception> { handle ->
             handle.createQuery("$whereSql ORDER BY user_id LIMIT :limit OFFSET :offset")
                 .bind("userId", userId)
-                .bind("limit", pageable.pageSize)
-                .bind("offset", pageable.offset)
+                .bind("limit", request.size)
+                .bind("offset", request.offset)
                 .mapTo(UserEntity::class.java)
                 .list()
         }
-        return PageImpl(data, pageable, total)
+        return Page(data, total, request)
     }
 
-    fun fans(userId: Long, pageable: Pageable): Page<UserEntity> {
+    fun fans(userId: Long, request: PageRequest): Page<UserEntity> {
         val whereSql = "SELECT * FROM \"user\" WHERE user_id IN (SELECT user_id FROM user_follow WHERE follow_user_id = :userId)"
         val total = jdbi.withHandle<Long, Exception> { handle ->
             handle.createQuery(
@@ -282,12 +281,12 @@ class UserRepository(
         val data = jdbi.withHandle<List<UserEntity>, Exception> { handle ->
             handle.createQuery("$whereSql ORDER BY user_id LIMIT :limit OFFSET :offset")
                 .bind("userId", userId)
-                .bind("limit", pageable.pageSize)
-                .bind("offset", pageable.offset)
+                .bind("limit", request.size)
+                .bind("offset", request.offset)
                 .mapTo(UserEntity::class.java)
                 .list()
         }
-        return PageImpl(data, pageable, total)
+        return Page(data, total, request)
     }
 
     /**

@@ -454,7 +454,7 @@ class CopilotService(
     fun userEditCopilot(userId: Long?, copilotId: Long?, edit: CopilotEntity.() -> Unit): CopilotEntity {
         val cId = copilotId.requireNotNull { "copilotId 不能为空" }
         val copilot = copilotRepository.findNotDeletedCopilotId(cId).requireNotNull { "copilot 不存在" }
-        require(copilot.uploaderId == userId) { "您没有权限修改" }
+        if (copilot.uploaderId != userId) throw MaaResultException(400, "您没有权限修改")
         copilot.apply(edit)
         copilotRepository.updateEntity(copilot)
         return copilot

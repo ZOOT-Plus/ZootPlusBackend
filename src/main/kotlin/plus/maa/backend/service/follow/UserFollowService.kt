@@ -1,8 +1,8 @@
 package plus.maa.backend.service.follow
 
-import org.springframework.data.domain.PageImpl
-import org.springframework.data.domain.Pageable
 import org.springframework.stereotype.Service
+import plus.maa.backend.common.Page
+import plus.maa.backend.common.PageRequest
 import plus.maa.backend.controller.response.user.FollowStatusInfo
 import plus.maa.backend.controller.response.user.MaaUserInfo
 import plus.maa.backend.controller.response.user.RelationType
@@ -30,14 +30,13 @@ class UserFollowService(
         userRepository.unfollow(userId, followUserId)
     }
 
-    fun getFollowingList(userId: Long, pageable: Pageable): PageImpl<MaaUserInfo> {
-        val res = userRepository.follows(userId, pageable)
-        val users = res.content
+    fun getFollowingList(userId: Long, request: PageRequest): Page<MaaUserInfo> {
+        val users = userRepository.follows(userId, request)
         val targetIds = users.map { it.userId }
         val updatedAtMap = userRepository.getFollowUpdatedAtMap(userId, targetIds)
         val specialFollowIds = userRepository.getSpecialFollowedTargetIds(userId, targetIds)
         val mutualIds = userRepository.getFollowerTargetIds(targetIds, userId)
-        val enriched = users.map { user ->
+        return users.mapItems { user ->
             val info = user.toMaaUserInfo()
             val relation = if (user.userId in mutualIds) RelationType.MUTUAL else RelationType.FOLLOWING
             val followedAt = updatedAtMap[user.userId]?.atZone(ZoneId.systemDefault())?.toInstant()
@@ -47,17 +46,15 @@ class UserFollowService(
                 followedAt = followedAt,
             )
         }
-        return PageImpl(enriched, pageable, res.totalElements)
     }
 
-    fun getFansList(userId: Long, pageable: Pageable): PageImpl<MaaUserInfo> {
-        val res = userRepository.fans(userId, pageable)
-        val users = res.content
+    fun getFansList(userId: Long, request: PageRequest): Page<MaaUserInfo> {
+        val users = userRepository.fans(userId, request)
         val fanIds = users.map { it.userId }
         val fanUpdatedAtMap = userRepository.getFansUpdatedAtMap(fanIds, userId)
         val specialFollowIds = userRepository.getSpecialFollowedTargetIds(userId, fanIds)
         val iFollowBackIds = userRepository.getFollowedTargetIds(userId, fanIds)
-        val enriched = users.map { user ->
+        return users.mapItems { user ->
             val info = user.toMaaUserInfo()
             val relation = if (user.userId in iFollowBackIds) RelationType.MUTUAL else RelationType.FOLLOWED_BY
             val followedAt = fanUpdatedAtMap[user.userId]?.atZone(ZoneId.systemDefault())?.toInstant()
@@ -67,7 +64,6 @@ class UserFollowService(
                 followedAt = followedAt,
             )
         }
-        return PageImpl(enriched, pageable, res.totalElements)
     }
 
     fun setSpecialFollow(userId: Long, followUserId: Long, status: Boolean) {

@@ -3,13 +3,13 @@ package plus.maa.backend.controller
 import io.swagger.v3.oas.annotations.Operation
 import io.swagger.v3.oas.annotations.responses.ApiResponse
 import io.swagger.v3.oas.annotations.tags.Tag
-import org.springframework.data.domain.PageRequest
 import org.springframework.web.bind.annotation.GetMapping
 import org.springframework.web.bind.annotation.PathVariable
 import org.springframework.web.bind.annotation.PostMapping
 import org.springframework.web.bind.annotation.RequestMapping
 import org.springframework.web.bind.annotation.RequestParam
 import org.springframework.web.bind.annotation.RestController
+import plus.maa.backend.common.PageRequest
 import plus.maa.backend.common.controller.PagedDTO
 import plus.maa.backend.common.controller.toDto
 import plus.maa.backend.config.doc.RequireJwt
@@ -64,8 +64,8 @@ class UserFollowController(
     @RequireJwt
     @GetMapping("/followingList")
     fun getFollowingList(@RequestParam page: Int = 1, @RequestParam size: Int = 10): MaaResult<PagedDTO<MaaUserInfo>> {
-        val realPageable = PageRequest.of((page - 1).coerceAtLeast(0), size)
-        return success(userFollowService.getFollowingList(helper.userId, realPageable).toDto())
+        val request = PageRequest(page.coerceAtLeast(1) - 1, size)
+        return success(userFollowService.getFollowingList(helper.userId, request).toDto())
     }
 
     @Operation(summary = "获取粉丝列表")
@@ -73,7 +73,7 @@ class UserFollowController(
     @RequireJwt
     @GetMapping("/fansList")
     fun getFansList(@RequestParam page: Int = 1, @RequestParam size: Int = 10): MaaResult<PagedDTO<MaaUserInfo>> {
-        val realPageable = PageRequest.of((page - 1).coerceAtLeast(0), size)
-        return success(userFollowService.getFansList(helper.userId, realPageable).toDto())
+        val request = PageRequest(page.coerceAtLeast(1) - 1, size)
+        return success(userFollowService.getFansList(helper.userId, request).toDto())
     }
 }

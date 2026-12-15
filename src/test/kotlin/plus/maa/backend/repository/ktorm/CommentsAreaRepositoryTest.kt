@@ -8,7 +8,7 @@ import org.junit.jupiter.api.Assertions.assertThrows
 import org.junit.jupiter.api.Assertions.assertTrue
 import org.junit.jupiter.api.Test
 import org.postgresql.util.PSQLException
-import org.springframework.data.domain.PageRequest
+import plus.maa.backend.common.PageRequest
 import plus.maa.backend.repository.TestDbSupport
 import plus.maa.backend.repository.entity.CommentsAreaEntity
 import java.time.LocalDateTime
@@ -357,10 +357,10 @@ class CommentsAreaRepositoryTest : TestDbSupport() {
             10L,
             delete = false,
             exists = true,
-            pageable = PageRequest.of(0, 10),
+            request = PageRequest(0, 10),
         )
-        assertEquals(1L, page.totalElements)
-        assertEquals(setOf(sub1.id), page.content.map { it.id }.toSet())
+        assertEquals(1L, page.total)
+        assertEquals(setOf(sub1.id), page.items.map { it.id }.toSet())
     }
 
     @Test
@@ -388,19 +388,19 @@ class CommentsAreaRepositoryTest : TestDbSupport() {
             10L,
             delete = false,
             exists = false,
-            pageable = PageRequest.of(0, 10),
+            request = PageRequest(0, 10),
         )
-        assertEquals(1L, page.totalElements)
-        assertEquals(setOf(main1.id), page.content.map { it.id }.toSet())
+        assertEquals(1L, page.total)
+        assertEquals(setOf(main1.id), page.items.map { it.id }.toSet())
 
         val deletedPage = repository.findByCopilotIdAndDeleteAndMainCommentIdExists(
             10L,
             delete = true,
             exists = false,
-            pageable = PageRequest.of(0, 10),
+            request = PageRequest(0, 10),
         )
-        assertEquals(1L, deletedPage.totalElements)
-        assertEquals(setOf(main2.id), deletedPage.content.map { it.id }.toSet())
+        assertEquals(1L, deletedPage.total)
+        assertEquals(setOf(main2.id), deletedPage.items.map { it.id }.toSet())
     }
 
     @Test
@@ -427,38 +427,38 @@ class CommentsAreaRepositoryTest : TestDbSupport() {
             10L,
             false,
             false,
-            PageRequest.of(0, 2),
+            PageRequest(0, 2),
         )
-        assertEquals(3L, page0.totalElements)
-        assertEquals(2, page0.content.size)
-        assertEquals(setOf(m1.id, m2.id), page0.content.map { it.id }.toSet())
+        assertEquals(3L, page0.total)
+        assertEquals(2, page0.items.size)
+        assertEquals(setOf(m1.id, m2.id), page0.items.map { it.id }.toSet())
 
         val page1 = repository.findByCopilotIdAndDeleteAndMainCommentIdExists(
             10L,
             false,
             false,
-            PageRequest.of(1, 2),
+            PageRequest(1, 2),
         )
-        assertEquals(3L, page1.totalElements)
-        assertEquals(setOf(m3.id), page1.content.map { it.id }.toSet())
+        assertEquals(3L, page1.total)
+        assertEquals(setOf(m3.id), page1.items.map { it.id }.toSet())
 
         val page2 = repository.findByCopilotIdAndDeleteAndMainCommentIdExists(
             10L,
             false,
             false,
-            PageRequest.of(2, 2),
+            PageRequest(2, 2),
         )
-        assertEquals(0, page2.content.size)
-        assertEquals(3L, page2.totalElements)
+        assertEquals(0, page2.items.size)
+        assertEquals(3L, page2.total)
 
         val none = repository.findByCopilotIdAndDeleteAndMainCommentIdExists(
             999L,
             false,
             false,
-            PageRequest.of(0, 2),
+            PageRequest(0, 2),
         )
-        assertEquals(0, none.content.size)
-        assertEquals(0L, none.totalElements)
+        assertEquals(0, none.items.size)
+        assertEquals(0L, none.total)
     }
 
     @Test

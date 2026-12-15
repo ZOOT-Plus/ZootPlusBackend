@@ -1,8 +1,9 @@
 package plus.maa.backend.service
 
-import org.springframework.data.domain.PageRequest
 import org.springframework.stereotype.Service
+import plus.maa.backend.common.PageRequest
 import plus.maa.backend.common.controller.PagedDTO
+import plus.maa.backend.common.controller.toDto
 import plus.maa.backend.controller.response.message.SiteMessageInfo
 import plus.maa.backend.controller.response.message.UnreadMessageCountInfo
 import plus.maa.backend.repository.entity.SiteMessageEntity
@@ -31,16 +32,8 @@ class SiteMessageService(
     }
 
     fun list(userId: Long, page: Int, size: Int, unreadOnly: Boolean): PagedDTO<SiteMessageInfo> {
-        val realPage = page.coerceAtLeast(1)
-        val realSize = size.coerceAtLeast(1)
-        val pageable = PageRequest.of(realPage - 1, realSize)
-        val messages = siteMessageRepository.findByReceiverId(userId, unreadOnly, pageable)
-        return PagedDTO(
-            hasNext = messages.hasNext(),
-            page = messages.pageable.pageNumber + 1,
-            total = messages.totalElements,
-            data = messages.content.map(::toInfo),
-        )
+        val request = PageRequest(page.coerceAtLeast(1) - 1, size.coerceAtLeast(1))
+        return siteMessageRepository.findByReceiverId(userId, unreadOnly, request).mapItems(::toInfo).toDto()
     }
 
     fun unreadCount(userId: Long): UnreadMessageCountInfo {

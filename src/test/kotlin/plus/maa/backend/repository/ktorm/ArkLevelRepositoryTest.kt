@@ -6,7 +6,7 @@ import org.junit.jupiter.api.Assertions.assertNotNull
 import org.junit.jupiter.api.Assertions.assertNull
 import org.junit.jupiter.api.Assertions.assertTrue
 import org.junit.jupiter.api.Test
-import org.springframework.data.domain.PageRequest
+import plus.maa.backend.common.PageRequest
 import plus.maa.backend.repository.TestDbSupport
 import plus.maa.backend.repository.entity.ArkLevelEntity
 import java.time.LocalDateTime
@@ -350,15 +350,15 @@ class ArkLevelRepositoryTest : TestDbSupport() {
         repository.insertEntity(newLevel(levelId = "main-1", catOne = "主线"))
         repository.insertEntity(newLevel(levelId = "null-cat", catOne = null))
 
-        val page0 = repository.findAllByCatOne("活动", PageRequest.of(0, 2))
-        assertEquals(2, page0.content.size)
-        assertEquals(3L, page0.totalElements, "total 应为命中 cat_one 的总行数（不含 NULL 行）")
-        assertEquals(0, page0.number)
+        val page0 = repository.findAllByCatOne("活动", PageRequest(0, 2))
+        assertEquals(2, page0.items.size)
+        assertEquals(3L, page0.total, "total 应为命中 cat_one 的总行数（不含 NULL 行）")
+        assertEquals(0, page0.request.index)
         assertEquals(2, page0.totalPages)
 
-        val page1 = repository.findAllByCatOne("活动", PageRequest.of(1, 2))
-        assertEquals(1, page1.content.size)
-        assertEquals(3L, page1.totalElements)
+        val page1 = repository.findAllByCatOne("活动", PageRequest(1, 2))
+        assertEquals(1, page1.items.size)
+        assertEquals(3L, page1.total)
     }
 
     @Test
@@ -366,27 +366,27 @@ class ArkLevelRepositoryTest : TestDbSupport() {
         repository.insertEntity(newLevel(levelId = "null-cat", catOne = null))
         repository.insertEntity(newLevel(levelId = "main-1", catOne = "主线"))
 
-        val page = repository.findAllByCatOne("活动", PageRequest.of(0, 2))
-        assertTrue(page.content.isEmpty())
-        assertEquals(0L, page.totalElements)
+        val page = repository.findAllByCatOne("活动", PageRequest(0, 2))
+        assertTrue(page.items.isEmpty())
+        assertEquals(0L, page.total)
     }
 
     @Test
     fun findAllByCatOneOffsetBeyondReturnsEmpty() {
         repeat(3) { repository.insertEntity(newLevel(levelId = "act-$it", catOne = "活动")) }
 
-        val page = repository.findAllByCatOne("活动", PageRequest.of(5, 2))
-        assertTrue(page.content.isEmpty())
-        assertEquals(3L, page.totalElements, "越界页 content 为空但 total 不变")
+        val page = repository.findAllByCatOne("活动", PageRequest(5, 2))
+        assertTrue(page.items.isEmpty())
+        assertEquals(3L, page.total, "越界页 items 为空但 total 不变")
     }
 
     @Test
     fun findAllByCatOnePageSizeCoversAll() {
         repeat(3) { repository.insertEntity(newLevel(levelId = "act-$it", catOne = "活动")) }
 
-        val page = repository.findAllByCatOne("活动", PageRequest.of(0, 10))
-        assertEquals(3, page.content.size)
-        assertEquals(3L, page.totalElements)
+        val page = repository.findAllByCatOne("活动", PageRequest(0, 10))
+        assertEquals(3, page.items.size)
+        assertEquals(3L, page.total)
         assertEquals(1, page.totalPages)
     }
 

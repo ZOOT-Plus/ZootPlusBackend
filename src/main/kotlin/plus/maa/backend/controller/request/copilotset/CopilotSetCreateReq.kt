@@ -5,7 +5,6 @@ import jakarta.validation.constraints.NotBlank
 import jakarta.validation.constraints.NotNull
 import jakarta.validation.constraints.Size
 import kotlinx.serialization.Serializable
-import plus.maa.backend.common.model.CopilotSetType
 import plus.maa.backend.service.model.CopilotSetStatus
 
 @Schema(title = "作业集创建请求")
@@ -22,8 +21,8 @@ data class CopilotSetCreateReq(
         max = 1000,
         message = "作业集作业列表最大只能为1000",
     )
-    override val copilotIds: MutableList<Long>,
+    val copilotIds: MutableList<Long>,
     @field:Schema(title = "作业集公开状态", enumAsRef = true)
     @field:NotNull(message = "作业集公开状态不能为null")
     val status: CopilotSetStatus,
-) : CopilotSetType
+)

@@ -91,7 +91,6 @@ dependencies {
     implementation("org.springframework.boot:spring-boot-starter-security")
     implementation("org.springframework.boot:spring-boot-starter-data-redis")
     implementation("org.springframework.boot:spring-boot-starter-validation")
-    implementation("org.springframework.boot:spring-boot-starter-cache")
 
     implementation("org.springdoc:springdoc-openapi-starter-webmvc-scalar:3.2.1")
     implementation("com.github.therapi:therapi-runtime-javadoc:0.15.0")

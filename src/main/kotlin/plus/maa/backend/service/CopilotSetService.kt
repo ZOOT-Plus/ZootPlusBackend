@@ -1,6 +1,5 @@
 package plus.maa.backend.service
 
-import cn.hutool.core.lang.Assert
 import io.github.oshai.kotlinlogging.KotlinLogging
 import org.springframework.stereotype.Service
 import plus.maa.backend.common.Constants.COPILOT_SET_VIEW_KEY
@@ -13,6 +12,7 @@ import plus.maa.backend.controller.request.copilotset.CopilotSetCreateReq
 import plus.maa.backend.controller.request.copilotset.CopilotSetModCopilotsReq
 import plus.maa.backend.controller.request.copilotset.CopilotSetQuery
 import plus.maa.backend.controller.request.copilotset.CopilotSetUpdateReq
+import plus.maa.backend.controller.response.MaaResultException
 import plus.maa.backend.controller.response.copilotset.CopilotSetListRes
 import plus.maa.backend.controller.response.copilotset.CopilotSetRes
 import plus.maa.backend.repository.RedisCache
@@ -51,28 +51,26 @@ class CopilotSetService(
         return entity.id
     }
 
+    private fun ownedSet(id: Long, userId: Long, action: String = "修改"): CopilotSetEntity {
+        val set = requireNotNull(copilotSetRepository.findById(id)) { "作业集不存在" }
+        if (set.creatorId != userId) throw MaaResultException(400, "您不是该作业集的创建者，无权${action}该作业集")
+        return set
+    }
+
     fun addCopilotIds(req: CopilotSetModCopilotsReq, userId: Long) {
-        val copilotSet = copilotSetRepository.findByIdAsOptional(req.id).orElseThrow { IllegalArgumentException("作业集不存在") }
-        Assert.state(copilotSet.creatorId == userId, "您不是该作业集的创建者，无权修改该作业集")
-        val currentIds = LinkedHashSet(copilotSet.copilotIds)
-        currentIds.addAll(req.copilotIds)
-        copilotSet.setCopilotIdsWithCheck(currentIds)
+        val copilotSet = ownedSet(req.id, userId)
+        copilotSet.setCopilotIdsWithCheck(copilotSet.copilotIds + req.copilotIds)
         copilotSetRepository.updateEntity(copilotSet)
     }
 
     fun removeCopilotIds(req: CopilotSetModCopilotsReq, userId: Long) {
-        val copilotSet = copilotSetRepository.findByIdAsOptional(req.id).orElseThrow { IllegalArgumentException("作业集不存在") }
-        Assert.state(copilotSet.creatorId == userId, "您不是该作业集的创建者，无权修改该作业集")
-        val removeIds: Set<Long> = HashSet(req.copilotIds)
-        val currentIds = LinkedHashSet(copilotSet.copilotIds)
-        currentIds.removeAll(removeIds)
-        copilotSet.setCopilotIdsWithCheck(currentIds)
+        val copilotSet = ownedSet(req.id, userId)
+        copilotSet.setCopilotIdsWithCheck(copilotSet.copilotIds - req.copilotIds.toSet())
         copilotSetRepository.updateEntity(copilotSet)
     }
 
     fun update(req: CopilotSetUpdateReq, userId: Long) {
-        val copilotSet = copilotSetRepository.findByIdAsOptional(req.id).orElseThrow { IllegalArgumentException("作业集不存在") }
-        Assert.state(copilotSet.creatorId == userId, "您不是该作业集的创建者，无权修改该作业集")
+        val copilotSet = ownedSet(req.id, userId)
         if (!req.name.isNullOrBlank()) {
             copilotSet.name = req.name
         }
@@ -92,8 +90,7 @@ class CopilotSetService(
     /** 软删除后不再出现在列表中，仍可按 ID 查看详情。 */
     fun delete(id: Long, userId: Long) {
         log.info { "delete copilot set for id: $id, userId: $userId" }
-        val copilotSet = copilotSetRepository.findByIdAsOptional(id).orElseThrow { IllegalArgumentException("作业集不存在") }
-        Assert.state(copilotSet.creatorId == userId, "您不是该作业集的创建者，无权删除该作业集")
+        val copilotSet = ownedSet(id, userId, "删除")
         copilotSet.delete = true
         copilotSetRepository.updateEntity(copilotSet)
     }

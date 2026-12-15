@@ -2,8 +2,11 @@ package plus.maa.backend.service.jwt
 
 import org.junit.jupiter.api.Test
 import org.junit.jupiter.api.assertThrows
+import org.springframework.security.core.GrantedAuthority
+import org.springframework.security.core.authority.SimpleGrantedAuthority
 import plus.maa.backend.config.external.Jwt
 import plus.maa.backend.config.external.MaaCopilotProperties
+import kotlin.test.assertEquals
 
 class JwtServiceTest {
     private fun createService(): JwtService {
@@ -28,6 +31,17 @@ class JwtServiceTest {
         check(subject == parsedToken.subject)
         check(jwtId == parsedToken.jwtId)
         check(parsedToken.isAuthenticated)
+        assertEquals(emptyList(), parsedToken.authorities)
+    }
+
+    @Test
+    fun authoritiesKeepFirstOccurrenceOrderAndLegacyNullEncoding() {
+        val service = createService()
+        val roles = listOf("USER", "ADMIN", "USER").map(::SimpleGrantedAuthority) + GrantedAuthority { null }
+        val token = service.issueAuthToken("user", null, roles)
+
+        val parsed = service.verifyAndParseAuthToken(token.value)
+        assertEquals(listOf("USER", "ADMIN", "null"), parsed.authorities.map { it.authority })
     }
 
     @Test

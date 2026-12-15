@@ -8,10 +8,9 @@ import org.jdbi.v3.sqlobject.kotlin.BindKotlin
 import org.jdbi.v3.sqlobject.statement.GetGeneratedKeys
 import org.jdbi.v3.sqlobject.statement.SqlBatch
 import org.jdbi.v3.sqlobject.statement.SqlUpdate
-import org.springframework.data.domain.Page
-import org.springframework.data.domain.PageImpl
-import org.springframework.data.domain.Pageable
 import org.springframework.stereotype.Repository
+import plus.maa.backend.common.Page
+import plus.maa.backend.common.PageRequest
 import plus.maa.backend.repository.entity.ArkLevelEntity
 import java.time.LocalDateTime
 
@@ -187,7 +186,7 @@ class ArkLevelRepository(
         }
     }
 
-    fun findAllByCatOne(catOne: String, pageable: Pageable): Page<ArkLevelEntity> {
+    fun findAllByCatOne(catOne: String, request: PageRequest): Page<ArkLevelEntity> {
         val total = jdbi.withHandleUnchecked { handle ->
             handle.createQuery("SELECT COUNT(*) FROM ark_level WHERE cat_one = :catOne")
                 .bind("catOne", catOne)
@@ -197,12 +196,12 @@ class ArkLevelRepository(
         val items = jdbi.withHandleUnchecked { handle ->
             handle.createQuery("SELECT * FROM ark_level WHERE cat_one = :catOne ORDER BY id LIMIT :limit OFFSET :offset")
                 .bind("catOne", catOne)
-                .bind("limit", pageable.pageSize)
-                .bind("offset", pageable.offset)
+                .bind("limit", request.size)
+                .bind("offset", request.offset)
                 .mapTo<ArkLevelEntity>()
                 .list()
         }
-        return PageImpl(items, pageable, total)
+        return Page(items, total, request)
     }
 
     fun saveAll(entities: List<ArkLevelEntity>) {

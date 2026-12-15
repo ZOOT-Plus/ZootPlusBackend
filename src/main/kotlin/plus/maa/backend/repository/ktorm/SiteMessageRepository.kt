@@ -7,10 +7,9 @@ import org.jdbi.v3.sqlobject.kotlin.BindKotlin
 import org.jdbi.v3.sqlobject.statement.GetGeneratedKeys
 import org.jdbi.v3.sqlobject.statement.SqlQuery
 import org.jdbi.v3.sqlobject.statement.SqlUpdate
-import org.springframework.data.domain.Page
-import org.springframework.data.domain.PageImpl
-import org.springframework.data.domain.Pageable
 import org.springframework.stereotype.Repository
+import plus.maa.backend.common.Page
+import plus.maa.backend.common.PageRequest
 import plus.maa.backend.repository.entity.SiteMessageEntity
 import java.time.LocalDateTime
 
@@ -130,7 +129,7 @@ class SiteMessageRepository(
         createdAt: LocalDateTime,
     ): Int = dao.insertCopilotPublishedNotifications(senderId, senderName, copilotId, title, content, createdAt)
 
-    fun findByReceiverId(receiverId: Long, unreadOnly: Boolean, pageable: Pageable): Page<SiteMessageEntity> {
+    fun findByReceiverId(receiverId: Long, unreadOnly: Boolean, request: PageRequest): Page<SiteMessageEntity> {
         val unreadClause = if (unreadOnly) " AND read_at IS NULL" else ""
         return jdbi.withHandle<Page<SiteMessageEntity>, Exception> { handle ->
             val total = handle.createQuery(
@@ -149,11 +148,11 @@ class SiteMessageRepository(
                 """.trimIndent(),
             )
                 .bind("receiverId", receiverId)
-                .bind("limit", pageable.pageSize)
-                .bind("offset", pageable.offset)
+                .bind("limit", request.size)
+                .bind("offset", request.offset)
                 .mapTo(SiteMessageEntity::class.java)
                 .list()
-            PageImpl(data, pageable, total)
+            Page(data, total, request)
         }
     }
 

@@ -9,11 +9,11 @@ import org.junit.jupiter.api.Assertions.assertThrows
 import org.junit.jupiter.api.Assertions.assertTrue
 import org.junit.jupiter.api.Test
 import org.postgresql.util.PSQLException
-import org.springframework.data.domain.PageRequest
 import org.springframework.jdbc.datasource.DataSourceTransactionManager
 import org.springframework.security.crypto.password.PasswordEncoder
 import org.springframework.transaction.support.TransactionTemplate
 import plus.maa.backend.cache.InternalComposeCache
+import plus.maa.backend.common.PageRequest
 import plus.maa.backend.config.external.MaaCopilotProperties
 import plus.maa.backend.repository.TestDbSupport
 import plus.maa.backend.repository.entity.MaaUser
@@ -555,7 +555,7 @@ class UserRepositoryTest : TestDbSupport() {
         repository.follow(a.userId, c.userId)
         repository.setSpecialFollow(a.userId, c.userId, true)
 
-        val followed = repository.follows(a.userId, PageRequest.of(0, 10)).content
+        val followed = repository.follows(a.userId, PageRequest(0, 10)).items
 
         assertEquals(setOf(b.userId, c.userId), followed.map { it.userId }.toSet(), "普通关注与特关都应返回")
         assertEquals(setOf("fb", "fc"), followed.map { it.userName }.toSet())
@@ -565,9 +565,9 @@ class UserRepositoryTest : TestDbSupport() {
     fun follows_emptyWhenNoFollows() {
         val a = addUser("fa-empty", "fa-empty@example.com")
 
-        assertTrue(repository.follows(a.userId, PageRequest.of(0, 10)).content.isEmpty())
-        assertTrue(repository.follows(a.userId, PageRequest.of(0, 10)).totalElements == 0L)
-        assertTrue(repository.follows(999L, PageRequest.of(0, 10)).content.isEmpty())
+        assertTrue(repository.follows(a.userId, PageRequest(0, 10)).items.isEmpty())
+        assertTrue(repository.follows(a.userId, PageRequest(0, 10)).total == 0L)
+        assertTrue(repository.follows(999L, PageRequest(0, 10)).items.isEmpty())
     }
 
     @Test
@@ -579,7 +579,7 @@ class UserRepositoryTest : TestDbSupport() {
         repository.follow(a.userId, c.userId)
         repository.deleteById(b.userId)
 
-        val followed = repository.follows(a.userId, PageRequest.of(0, 10)).content
+        val followed = repository.follows(a.userId, PageRequest(0, 10)).items
 
         assertEquals(listOf(c.userId), followed.map { it.userId })
     }
@@ -592,11 +592,11 @@ class UserRepositoryTest : TestDbSupport() {
         repository.follow(a.userId, b.userId)
         repository.follow(c.userId, b.userId)
 
-        val fans = repository.fans(b.userId, PageRequest.of(0, 10)).content
+        val fans = repository.fans(b.userId, PageRequest(0, 10)).items
 
         assertEquals(setOf(a.userId, c.userId), fans.map { it.userId }.toSet())
-        assertTrue(repository.fans(a.userId, PageRequest.of(0, 10)).content.isEmpty(), "无人关注 a")
-        assertTrue(repository.fans(999L, PageRequest.of(0, 10)).content.isEmpty())
+        assertTrue(repository.fans(a.userId, PageRequest(0, 10)).items.isEmpty(), "无人关注 a")
+        assertTrue(repository.fans(999L, PageRequest(0, 10)).items.isEmpty())
     }
 
     @Test
@@ -607,16 +607,16 @@ class UserRepositoryTest : TestDbSupport() {
         repository.follow(a.userId, b.userId)
         repository.follow(a.userId, c.userId)
 
-        val page = repository.follows(a.userId, PageRequest.of(0, 1))
+        val page = repository.follows(a.userId, PageRequest(0, 1))
 
-        assertEquals(2L, page.totalElements)
-        assertEquals(1, page.content.size)
+        assertEquals(2L, page.total)
+        assertEquals(1, page.items.size)
         assertTrue(
-            page.content.single().userId in setOf(b.userId, c.userId),
-            "页内元素应为 b 或 c 之一，实际=${page.content.map { it.userId }}",
+            page.items.single().userId in setOf(b.userId, c.userId),
+            "页内元素应为 b 或 c 之一，实际=${page.items.map { it.userId }}",
         )
-        assertEquals(1, repository.follows(a.userId, PageRequest.of(1, 1)).content.size)
-        assertTrue(repository.follows(a.userId, PageRequest.of(5, 1)).content.isEmpty())
+        assertEquals(1, repository.follows(a.userId, PageRequest(1, 1)).items.size)
+        assertTrue(repository.follows(a.userId, PageRequest(5, 1)).items.isEmpty())
     }
 
     @Test

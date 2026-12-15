@@ -1,6 +1,5 @@
 package plus.maa.backend.service.level.parser
 
-import org.springframework.util.ObjectUtils
 import plus.maa.backend.repository.entity.ArkLevel
 import plus.maa.backend.repository.entity.gamedata.ArkTilePos
 import plus.maa.backend.repository.entity.gamedata.ArkZone
@@ -49,15 +48,5 @@ class MainlineParser(
         else -> "标准"
     }
 
-    private fun parseZoneName(zone: ArkZone): String {
-        val builder = StringBuilder()
-        if (!ObjectUtils.isEmpty(zone.zoneNameFirst)) {
-            builder.append(zone.zoneNameFirst)
-        }
-        builder.append(" ")
-        if (!ObjectUtils.isEmpty(zone.zoneNameSecond)) {
-            builder.append(zone.zoneNameSecond)
-        }
-        return builder.toString().trim { it <= ' ' }
-    }
+    private fun parseZoneName(zone: ArkZone): String = "${zone.zoneNameFirst.orEmpty()} ${zone.zoneNameSecond.orEmpty()}".trim { it <= ' ' }
 }

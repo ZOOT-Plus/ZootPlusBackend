@@ -5,7 +5,8 @@
 ## 当前进度
 
 - **已完成：依赖清理和出站 HTTP。** 已移除 MapStruct、pinyin4j、jdbi3-spring、Jackson 2 数据绑定、AspectJ 织入和 WebFlux。出站请求共用 JDK `HttpClient`，保留系统代理、30 秒读空闲超时和最多 20 个并发地图下载。
-- **下一步：分页、工具和进程内缓存。** 随后再评估作业备份和共享状态，最后处理错误契约、认证与文档生成。以下方案尚未实施。
+- **已完成：分页、工具和进程内缓存。** 分页使用 Kotlin 类型，关卡缓存直接使用 Caffeine。Spring Data Commons 仍由 Spring Data Redis 引入。
+- **下一步：评估作业备份。** 随后评估共享状态，最后处理错误契约、认证与文档生成。
 
 ### 仍需保留的行为
 
@@ -13,27 +14,14 @@
 - [Spring MVC 挂起端点](https://docs.spring.io/spring-framework/reference/languages/kotlin/coroutines.html)仍需 `kotlinx-coroutines-reactor`。移除前应通过真实 MVC 分派验证 `WebhookController` 和 `SystemController.test`。
 - 删除或转私有后同步失效首页缓存，避免旧内容继续可见。代理式 `@Async` 会让 Kotlin final 属性绕过目标对象，曾使 `RedisCache.expire` 从 60 秒变成 0。若改为异步，先让旧缓存不可读，再用显式 `Executor` 清理。
 - 关卡同步只在整批成功后记录 SHA，失败项下次重试。SHA 只编码一次且不过期。启动回填通过 `setCacheIfAbsent` 抢占 24 小时窗口，返回 true 才表示本次抢占成功。
+- 内部分页从 0 开始。响应里的 `page` 在关注、粉丝和站内信中为从 1 开始的当前页，在评论和作业集中为总页数。
+- 关卡列表和模糊匹配分开缓存，写入 5 分钟后过期，模糊匹配也缓存未命中。v2 快照按 `lite` 分两份，`withSize` 在缓存外投影。每份快照的版本与数据来自同一次查询，写入 1 小时后过期；收到 `ArkLevelsSyncedEvent` 同步失效并预热两份。
 
 ### 待确认
 
 - `level_keyword` 未命中时，`CopilotService.queriesCopilot` 用 `document` 筛选 `stage_name`。未传 `document` 会丢失关卡筛选。需决定返回空页还是按原关卡词查询。
 - 客户端中断下载关卡列表时，是否降低 `AsyncRequestNotUsableException` 的日志级别？
 - 删除或转私有时最多扫描三遍 Redis 键空间。按实际键数测量写请求延迟后再决定是否调整。
-
-## 分页、工具与本地缓存
-
-用 Kotlin `PageRequest(index, size)` 和 `Page<T>(items, total, request)` 替换 Spring Data 分页。内部从 0 开始，校验非负页号和正页长，用 Long 计算 offset，支持总页数、下一页判断及遍历。SQL 保持稳定排序。覆盖空页、满页、末页、越界页及 COUNT 与查询之间数据变化的情况。
-
-不要统一改写响应里的 `page`：关注、粉丝和站内信返回从 1 开始的当前页，评论和作业集返回总页数。保留现有 DTO。只改分页还不能移除由 Spring Data Redis 引入的 Spring Data Commons。
-
-对 `ObjectUtils.isEmpty`、字符串拼接和断言，分别使用 `isNullOrEmpty`、`joinToString`、`require` 或 `check`；权限拒绝用显式业务错误。保留权限串的空值、去重语义。邮件任务只用到 `execute`，注入 JDK `Executor` 并保留专用线程池。`@Length` 可改 Jakarta `@Size`。不要让替换工具方法改变客户端错误码。
-
-**进程内缓存直接使用 Caffeine。** 先核对容器挂载配置是否覆盖仓库默认值。用 `cache.get(key) { … }` 合并同键加载，移除 Spring Cache 的三个注解使用点、`CacheConfig`、`@EnableCaching`、缓存 starter 和相关配置。
-
-| 位置 | 必须保留的语义 |
-| --- | --- |
-| `ArkLevelService` | 关卡列表和模糊匹配分开缓存。当前默认最多 500 项、写入后 300 秒过期。模糊查询未命中也要缓存，用显式空结果而不是返回 null。 |
-| `ArkLevelV2Service` | 仅以 `lite` 区分两份快照，`withSize` 在缓存外投影；同一次查询生成数据和版本。独立 TTL 1 小时，收到 `ArkLevelsSyncedEvent` 同步失效并预热两份，防止旧计算覆盖新结果。 |
 
 ## 作业备份：可以不落地 Git 仓库
 

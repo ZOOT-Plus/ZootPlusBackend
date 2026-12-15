@@ -3,10 +3,9 @@ package plus.maa.backend.service
 import cn.hutool.extra.mail.MailAccount
 import cn.hutool.extra.mail.MailUtil
 import io.github.oshai.kotlinlogging.KotlinLogging
-import jakarta.annotation.Resource
 import org.apache.commons.lang3.RandomStringUtils
+import org.springframework.beans.factory.annotation.Qualifier
 import org.springframework.beans.factory.annotation.Value
-import org.springframework.core.task.AsyncTaskExecutor
 import org.springframework.stereotype.Service
 import plus.maa.backend.common.utils.FreeMarkerUtils
 import plus.maa.backend.config.external.MaaCopilotProperties
@@ -15,6 +14,7 @@ import plus.maa.backend.repository.RedisCache
 import java.time.LocalDateTime
 import java.time.format.DateTimeFormatter
 import java.util.Locale
+import java.util.concurrent.Executor
 import java.util.concurrent.atomic.AtomicInteger
 import kotlin.time.Duration.Companion.seconds
 
@@ -24,8 +24,8 @@ class EmailService(
     @param:Value($$"${debug.email.no-send:false}")
     private val flagNoSend: Boolean = false,
     private val redisCache: RedisCache,
-    @Resource(name = "emailTaskExecutor")
-    private val emailTaskExecutor: AsyncTaskExecutor,
+    @param:Qualifier("emailTaskExecutor")
+    private val emailTaskExecutor: Executor,
 ) {
     private val log = KotlinLogging.logger { }
     private val mails = maaCopilotProperties.mails

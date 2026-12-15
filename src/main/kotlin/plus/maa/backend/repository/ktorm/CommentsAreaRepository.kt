@@ -9,10 +9,9 @@ import org.jdbi.v3.sqlobject.kotlin.BindKotlin
 import org.jdbi.v3.sqlobject.statement.GetGeneratedKeys
 import org.jdbi.v3.sqlobject.statement.SqlQuery
 import org.jdbi.v3.sqlobject.statement.SqlUpdate
-import org.springframework.data.domain.Page
-import org.springframework.data.domain.PageImpl
-import org.springframework.data.domain.Pageable
 import org.springframework.stereotype.Repository
+import plus.maa.backend.common.Page
+import plus.maa.backend.common.PageRequest
 import plus.maa.backend.repository.entity.CommentsAreaEntity
 import java.time.LocalDateTime
 
@@ -119,7 +118,7 @@ class CommentsAreaRepository(
         copilotId: Long,
         delete: Boolean,
         exists: Boolean,
-        pageable: Pageable,
+        request: PageRequest,
     ): Page<CommentsAreaEntity> {
         val predicate = mainCommentPredicate(exists)
         return jdbi.withHandleUnchecked { handle ->
@@ -146,11 +145,11 @@ class CommentsAreaRepository(
             )
                 .bind("copilotId", copilotId)
                 .bind("delete", delete)
-                .bind("limit", pageable.pageSize)
-                .bind("offset", pageable.offset)
+                .bind("limit", request.size)
+                .bind("offset", request.offset)
                 .mapTo<CommentsAreaEntity>()
                 .list()
-            PageImpl(content, pageable, total)
+            Page(content, total, request)
         }
     }
 

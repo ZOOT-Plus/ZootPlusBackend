@@ -1,6 +1,5 @@
 package plus.maa.backend.repository.entity
 
-import org.springframework.util.Assert
 import plus.maa.backend.service.model.CopilotSetStatus
 import java.time.LocalDateTime
 
@@ -19,15 +18,7 @@ data class CopilotSetEntity(
 )
 
 fun CopilotSetEntity.setCopilotIdsWithCheck(ids: Collection<Long>) {
-    val result = when {
-        ids.isEmpty() || ids.size == 1 -> ids
-
-        else -> {
-            val distinctIds = LinkedHashSet(ids)
-            Assert.state(distinctIds.size <= 1000, "作业集总作业数量不能超过1000条")
-            distinctIds
-        }
-    }
-
-    copilotIds = result.toList()
+    val distinctIds = ids.distinct()
+    check(distinctIds.size <= 1000) { "作业集总作业数量不能超过1000条" }
+    copilotIds = distinctIds
 }

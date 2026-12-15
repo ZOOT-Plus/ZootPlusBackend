@@ -1,5 +1,6 @@
 package plus.maa.backend.service.level
 
+import com.github.benmanes.caffeine.cache.Caffeine
 import io.github.oshai.kotlinlogging.KotlinLogging
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
@@ -11,10 +12,9 @@ import kotlinx.coroutines.sync.Semaphore
 import kotlinx.coroutines.sync.withLock
 import kotlinx.coroutines.sync.withPermit
 import kotlinx.coroutines.withContext
-import org.springframework.cache.annotation.Cacheable
 import org.springframework.context.ApplicationEventPublisher
-import org.springframework.data.domain.Pageable
 import org.springframework.stereotype.Service
+import plus.maa.backend.common.PageRequest
 import plus.maa.backend.common.extensions.meetAll
 import plus.maa.backend.common.extensions.traceRun
 import plus.maa.backend.common.utils.converter.ArkLevelEntityConverter
@@ -33,6 +33,7 @@ import plus.maa.backend.repository.ktorm.ArkLevelRepository
 import java.time.Duration
 import java.time.LocalDateTime
 import java.time.ZoneOffset
+import java.util.Optional
 import java.util.concurrent.atomic.AtomicInteger
 import kotlin.time.Duration.Companion.hours
 
@@ -79,18 +80,20 @@ class ArkLevelService(
 
     suspend fun gameData(): ArkGameDataHolder = dataHolder() ?: error("游戏数据快照不可用")
 
-    @get:Cacheable("arkLevelInfos")
+    private fun levelCache() = Caffeine.newBuilder().maximumSize(500).expireAfterWrite(Duration.ofMinutes(5))
+
+    private val levelInfos = levelCache().build<Unit, List<ArkLevelInfo>>()
+    private val fuzzyLevels = levelCache().build<String, Optional<ArkLevel>>()
+
     val arkLevelInfos: List<ArkLevelInfo>
-        get() {
-            val entities = arkLevelRepo.findAll()
-            return entities.map(ArkLevelEntity::toArkLevelInfo)
+        get() = levelInfos.get(Unit) {
+            arkLevelRepo.findAll().map(ArkLevelEntity::toArkLevelInfo)
         }
 
-    @Cacheable("arkLevel")
-    fun findByLevelIdFuzzy(levelId: String): ArkLevel? {
-        val entities = arkLevelRepo.findByLevelIdFuzzy(levelId)
-        return entities.firstOrNull()?.let { arkLevelEntityConverter.convertFromEntity(it) }
-    }
+    fun findByLevelIdFuzzy(levelId: String): ArkLevel? = fuzzyLevels.get(levelId) {
+        val match = arkLevelRepo.findByLevelIdFuzzy(it).firstOrNull()
+        Optional.ofNullable(match?.let(arkLevelEntityConverter::convertFromEntity))
+    }.orElse(null)
 
     fun queryLevelInfosByKeyword(keyword: String): List<ArkLevelInfo> {
         val entities = arkLevelRepo.queryLevelByKeyword(keyword)
@@ -381,13 +384,13 @@ class ArkLevelService(
         batchSize: Int = 1000,
         block: (plus.maa.backend.repository.entity.ArkLevelEntity) -> Unit,
     ) {
-        var pageable = Pageable.ofSize(batchSize)
+        var index = 0
         do {
-            val page = withContext(Dispatchers.IO) { arkLevelRepo.findAllByCatOne(catOne.display, pageable) }
+            val request = PageRequest(index++, batchSize)
+            val page = withContext(Dispatchers.IO) { arkLevelRepo.findAllByCatOne(catOne.display, request) }
             page.forEach(block)
-            withContext(Dispatchers.IO) { arkLevelRepo.saveAll(page.content) }
-            pageable = page.nextPageable()
-        } while (page.hasNext())
+            withContext(Dispatchers.IO) { arkLevelRepo.saveAll(page.items) }
+        } while (page.hasNext)
     }
 
     /** 返回是否执行过同步；只有整批完成才推进 SHA，失败项下次重试。 */

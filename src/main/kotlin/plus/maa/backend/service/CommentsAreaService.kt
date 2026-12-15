@@ -1,8 +1,8 @@
 package plus.maa.backend.service
 
-import org.springframework.data.domain.PageRequest
-import org.springframework.data.domain.Pageable
 import org.springframework.stereotype.Service
+import plus.maa.backend.common.Page
+import plus.maa.backend.common.PageRequest
 import plus.maa.backend.common.extensions.requireNotNull
 import plus.maa.backend.controller.request.comments.CommentsAddDTO
 import plus.maa.backend.controller.request.comments.CommentsQueriesDTO
@@ -92,7 +92,9 @@ class CommentsAreaService(
     fun deleteComments(userId: Long, commentsId: Long) {
         val commentsArea = requireCommentsAreaById(commentsId)
         val copilot = copilotRepository.findByCopilotId(commentsArea.copilotId)
-        require(userId == copilot?.uploaderId || userId == commentsArea.uploaderId) { "您无法删除不属于您的评论" }
+        if (userId != copilot?.uploaderId && userId != commentsArea.uploaderId) {
+            throw MaaResultException(400, "您无法删除不属于您的评论")
+        }
 
         val now = LocalDateTime.now()
         commentsArea.delete = true
@@ -125,34 +127,31 @@ class CommentsAreaService(
     fun topping(userId: Long, commentsToppingDTO: CommentsToppingDTO) {
         val commentsArea = requireCommentsAreaById(commentsToppingDTO.commentId)
         val copilot = copilotRepository.findByCopilotId(commentsArea.copilotId)
-        require(userId == copilot?.uploaderId) { "只有作者才能置顶评论" }
+        if (userId != copilot?.uploaderId) throw MaaResultException(400, "只有作者才能置顶评论")
 
         commentsArea.topping = commentsToppingDTO.topping
         commentsAreaRepository.updateEntity(commentsArea)
     }
 
     fun queriesCommentsArea(request: CommentsQueriesDTO): CommentsAreaInfo {
-        val page = (request.page - 1).coerceAtLeast(0)
-        val limit = if (request.limit > 0) request.limit else 10
-        val pageable: Pageable = PageRequest.of(page, limit)
+        val page = PageRequest(request.page.coerceAtLeast(1) - 1, if (request.limit > 0) request.limit else 10)
 
         val mainCommentsPage = if (request.justSeeId != null) {
-            val comment = commentsAreaRepository.findById(request.justSeeId)
-            if (comment != null && !comment.delete && comment.copilotId == request.copilotId && comment.mainCommentId == null) {
-                org.springframework.data.domain.PageImpl(listOf(comment), pageable, 1)
-            } else {
-                org.springframework.data.domain.PageImpl(emptyList<CommentsAreaEntity>(), pageable, 0)
+            val comment = commentsAreaRepository.findById(request.justSeeId)?.takeIf {
+                !it.delete && it.copilotId == request.copilotId && it.mainCommentId == null
             }
+            val items = listOfNotNull(comment)
+            Page(items, items.size.toLong(), page)
         } else {
             commentsAreaRepository.findByCopilotIdAndDeleteAndMainCommentIdExists(
                 request.copilotId,
                 delete = false,
                 exists = false,
-                pageable = pageable,
+                request = page,
             )
         }
 
-        val mainCommentIds = mainCommentsPage.content.mapNotNull { it.id }
+        val mainCommentIds = mainCommentsPage.mapNotNull { it.id }
         val subCommentsList = if (mainCommentIds.isNotEmpty()) {
             commentsAreaRepository.findByMainCommentId(mainCommentIds).onEach {
                 // 保留已删除回复的位置，不返回原文。
@@ -166,7 +165,7 @@ class CommentsAreaService(
         val userFetcher = { id: Long ->
             userService.findByUserIdOrDefaultInCache(id).toMaaUser()
         }
-        val commentsInfos = mainCommentsPage.content.map { mainComment ->
+        val commentsInfos = mainCommentsPage.map { mainComment ->
             val subCommentsInfos = (subCommentGroups[mainComment.id] ?: emptyList()).map { c ->
                 buildSubCommentsInfo(c, userFetcher(c.uploaderId))
             }
@@ -174,9 +173,9 @@ class CommentsAreaService(
         }
 
         return CommentsAreaInfo(
-            hasNext = mainCommentsPage.hasNext(),
+            hasNext = mainCommentsPage.hasNext,
             page = mainCommentsPage.totalPages,
-            total = mainCommentsPage.totalElements,
+            total = mainCommentsPage.total,
             data = commentsInfos,
         )
     }
@@ -208,7 +207,7 @@ class CommentsAreaService(
 
     fun notificationStatus(userId: Long, id: Long, status: Boolean) {
         val commentsArea = requireCommentsAreaById(id)
-        require(userId == commentsArea.uploaderId) { "您没有权限修改" }
+        if (userId != commentsArea.uploaderId) throw MaaResultException(400, "您没有权限修改")
         commentsArea.notification = status
         commentsAreaRepository.updateEntity(commentsArea)
     }

@@ -1,16 +1,15 @@
 package plus.maa.backend.service.level
 
-import org.springframework.cache.CacheManager
-import org.springframework.cache.annotation.Cacheable
+import com.github.benmanes.caffeine.cache.Caffeine
 import org.springframework.context.event.EventListener
 import org.springframework.stereotype.Service
-import plus.maa.backend.config.CacheConfig
 import plus.maa.backend.controller.response.copilot.ArkLevelInfoV2
 import plus.maa.backend.controller.response.copilot.LevelPayload
 import plus.maa.backend.repository.entity.ArkLevelEntity
 import plus.maa.backend.repository.ktorm.ArkLevelRepository
 import java.nio.charset.StandardCharsets
 import java.security.MessageDigest
+import java.time.Duration
 import java.time.LocalDateTime
 
 internal const val LITE_WINDOW_MONTHS = 3
@@ -20,30 +19,27 @@ internal const val LITE_WINDOW_MONTHS = 3
  * 仅按 lite 区分快照；withSize 在缓存外投影，避免不同尺寸的缓存独立过期、版本不一致。
  */
 @Service
-class ArkLevelV2Service(
-    private val arkLevelRepo: ArkLevelRepository,
-    private val cacheManager: CacheManager,
-) {
-    @Cacheable(CacheConfig.ARK_LEVEL_SNAPSHOTS_V2)
-    fun snapshot(lite: Boolean): LevelSnapshot = computeSnapshot(lite)
+class ArkLevelV2Service(private val arkLevelRepo: ArkLevelRepository) {
+    @Volatile
+    private var snapshots = newSnapshotCache()
 
-    private fun computeSnapshot(lite: Boolean): LevelSnapshot {
+    private fun newSnapshotCache() = Caffeine.newBuilder().expireAfterWrite(Duration.ofHours(1)).build<Boolean, LevelSnapshot>()
+
+    fun snapshot(lite: Boolean): LevelSnapshot = snapshots.get(lite) {
         val rows = if (lite) {
             arkLevelRepo.findAllUpdatedSince(liteWindowStart())
         } else {
             arkLevelRepo.findAllOrdered()
         }
-        return LevelSnapshot(version = digest(rows), rows = rows)
+        LevelSnapshot(version = digest(rows), rows = rows)
     }
 
-    /** 类内调用 snapshot 会绕过 @Cacheable 代理，预热须直接写入相同的 Boolean 键。 */
     @EventListener
     fun onArkLevelsChanged(event: ArkLevelsSyncedEvent) {
-        val cache = cacheManager.getCache(CacheConfig.ARK_LEVEL_SNAPSHOTS_V2)
-            ?: error("快照缓存 ${CacheConfig.ARK_LEVEL_SNAPSHOTS_V2} 未注册，注册逻辑见 CacheConfig")
-        cache.clear()
-        cache.put(false, computeSnapshot(lite = false))
-        cache.put(true, computeSnapshot(lite = true))
+        // 切换缓存实例，仍在计算的旧快照只能写回旧实例。
+        snapshots = newSnapshotCache()
+        snapshot(lite = false)
+        snapshot(lite = true)
     }
 
     companion object {

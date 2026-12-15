@@ -3,7 +3,6 @@ package plus.maa.backend.service.jwt
 import org.springframework.security.core.Authentication
 import org.springframework.security.core.GrantedAuthority
 import org.springframework.security.core.authority.SimpleGrantedAuthority
-import org.springframework.util.StringUtils
 import java.time.Instant
 
 class JwtAuthToken : JwtToken, Authentication {
@@ -25,14 +24,12 @@ class JwtAuthToken : JwtToken, Authentication {
 
     override fun getAuthorities(): Collection<GrantedAuthority> {
         val authorityStrings = jwt.payloads.getStr(CLAIM_AUTHORITIES)
-        return StringUtils.commaDelimitedListToSet(authorityStrings)
-            .map { role: String -> SimpleGrantedAuthority(role) }
+        if (authorityStrings.isNullOrEmpty()) return emptyList()
+        return authorityStrings.split(',').distinct().map(::SimpleGrantedAuthority)
     }
 
     fun setAuthorities(authorities: Collection<GrantedAuthority>) {
-        val authorityStrings = authorities.stream().map { obj: GrantedAuthority -> obj.authority }.toList()
-        val encodedAuthorities = StringUtils.collectionToCommaDelimitedString(authorityStrings)
-        jwt.setPayload(CLAIM_AUTHORITIES, encodedAuthorities)
+        jwt.setPayload(CLAIM_AUTHORITIES, authorities.joinToString(",") { it.authority.toString() })
     }
 
     override fun getCredentials(): Any = jwtId!!

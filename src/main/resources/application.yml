@@ -14,12 +14,6 @@ spring:
       max-request-size: 500KB
   freemarker:
     check-template-location: false
-  cache:
-    # 新增 @Cacheable 必须在此登记；arkLevelSnapshotsV2 由 CacheConfig 单独注册以使用独立 TTL。
-    cache-names: arkLevel, arkLevelInfos, copilotPage
-    type: caffeine
-    caffeine:
-      spec: maximumSize=500,expireAfterWrite=300s
 server:
   port: 8848
   tomcat:

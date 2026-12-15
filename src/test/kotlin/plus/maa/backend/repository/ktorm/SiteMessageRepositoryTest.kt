@@ -6,7 +6,7 @@ import org.junit.jupiter.api.Assertions.assertNotNull
 import org.junit.jupiter.api.Assertions.assertNull
 import org.junit.jupiter.api.Assertions.assertTrue
 import org.junit.jupiter.api.Test
-import org.springframework.data.domain.PageRequest
+import plus.maa.backend.common.PageRequest
 import plus.maa.backend.repository.TestDbSupport
 import plus.maa.backend.repository.entity.SiteMessageEntity
 import plus.maa.backend.service.model.SiteMessageType
@@ -250,15 +250,15 @@ class SiteMessageRepositoryTest : TestDbSupport() {
         val id4 = insertMessage(receiverId = 100L, title = "m4", createdAt = t3)
         insertMessage(receiverId = 200L, title = "other", createdAt = t3)
 
-        val page = repository.findByReceiverId(100L, unreadOnly = false, pageable = PageRequest.of(0, 10))
+        val page = repository.findByReceiverId(100L, unreadOnly = false, request = PageRequest(0, 10))
 
-        assertEquals(4, page.totalElements)
+        assertEquals(4, page.total)
         assertEquals(
             listOf(id4, id2, id3, id1),
-            page.content.map { it.id },
+            page.items.map { it.id },
             "排序应为 created_at DESC，同 created_at 时 id DESC（id 大者在前）",
         )
-        assertTrue(page.content.none { it.receiverId == 200L })
+        assertTrue(page.items.none { it.receiverId == 200L })
     }
 
     @Test
@@ -267,13 +267,13 @@ class SiteMessageRepositoryTest : TestDbSupport() {
         insertMessage(receiverId = 100L, title = "unread-2")
         insertMessage(receiverId = 100L, title = "read", readAt = LocalDateTime.of(2025, 1, 2, 8, 0, 0))
 
-        val unread = repository.findByReceiverId(100L, unreadOnly = true, pageable = PageRequest.of(0, 10))
-        val all = repository.findByReceiverId(100L, unreadOnly = false, pageable = PageRequest.of(0, 10))
+        val unread = repository.findByReceiverId(100L, unreadOnly = true, request = PageRequest(0, 10))
+        val all = repository.findByReceiverId(100L, unreadOnly = false, request = PageRequest(0, 10))
 
-        assertEquals(2, unread.totalElements)
-        assertEquals(3, all.totalElements)
-        assertTrue(unread.content.all { it.readAt == null })
-        assertEquals(1, all.content.count { it.readAt != null })
+        assertEquals(2, unread.total)
+        assertEquals(3, all.total)
+        assertTrue(unread.items.all { it.readAt == null })
+        assertEquals(1, all.items.count { it.readAt != null })
     }
 
     @Test
@@ -281,22 +281,22 @@ class SiteMessageRepositoryTest : TestDbSupport() {
         repeat(4) { insertMessage(receiverId = 100L, title = "m$it", createdAt = LocalDateTime.of(2025, 1, 1, 10, 0, 0, it * 1_000_000)) }
         val ids = allMessages().sortedByDescending { it.id }.map { it.id }
 
-        val page0 = repository.findByReceiverId(100L, unreadOnly = false, pageable = PageRequest.of(0, 2))
-        val page1 = repository.findByReceiverId(100L, unreadOnly = false, pageable = PageRequest.of(1, 2))
-        val pageBeyond = repository.findByReceiverId(100L, unreadOnly = false, pageable = PageRequest.of(2, 2))
+        val page0 = repository.findByReceiverId(100L, unreadOnly = false, request = PageRequest(0, 2))
+        val page1 = repository.findByReceiverId(100L, unreadOnly = false, request = PageRequest(1, 2))
+        val pageBeyond = repository.findByReceiverId(100L, unreadOnly = false, request = PageRequest(2, 2))
 
-        assertEquals(4, page0.totalElements)
-        assertEquals(ids.subList(0, 2), page0.content.map { it.id })
-        assertEquals(ids.subList(2, 4), page1.content.map { it.id })
-        assertTrue(pageBeyond.content.isEmpty(), "越界页内容应为空")
-        assertEquals(4, pageBeyond.totalElements, "越界页 total 仍为全量")
+        assertEquals(4, page0.total)
+        assertEquals(ids.subList(0, 2), page0.items.map { it.id })
+        assertEquals(ids.subList(2, 4), page1.items.map { it.id })
+        assertTrue(pageBeyond.items.isEmpty(), "越界页内容应为空")
+        assertEquals(4, pageBeyond.total, "越界页 total 仍为全量")
     }
 
     @Test
     fun findByReceiverId_emptyResult_returnsEmptyPage() {
-        val page = repository.findByReceiverId(999L, unreadOnly = false, pageable = PageRequest.of(0, 10))
-        assertTrue(page.content.isEmpty())
-        assertEquals(0, page.totalElements)
+        val page = repository.findByReceiverId(999L, unreadOnly = false, request = PageRequest(0, 10))
+        assertTrue(page.items.isEmpty())
+        assertEquals(0, page.total)
     }
 
     @Test
@@ -305,8 +305,8 @@ class SiteMessageRepositoryTest : TestDbSupport() {
         val id1 = insertMessage(receiverId = 100L, title = "first", createdAt = t)
         val id2 = insertMessage(receiverId = 100L, title = "second", createdAt = t)
 
-        val page = repository.findByReceiverId(100L, unreadOnly = false, pageable = PageRequest.of(0, 10))
-        assertEquals(listOf(id2, id1), page.content.map { it.id })
+        val page = repository.findByReceiverId(100L, unreadOnly = false, request = PageRequest(0, 10))
+        assertEquals(listOf(id2, id1), page.items.map { it.id })
     }
 
     @Test

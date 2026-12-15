@@ -1,21 +1,27 @@
 package plus.maa.backend.service.level
 
+import com.github.benmanes.caffeine.cache.Cache
+import io.mockk.every
+import io.mockk.mockk
 import org.junit.jupiter.api.Assertions.assertEquals
 import org.junit.jupiter.api.Assertions.assertNotEquals
 import org.junit.jupiter.api.Assertions.assertNull
+import org.junit.jupiter.api.Assertions.assertSame
+import org.junit.jupiter.api.Assertions.assertTrue
 import org.junit.jupiter.api.Test
-import org.springframework.cache.caffeine.CaffeineCacheManager
-import plus.maa.backend.config.CacheConfig
+import org.springframework.test.util.ReflectionTestUtils
 import plus.maa.backend.repository.TestDbSupport
 import plus.maa.backend.repository.entity.ArkLevelEntity
 import plus.maa.backend.repository.ktorm.ArkLevelRepository
+import java.time.Duration
 import java.time.LocalDateTime
+import java.util.concurrent.CompletableFuture
+import java.util.concurrent.CountDownLatch
+import java.util.concurrent.TimeUnit.SECONDS
 
-/** 直接构造服务不经过 @Cacheable 代理，缓存断言只覆盖事件预热。 */
 class ArkLevelV2ServiceTest : TestDbSupport() {
     private val repository = ArkLevelRepository(jdbi)
-    private val cacheManager = CaffeineCacheManager(CacheConfig.ARK_LEVEL_SNAPSHOTS_V2)
-    private val service = ArkLevelV2Service(repository, cacheManager)
+    private val service = ArkLevelV2Service(repository)
 
     private fun insert(
         levelId: String? = "activities/act1dp/level_act1dp_01",
@@ -37,7 +43,7 @@ class ArkLevelV2ServiceTest : TestDbSupport() {
         ),
     )
 
-    private fun versionOf(lite: Boolean = false) = service.snapshot(lite = lite).version
+    private fun versionOf(lite: Boolean = false) = ArkLevelV2Service(repository).snapshot(lite).version
 
     @Test
     fun withSizeIsAProjectionOfTheSharedSnapshot() {
@@ -171,23 +177,52 @@ class ArkLevelV2ServiceTest : TestDbSupport() {
     }
 
     @Test
+    fun snapshotsExpireHourlyEvenWithoutSyncEvents() {
+        val cache = ReflectionTestUtils.getField(service, "snapshots") as Cache<*, *>
+        assertEquals(Duration.ofHours(1), cache.policy().expireAfterWrite().orElseThrow().expiresAfter)
+    }
+
+    @Test
     fun syncEventEvictsStaleSnapshotAndRewarmsBothVariants() {
         insert(levelId = "act-1", stageId = "act_1")
         val staleFull = service.snapshot(lite = false)
 
-        val cache = cacheManager.getCache(CacheConfig.ARK_LEVEL_SNAPSHOTS_V2)!!
-        cache.put(false, staleFull)
+        service.snapshot(lite = true)
         insert(levelId = "act-2", stageId = "act_2")
+        assertSame(staleFull, service.snapshot(lite = false))
 
         service.onArkLevelsChanged(ArkLevelsSyncedEvent)
+        insert(levelId = "act-3", stageId = "act_3")
 
-        val warmedFull = cache.get(false, LevelSnapshot::class.java)!!
-        val warmedLite = cache.get(true, LevelSnapshot::class.java)!!
+        val warmedFull = service.snapshot(lite = false)
+        val warmedLite = service.snapshot(lite = true)
         assertEquals(2, warmedFull.rows.size, "full 快照须按当前库重算")
         assertEquals(2, warmedLite.rows.size, "lite 快照同须重算（两行 updated_at 均在窗口内）")
         assertNotEquals(staleFull.version, warmedFull.version)
-        assertEquals(service.snapshot(lite = false).version, warmedFull.version, "预热值须与直接重算一致")
-        assertEquals(service.snapshot(lite = true).version, warmedLite.version)
+        assertEquals(warmedFull.version, warmedLite.version)
+    }
+
+    @Test
+    fun inFlightLoadCannotOverwriteWarmedSnapshot() {
+        val started = CountDownLatch(1)
+        val release = CountDownLatch(1)
+        val repo = mockk<ArkLevelRepository>()
+        every { repo.findAllOrdered() } answers {
+            started.countDown()
+            check(release.await(5, SECONDS))
+            emptyList()
+        } andThen listOf(ArkLevelEntity(name = "new"))
+        every { repo.findAllUpdatedSince(any()) } returns emptyList()
+        val levels = ArkLevelV2Service(repo)
+        val old = CompletableFuture.supplyAsync { levels.snapshot(lite = false) }
+        try {
+            assertTrue(started.await(5, SECONDS))
+            levels.onArkLevelsChanged(ArkLevelsSyncedEvent)
+        } finally {
+            release.countDown()
+        }
+        assertTrue(old.get(5, SECONDS).rows.isEmpty())
+        assertEquals("new", levels.snapshot(lite = false).rows.single().name)
     }
 
     @Test
