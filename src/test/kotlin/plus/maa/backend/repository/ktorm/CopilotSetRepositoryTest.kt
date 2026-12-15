@@ -4,6 +4,7 @@ import io.mockk.every
 import io.mockk.mockk
 import org.junit.jupiter.api.Assertions.assertEquals
 import org.junit.jupiter.api.Assertions.assertFalse
+import org.junit.jupiter.api.Assertions.assertNull
 import org.junit.jupiter.api.Assertions.assertTrue
 import org.junit.jupiter.api.Test
 import plus.maa.backend.common.Constants.ME
@@ -33,7 +34,7 @@ class CopilotSetRepositoryTest : TestDbSupport() {
     fun savePreservesExplicitIdsAndUpdatesJsonbInOrder() {
         val explicit = collection.copy(id = 42, status = CopilotSetStatus.PRIVATE, views = 3, hotScore = 1.5)
         repository.save(explicit)
-        assertEquals(explicit, repository.findByIdAsOptional(42L).orElseThrow())
+        assertEquals(explicit, repository.findById(42L))
         val generated = repository.save(collection.copy(copilotIds = listOf(3, 1, Long.MAX_VALUE)))
         assertEquals(1L, generated.id)
         assertEquals(generated, repository.findById(generated.id))
@@ -41,7 +42,7 @@ class CopilotSetRepositoryTest : TestDbSupport() {
         val edited = generated.copy(name = "edited", copilotIds = listOf(2, 1), updateTime = time.plusDays(1))
         repository.save(edited)
         assertEquals(edited, repository.findById(generated.id))
-        assertTrue(repository.findByIdAsOptional(999L).isEmpty)
+        assertNull(repository.findById(999L))
     }
 
     @Test

@@ -3,10 +3,10 @@ package plus.maa.backend.service.recommendation
 import com.github.benmanes.caffeine.cache.Caffeine
 import io.github.oshai.kotlinlogging.KotlinLogging
 import kotlinx.coroutines.runBlocking
-import org.springframework.http.HttpStatus
 import org.springframework.scheduling.annotation.Scheduled
 import org.springframework.stereotype.Service
-import org.springframework.web.server.ResponseStatusException
+import plus.maa.backend.common.MaaResultException
+import plus.maa.backend.common.MaaStatusCode
 import plus.maa.backend.repository.ktorm.ArkLevelRepository
 import plus.maa.backend.repository.ktorm.CopilotRepository
 import plus.maa.backend.repository.ktorm.RatingRepository
@@ -44,7 +44,7 @@ class OperatorRecommendationService(
 
     fun recommend(query: RecommendationQuery): RecommendationResult {
         if (!query.isWindowSupported || !query.isCoverageSupported || !query.isCountSupported) {
-            throw ResponseStatusException(HttpStatus.BAD_REQUEST, "请选择支持的推荐预设")
+            throw MaaResultException(MaaStatusCode.INVALID_RECOMMENDATION_FILTER, "请选择支持的推荐预设")
         }
         repeat(3) {
             val version = versions.get(0)
@@ -64,7 +64,7 @@ class OperatorRecommendationService(
             // A daily replacement may occur between the lightweight version read and evidence load.
             versions.invalidateAll()
         }
-        error("推荐数据快照暂不可用")
+        throw MaaResultException(MaaStatusCode.RECOMMENDATIONS_UNAVAILABLE)
     }
 
     private fun normalize(query: RecommendationQuery, stages: List<EvidenceStage>): RecommendationQuery {
@@ -77,10 +77,10 @@ class OperatorRecommendationService(
         val stage = stageId?.let { id ->
             candidates.firstOrNull { it.id.equals(id, true) }
                 ?: candidates.firstOrNull { it.levelId.equals(id, true) }
-                ?: throw ResponseStatusException(HttpStatus.BAD_REQUEST, "关卡不存在或与所选内容不符")
+                ?: throw MaaResultException(MaaStatusCode.INVALID_RECOMMENDATION_FILTER, "关卡不存在或与所选内容不符")
         }
         if ((category != null || activity != null) && candidates.isEmpty()) {
-            throw ResponseStatusException(HttpStatus.BAD_REQUEST, "分类或活动不在当前推荐目录中")
+            throw MaaResultException(MaaStatusCode.INVALID_RECOMMENDATION_FILTER, "分类或活动不在当前推荐目录中")
         }
         return query.copy(
             stageId = stage?.let { selected ->

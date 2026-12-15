@@ -18,8 +18,7 @@ import org.springframework.security.web.authentication.UsernamePasswordAuthentic
 class SecurityConfig(
     private val authenticationConfiguration: AuthenticationConfiguration,
     private val jwtAuthenticationTokenFilter: JwtAuthenticationTokenFilter,
-    private val authenticationEntryPoint: AuthenticationEntryPointImpl,
-    private val accessDeniedHandler: AccessDeniedHandlerImpl,
+    private val securityErrors: SecurityErrorHandler,
 ) {
     @Bean
     fun passwordEncoder() = BCryptPasswordEncoder()
@@ -55,10 +54,7 @@ class SecurityConfig(
         http.addFilterBefore(jwtAuthenticationTokenFilter, UsernamePasswordAuthenticationFilter::class.java)
 
         http.exceptionHandling { exceptionHandling: ExceptionHandlingConfigurer<HttpSecurity?> ->
-            exceptionHandling
-                .authenticationEntryPoint(
-                    authenticationEntryPoint,
-                ).accessDeniedHandler(accessDeniedHandler)
+            exceptionHandling.authenticationEntryPoint(securityErrors).accessDeniedHandler(securityErrors)
         }
 
         http.cors(Customizer.withDefaults())

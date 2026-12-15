@@ -4,12 +4,12 @@ import io.github.oshai.kotlinlogging.KotlinLogging
 import jakarta.servlet.http.HttpServletRequest
 import jakarta.validation.ConstraintViolationException
 import org.springframework.http.HttpStatus
+import org.springframework.security.access.AccessDeniedException
 import org.springframework.security.core.AuthenticationException
 import org.springframework.web.HttpRequestMethodNotSupportedException
 import org.springframework.web.bind.MethodArgumentNotValidException
 import org.springframework.web.bind.MissingServletRequestParameterException
 import org.springframework.web.bind.annotation.ExceptionHandler
-import org.springframework.web.bind.annotation.ResponseBody
 import org.springframework.web.bind.annotation.ResponseStatus
 import org.springframework.web.bind.annotation.RestControllerAdvice
 import org.springframework.web.method.annotation.MethodArgumentTypeMismatchException
@@ -17,10 +17,10 @@ import org.springframework.web.multipart.MultipartException
 import org.springframework.web.server.ResponseStatusException
 import org.springframework.web.servlet.NoHandlerFoundException
 import org.springframework.web.servlet.resource.NoResourceFoundException
+import plus.maa.backend.common.MaaResultException
+import plus.maa.backend.common.MaaStatusCode
 import plus.maa.backend.controller.response.MaaResult
 import plus.maa.backend.controller.response.MaaResult.Companion.fail
-import plus.maa.backend.controller.response.MaaResultException
-import plus.maa.backend.service.sensitiveword.SensitiveWordException
 
 private val log = KotlinLogging.logger { }
 
@@ -28,15 +28,13 @@ private val log = KotlinLogging.logger { }
 class GlobalExceptionHandler {
     @ExceptionHandler(MissingServletRequestParameterException::class)
     fun missingServletRequestParameterException(e: MissingServletRequestParameterException, request: HttpServletRequest): MaaResult<Unit> {
-        logWarn(request)
-        log.warn(e) { "请求参数缺失" }
+        log.warn { "请求参数缺失: ${request.requestURI} ${e.parameterName}" }
         return fail(400, String.format("请求参数缺失:%s", e.parameterName))
     }
 
     @ExceptionHandler(MethodArgumentTypeMismatchException::class)
     fun methodArgumentTypeMismatchException(e: MethodArgumentTypeMismatchException, request: HttpServletRequest): MaaResult<Unit> {
-        logWarn(request)
-        log.warn(e) { "参数类型不匹配" }
+        log.warn { "参数类型不匹配: ${request.requestURI} ${e.name}" }
         return fail(400, String.format("参数类型不匹配:%s", e.message))
     }
 
@@ -68,24 +66,32 @@ class GlobalExceptionHandler {
         e: HttpRequestMethodNotSupportedException,
         request: HttpServletRequest,
     ): MaaResult<Unit> {
-        logWarn(request)
         log.warn { "请求方式错误, method: ${request.method} url: ${request.requestURL}" }
         return fail(405, String.format("请求方法不正确:%s", e.message))
     }
 
-    @ExceptionHandler(IllegalArgumentException::class, IllegalStateException::class, ConstraintViolationException::class)
-    fun illegalArgumentOrStateExceptionHandler(e: RuntimeException): MaaResult<Unit> {
+    @ExceptionHandler(ConstraintViolationException::class)
+    fun constraintViolationHandler(e: ConstraintViolationException): MaaResult<Unit> {
         return fail(HttpStatus.BAD_REQUEST.value(), e.message)
     }
 
     @ExceptionHandler(MaaResultException::class)
     fun maaResultExceptionHandler(e: MaaResultException): MaaResult<Unit> {
-        return fail(e.code, e.msg)
+        val cause = e.cause
+        if (cause != null && e.status.httpStatus.is5xxServerError) {
+            log.error { "${e.status}: ${cause.safeTrace()}" }
+        }
+        return e.status.legacyFailure(e.message)
     }
 
     @ExceptionHandler(AuthenticationException::class)
     fun authExceptionHandler(e: AuthenticationException): MaaResult<Unit> {
-        return fail(401, e.message)
+        return MaaStatusCode.AUTHENTICATION_REQUIRED.legacyFailure(e.message)
+    }
+
+    @ExceptionHandler(AccessDeniedException::class)
+    fun accessDeniedHandler(): MaaResult<Unit> {
+        return MaaStatusCode.ACCESS_DENIED.legacyFailure()
     }
 
     @ExceptionHandler(MultipartException::class)
@@ -98,32 +104,12 @@ class GlobalExceptionHandler {
         return fail(ex.statusCode.value(), ex.message)
     }
 
-    @ExceptionHandler(SensitiveWordException::class)
-    fun handleSensitiveWordException(ex: SensitiveWordException): MaaResult<Unit> {
-        return fail(400, ex.message)
-    }
-
-    @ResponseBody
-    @ExceptionHandler(value = [Exception::class])
-    fun defaultExceptionHandler(e: Exception, request: HttpServletRequest): MaaResult<*> {
-        logError(request)
-        log.error(e) { "Exception: " }
+    @ExceptionHandler(Exception::class)
+    fun defaultExceptionHandler(e: Exception, request: HttpServletRequest): MaaResult<Unit> {
+        log.error { "${request.method} ${request.requestURI}: ${e.safeTrace()}" }
         return fail(500, "服务器内部错误")
     }
 
-    private fun logWarn(request: HttpServletRequest) {
-        log.warn { "Request URL: ${request.requestURL}" }
-        log.warn { "Request Method: ${request.method}" }
-        log.warn { "Request IP: ${request.remoteAddr}" }
-        log.warn { "Request Headers: ${request.headerNames}" }
-        log.warn { "Request Parameters: ${request.parameterMap}" }
-    }
-
-    private fun logError(request: HttpServletRequest) {
-        log.error { "Request URL: ${request.requestURL}" }
-        log.error { "Request Method: ${request.method}" }
-        log.error { "Request IP: ${request.remoteAddr}" }
-        log.error { "Request Headers: ${request.headerNames}" }
-        log.error { "Request Parameters: ${request.parameterMap}" }
-    }
+    // 库异常的 message 可能含请求正文或 SQL 绑定值。
+    private fun Throwable.safeTrace() = "${javaClass.name}\n${stackTrace.joinToString("\n")}"
 }

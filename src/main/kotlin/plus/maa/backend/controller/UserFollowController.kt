@@ -9,6 +9,8 @@ import org.springframework.web.bind.annotation.PostMapping
 import org.springframework.web.bind.annotation.RequestMapping
 import org.springframework.web.bind.annotation.RequestParam
 import org.springframework.web.bind.annotation.RestController
+import plus.maa.backend.common.MaaResultException
+import plus.maa.backend.common.MaaStatusCode
 import plus.maa.backend.common.PageRequest
 import plus.maa.backend.common.controller.PagedDTO
 import plus.maa.backend.common.controller.toDto
@@ -59,12 +61,17 @@ class UserFollowController(
     fun getStatus(@PathVariable followUserId: Long): MaaResult<FollowStatusInfo> =
         success(userFollowService.getStatus(helper.userId, followUserId))
 
+    private fun pageRequest(page: Int, size: Int): PageRequest {
+        if (size <= 0) throw MaaResultException(MaaStatusCode.INVALID_PAGE_SIZE)
+        return PageRequest(page.coerceAtLeast(1) - 1, size)
+    }
+
     @Operation(summary = "获取关注列表")
     @ApiResponse(description = "关注列表")
     @RequireJwt
     @GetMapping("/followingList")
     fun getFollowingList(@RequestParam page: Int = 1, @RequestParam size: Int = 10): MaaResult<PagedDTO<MaaUserInfo>> {
-        val request = PageRequest(page.coerceAtLeast(1) - 1, size)
+        val request = pageRequest(page, size)
         return success(userFollowService.getFollowingList(helper.userId, request).toDto())
     }
 
@@ -73,7 +80,7 @@ class UserFollowController(
     @RequireJwt
     @GetMapping("/fansList")
     fun getFansList(@RequestParam page: Int = 1, @RequestParam size: Int = 10): MaaResult<PagedDTO<MaaUserInfo>> {
-        val request = PageRequest(page.coerceAtLeast(1) - 1, size)
+        val request = pageRequest(page, size)
         return success(userFollowService.getFansList(helper.userId, request).toDto())
     }
 }

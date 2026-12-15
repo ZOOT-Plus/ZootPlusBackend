@@ -1,18 +1,14 @@
 package plus.maa.backend.service
 
-import io.github.oshai.kotlinlogging.KotlinLogging
-import org.springframework.dao.DuplicateKeyException
-import org.springframework.http.HttpStatus
 import org.springframework.security.crypto.password.PasswordEncoder
 import org.springframework.stereotype.Service
-import org.springframework.web.server.ResponseStatusException
+import plus.maa.backend.common.MaaResultException
 import plus.maa.backend.common.MaaStatusCode
 import plus.maa.backend.controller.request.user.LoginDTO
 import plus.maa.backend.controller.request.user.PasswordResetDTO
 import plus.maa.backend.controller.request.user.RegisterDTO
 import plus.maa.backend.controller.request.user.SendRegistrationTokenDTO
 import plus.maa.backend.controller.request.user.UserInfoUpdateDTO
-import plus.maa.backend.controller.response.MaaResultException
 import plus.maa.backend.controller.response.user.MaaLoginRsp
 import plus.maa.backend.controller.response.user.MaaUserInfo
 import plus.maa.backend.controller.response.user.RelationType
@@ -35,12 +31,10 @@ class UserService(
     private val userDetailService: UserDetailServiceImpl,
     private val jwtService: JwtService,
 ) {
-    private val log = KotlinLogging.logger { }
-
     fun login(loginDTO: LoginDTO): MaaLoginRsp {
         val user = userRepository.findByEmail(loginDTO.email)
         if (user == null || !passwordEncoder.matches(loginDTO.password, user.password)) {
-            throw MaaResultException(401, "用户不存在或者密码错误")
+            throw MaaResultException(MaaStatusCode.INVALID_CREDENTIALS)
         }
         if (user.status == 0) {
             throw MaaResultException(MaaStatusCode.MAA_USER_NOT_ENABLED)
@@ -66,14 +60,12 @@ class UserService(
         val userEntity = userRepository.findById(userId) ?: return
         val maaUser = userEntity.toMaaUser()
         if (verifyOriginPassword) {
-            check(!originPassword.isNullOrEmpty()) {
-                "请输入原密码"
+            if (originPassword.isNullOrEmpty()) throw MaaResultException(MaaStatusCode.ORIGINAL_PASSWORD_REQUIRED)
+            if (!passwordEncoder.matches(originPassword, maaUser.password)) {
+                throw MaaResultException(MaaStatusCode.ORIGINAL_PASSWORD_INCORRECT)
             }
-            check(passwordEncoder.matches(originPassword, maaUser.password)) {
-                "原密码错误"
-            }
-            check(ChronoUnit.MINUTES.between(maaUser.pwdUpdateTime, Instant.now()) >= 10L) {
-                "密码修改过于频繁"
+            if (ChronoUnit.MINUTES.between(maaUser.pwdUpdateTime, Instant.now()) < 10L) {
+                throw MaaResultException(MaaStatusCode.PASSWORD_CHANGE_COOLDOWN)
             }
         }
         userEntity.password = passwordEncoder.encode(rawPassword)!!
@@ -82,12 +74,14 @@ class UserService(
         Cache.invalidateMaaUserById(userId.toString())
     }
 
+    private fun validateUserName(name: String) {
+        if (name.length !in 4..24) throw MaaResultException(MaaStatusCode.INVALID_USERNAME)
+        if (userRepository.existsByUserName(name)) throw MaaResultException(MaaStatusCode.USERNAME_TAKEN)
+    }
+
     fun register(registerDTO: RegisterDTO): MaaUserInfo {
         val userName = registerDTO.userName.trim()
-        check(userName.length in 4..24) { "用户名长度应在4-24位之间" }
-        check(!userRepository.existsByUserName(userName)) {
-            "用户名已存在，请重新取个名字吧"
-        }
+        validateUserName(userName)
 
         emailService.verifyVCode(registerDTO.email, registerDTO.registrationToken)
 
@@ -100,14 +94,8 @@ class UserService(
             status = 1,
             pwdUpdateTime = Instant.now(),
         )
-        return try {
-            val entity = userRepository.createFromMaaUser(maaUser)
-            userRepository.save(entity)
-            MaaUserInfo(entity).also {
-                Cache.invalidateMaaUserById(it.id)
-            }
-        } catch (_: DuplicateKeyException) {
-            throw MaaResultException(MaaStatusCode.MAA_USER_EXISTS)
+        return MaaUserInfo(userRepository.register(maaUser)).also {
+            Cache.invalidateMaaUserById(it.id)
         }
     }
 
@@ -117,10 +105,7 @@ class UserService(
         if (newName == userEntity.userName) {
             return
         }
-        check(newName.length in 4..24) { "用户名长度应在4-24位之间" }
-        check(!userRepository.existsByUserName(newName)) {
-            "用户名已存在，请重新取个名字吧"
-        }
+        validateUserName(newName)
         userEntity.userName = newName
         userRepository.save(userEntity)
         Cache.invalidateMaaUserById(userId.toString())
@@ -130,11 +115,11 @@ class UserService(
         try {
             val old = jwtService.verifyAndParseRefreshToken(token)
 
-            val userId = old.subject.toLongOrNull() ?: throw NoSuchElementException()
-            val userEntity = userRepository.findById(userId) ?: throw NoSuchElementException()
+            val userId = old.subject.toLongOrNull() ?: throw MaaResultException(MaaStatusCode.INVALID_REFRESH_TOKEN)
+            val userEntity = userRepository.findById(userId) ?: throw MaaResultException(MaaStatusCode.INVALID_REFRESH_TOKEN)
             val user = userEntity.toMaaUser()
             if (old.issuedAt.isBefore(user.pwdUpdateTime)) {
-                throw MaaResultException(401, "invalid token")
+                throw MaaResultException(MaaStatusCode.INVALID_REFRESH_TOKEN, "invalid token")
             }
 
             val refreshToken = if (ChronoUnit.MINUTES.between(old.issuedAt, Instant.now()) < 5) {
@@ -155,11 +140,9 @@ class UserService(
                 MaaUserInfo(user),
             )
         } catch (e: JwtInvalidException) {
-            throw MaaResultException(401, e.message)
+            throw MaaResultException(MaaStatusCode.INVALID_REFRESH_TOKEN, cause = e)
         } catch (e: JwtExpiredException) {
-            throw MaaResultException(401, e.message)
-        } catch (e: NoSuchElementException) {
-            throw MaaResultException(401, e.message)
+            throw MaaResultException(MaaStatusCode.EXPIRED_REFRESH_TOKEN, e.message, e)
         }
     }
 
@@ -176,11 +159,7 @@ class UserService(
     }
 
     fun sendRegistrationToken(regDTO: SendRegistrationTokenDTO) {
-        val userEntity = userRepository.findByEmail(regDTO.email)
-        if (userEntity != null) {
-            log.info { "send registration token: user exists for email: ${regDTO.email}" }
-            throw MaaResultException(MaaStatusCode.MAA_USER_EXISTS)
-        }
+        if (userRepository.findByEmail(regDTO.email) != null) throw MaaResultException(MaaStatusCode.MAA_USER_EXISTS)
         emailService.sendVCode(regDTO.email)
     }
 
@@ -208,13 +187,13 @@ class UserService(
 
     fun getMe(userId: Long): MaaUserInfo {
         val userEntity = userRepository.findById(userId)
-            ?: throw ResponseStatusException(HttpStatus.NOT_FOUND)
+            ?: throw MaaResultException(MaaStatusCode.USER_PROFILE_NOT_FOUND)
         return MaaUserInfo(userEntity)
     }
 
     fun getWithRelation(targetId: Long, currentUserId: Long?): MaaUserInfo {
         val userEntity = userRepository.findById(targetId)
-            ?: throw ResponseStatusException(HttpStatus.NOT_FOUND)
+            ?: throw MaaResultException(MaaStatusCode.USER_PROFILE_NOT_FOUND)
         val base = MaaUserInfo(userEntity)
         if (currentUserId == null) return base
         val relation = resolveRelation(currentUserId, targetId)

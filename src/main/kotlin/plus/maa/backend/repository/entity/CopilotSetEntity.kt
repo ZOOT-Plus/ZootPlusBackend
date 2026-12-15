@@ -1,5 +1,7 @@
 package plus.maa.backend.repository.entity
 
+import plus.maa.backend.common.MaaResultException
+import plus.maa.backend.common.MaaStatusCode
 import plus.maa.backend.service.model.CopilotSetStatus
 import java.time.LocalDateTime
 
@@ -19,6 +21,6 @@ data class CopilotSetEntity(
 
 fun CopilotSetEntity.setCopilotIdsWithCheck(ids: Collection<Long>) {
     val distinctIds = ids.distinct()
-    check(distinctIds.size <= 1000) { "作业集总作业数量不能超过1000条" }
+    if (distinctIds.size > 1000) throw MaaResultException(MaaStatusCode.COPILOT_SET_LIMIT)
     copilotIds = distinctIds
 }

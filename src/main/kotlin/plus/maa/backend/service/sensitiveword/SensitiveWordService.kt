@@ -7,6 +7,8 @@ import kotlinx.serialization.encodeToString
 import kotlinx.serialization.json.Json
 import org.springframework.context.ApplicationContext
 import org.springframework.stereotype.Service
+import plus.maa.backend.common.MaaResultException
+import plus.maa.backend.common.MaaStatusCode
 import plus.maa.backend.config.external.MaaCopilotProperties
 
 @Service
@@ -42,15 +44,13 @@ class SensitiveWordService(
         }
     }
 
-    @Throws(SensitiveWordException::class)
     @PublishedApi
     internal fun internalValidate(value: String) {
         val sanitizedText = value.replace(whiteList, "")
         val detected = wordTree.matchAll(sanitizedText)
-        if (detected.isNotEmpty()) throw SensitiveWordException("包含敏感词：$detected")
+        if (detected.isNotEmpty()) throw MaaResultException(MaaStatusCode.SENSITIVE_WORD, "包含敏感词：$detected")
     }
 
-    @Throws(SensitiveWordException::class)
     final inline fun <reified T> validate(value: T) {
         if (value == null) return
 

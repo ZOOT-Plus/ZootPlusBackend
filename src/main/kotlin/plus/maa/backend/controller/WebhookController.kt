@@ -8,6 +8,8 @@ import org.springframework.web.bind.annotation.RequestMapping
 import org.springframework.web.bind.annotation.ResponseStatus
 import org.springframework.web.bind.annotation.RestController
 import org.springframework.web.server.ResponseStatusException
+import plus.maa.backend.common.MaaResultException
+import plus.maa.backend.common.MaaStatusCode
 import plus.maa.backend.config.doc.RequireApiKey
 import plus.maa.backend.config.external.MaaCopilotProperties
 import plus.maa.backend.config.external.Webhook
@@ -30,7 +32,7 @@ class WebhookController(
     fun syncCopilots(request: HttpServletRequest) {
         request.checkApiKey()
         if (!backupTask.backupCopilots()) {
-            throw ResponseStatusException(HttpStatus.CONFLICT, "Copilot backup unavailable or already running")
+            throw MaaResultException(MaaStatusCode.BACKUP_UNAVAILABLE)
         }
     }
 

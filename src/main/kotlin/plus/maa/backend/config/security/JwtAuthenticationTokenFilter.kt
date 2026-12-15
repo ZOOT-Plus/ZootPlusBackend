@@ -24,7 +24,7 @@ class JwtAuthenticationTokenFilter(
             val authToken = jwtService.verifyAndParseAuthToken(token)
             helper.setAuthentication(authToken)
         } catch (ex: Exception) {
-            logger.trace(ex.message)
+            logger.trace(ex.javaClass.name)
         } finally {
             filterChain.doFilter(request, response)
         }

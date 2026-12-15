@@ -10,9 +10,10 @@ import plus.maa.backend.cache.transfer.CopilotInnerCacheInfo
 import plus.maa.backend.common.Constants.COPILOT_VIEW_KEY
 import plus.maa.backend.common.Constants.ME
 import plus.maa.backend.common.Constants.VISITED_FLAG
+import plus.maa.backend.common.MaaResultException
+import plus.maa.backend.common.MaaStatusCode
 import plus.maa.backend.common.extensions.blankAsNull
 import plus.maa.backend.common.extensions.removeQuotes
-import plus.maa.backend.common.extensions.requireNotNull
 import plus.maa.backend.config.external.MaaCopilotProperties
 import plus.maa.backend.controller.request.copilot.CopilotCUDRequest
 import plus.maa.backend.controller.request.copilot.CopilotContentDTO
@@ -22,7 +23,6 @@ import plus.maa.backend.controller.request.copilot.PrtsCUDRequest
 import plus.maa.backend.controller.request.copilot.PrtsDTO
 import plus.maa.backend.controller.request.copilot.VideoCUDRequest
 import plus.maa.backend.controller.request.copilot.VideoDTO
-import plus.maa.backend.controller.response.MaaResultException
 import plus.maa.backend.controller.response.copilot.CopilotInfo
 import plus.maa.backend.controller.response.copilot.CopilotPageInfo
 import plus.maa.backend.repository.RedisCache
@@ -73,9 +73,8 @@ class CopilotService(
             is PrtsCUDRequest -> json.decodeFromString<PrtsDTO>(content)
             is VideoCUDRequest -> json.decodeFromString<VideoDTO>(content)
         }
-    } catch (e: Exception) {
-        log.error(e) { "解析copilot失败" }
-        throw MaaResultException("解析copilot失败")
+    } catch (e: IllegalArgumentException) {
+        throw MaaResultException(MaaStatusCode.COPILOT_PARSE_FAILED, cause = e)
     }.apply {
         sensitiveWordService.validate(doc)
         groups?.forEach { group: Copilot.Groups ->
@@ -365,7 +364,7 @@ class CopilotService(
         val requestType = request.copilotType()
         userEditCopilot(loginUserId, request.id) {
             if (type != requestType) {
-                throw MaaResultException(400, "作业类型不可更改")
+                throw MaaResultException(MaaStatusCode.COPILOT_TYPE_CHANGE)
             }
 
             if (status == CopilotSetStatus.PUBLIC && request.status == CopilotSetStatus.PRIVATE) cIdToDeleteCache = copilotId
@@ -387,7 +386,8 @@ class CopilotService(
     }
 
     fun rates(userIdOrIpAddress: String, request: CopilotRatingReq) {
-        requireNotNull(copilotRepository.existsByCopilotId(request.id)) { "作业id不存在" }
+        val copilot = copilotRepository.findNotDeletedCopilotId(request.id)
+            ?: throw MaaResultException(MaaStatusCode.COPILOT_NOT_FOUND)
 
         val ratingChange = ratingService.rateCopilot(
             request.id,
@@ -396,8 +396,6 @@ class CopilotService(
         )
         val (likeCountChange, dislikeCountChange) = ratingService.calcLikeChange(ratingChange)
 
-        val copilot = copilotRepository.findNotDeletedCopilotId(request.id)
-        checkNotNull(copilot) { "作业不存在" }
         if (likeCountChange == 0L && dislikeCountChange == 0L) return
 
         val likeCount = (copilot.likeCount + likeCountChange).coerceAtLeast(0)
@@ -452,9 +450,10 @@ class CopilotService(
     }
 
     fun userEditCopilot(userId: Long?, copilotId: Long?, edit: CopilotEntity.() -> Unit): CopilotEntity {
-        val cId = copilotId.requireNotNull { "copilotId 不能为空" }
-        val copilot = copilotRepository.findNotDeletedCopilotId(cId).requireNotNull { "copilot 不存在" }
-        if (copilot.uploaderId != userId) throw MaaResultException(400, "您没有权限修改")
+        val cId = copilotId ?: throw MaaResultException(MaaStatusCode.COPILOT_ID_REQUIRED)
+        val copilot = copilotRepository.findNotDeletedCopilotId(cId)
+            ?: throw MaaResultException(MaaStatusCode.COPILOT_NOT_FOUND, "copilot 不存在")
+        if (copilot.uploaderId != userId) throw MaaResultException(MaaStatusCode.COPILOT_EDIT_DENIED)
         copilot.apply(edit)
         copilotRepository.updateEntity(copilot)
         return copilot

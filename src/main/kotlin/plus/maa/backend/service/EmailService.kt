@@ -7,9 +7,10 @@ import org.apache.commons.lang3.RandomStringUtils
 import org.springframework.beans.factory.annotation.Qualifier
 import org.springframework.beans.factory.annotation.Value
 import org.springframework.stereotype.Service
+import plus.maa.backend.common.MaaResultException
+import plus.maa.backend.common.MaaStatusCode
 import plus.maa.backend.common.utils.FreeMarkerUtils
 import plus.maa.backend.config.external.MaaCopilotProperties
-import plus.maa.backend.controller.response.MaaResultException
 import plus.maa.backend.repository.RedisCache
 import java.time.LocalDateTime
 import java.time.format.DateTimeFormatter
@@ -47,7 +48,7 @@ class EmailService(
     fun sendVCode(email: String) {
         val timeout = maaCopilotProperties.vcode.expire / 10
         if (!redisCache.setCacheIfAbsent("HasBeenSentVCode:$email", timeout, timeout.seconds)) {
-            throw MaaResultException(403, "发送验证码的请求至少需要间隔 $timeout 秒")
+            throw MaaResultException(MaaStatusCode.VERIFICATION_CODE_COOLDOWN, "发送验证码的请求至少需要间隔 $timeout 秒")
         }
         doSendVCode(email)
     }
@@ -68,8 +69,7 @@ class EmailService(
                 MailUtil.send(nextMailAccount(), listOf(email), subject, content, true)
                 log.info { "send email to $email successfully" }
             } catch (e: Exception) {
-                log.error(e) { "send email failed, msg: ${e.message}" }
-                throw IllegalStateException("邮件服务异常，请稍后再试或联系管理员")
+                throw MaaResultException(MaaStatusCode.EMAIL_UNAVAILABLE, cause = e)
             }
         }
         redisCache.setCache("vCodeEmail:$email", vCode, maaCopilotProperties.vcode.expire.seconds)
@@ -77,7 +77,7 @@ class EmailService(
 
     fun verifyVCode(email: String, vcode: String) {
         if (!redisCache.removeKVIfEquals("vCodeEmail:$email", vcode.uppercase(Locale.getDefault()))) {
-            throw MaaResultException(401, "验证码错误")
+            throw MaaResultException(MaaStatusCode.INVALID_VERIFICATION_CODE)
         }
     }
 

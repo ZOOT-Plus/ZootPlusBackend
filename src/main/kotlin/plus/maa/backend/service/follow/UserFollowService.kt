@@ -1,6 +1,8 @@
 package plus.maa.backend.service.follow
 
 import org.springframework.stereotype.Service
+import plus.maa.backend.common.MaaResultException
+import plus.maa.backend.common.MaaStatusCode
 import plus.maa.backend.common.Page
 import plus.maa.backend.common.PageRequest
 import plus.maa.backend.controller.response.user.FollowStatusInfo
@@ -16,14 +18,14 @@ class UserFollowService(
     private val userRepository: UserRepository,
 ) {
     fun follow(userId: Long, followUserId: Long) {
-        check(userId != followUserId) {
-            "不能关注自己哦～"
-        }
-        val followUser = userRepository.findById(followUserId)
-        check(followUser != null && followUser.status > 0) {
-            "关注的用户不存在哦～"
-        }
+        if (userId == followUserId) throw MaaResultException(MaaStatusCode.SELF_FOLLOW)
+        requireActiveUser(followUserId)
         userRepository.follow(userId, followUserId)
+    }
+
+    private fun requireActiveUser(id: Long) {
+        val user = userRepository.findById(id)
+        if (user == null || user.status <= 0) throw MaaResultException(MaaStatusCode.FOLLOW_TARGET_NOT_FOUND)
     }
 
     fun unfollow(userId: Long, followUserId: Long) {
@@ -70,19 +72,10 @@ class UserFollowService(
         if (!status && userRepository.findFollow(userId, followUserId) == null) {
             return
         }
-        check(userId != followUserId) {
-            "不能特关自己哦～"
-        }
-        if (status) {
-            val followUser = userRepository.findById(followUserId)
-            check(followUser != null && followUser.status > 0) {
-                "关注的用户不存在哦～"
-            }
-        }
+        if (userId == followUserId) throw MaaResultException(MaaStatusCode.SELF_FOLLOW, "不能特关自己哦～")
+        if (status) requireActiveUser(followUserId)
         val updated = userRepository.setSpecialFollow(userId, followUserId, status)
-        check(updated || !status) {
-            "请先关注该用户哦～"
-        }
+        if (!updated && status) throw MaaResultException(MaaStatusCode.FOLLOW_REQUIRED)
     }
 
     fun getStatus(userId: Long, followUserId: Long): FollowStatusInfo {

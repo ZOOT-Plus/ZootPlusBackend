@@ -1,5 +1,6 @@
 package plus.maa.backend.repository.ktorm
 
+import io.mockk.every
 import io.mockk.mockk
 import org.jdbi.v3.core.statement.UnableToExecuteStatementException
 import org.junit.jupiter.api.Assertions.assertEquals
@@ -10,7 +11,10 @@ import org.junit.jupiter.api.Assertions.assertTrue
 import org.junit.jupiter.api.Test
 import org.postgresql.util.PSQLException
 import plus.maa.backend.cache.InternalComposeCache
+import plus.maa.backend.common.MaaResultException
+import plus.maa.backend.common.MaaStatusCode
 import plus.maa.backend.common.PageRequest
+import plus.maa.backend.controller.request.user.RegisterDTO
 import plus.maa.backend.repository.TestDbSupport
 import plus.maa.backend.repository.entity.MaaUser
 import plus.maa.backend.repository.entity.UserEntity
@@ -64,6 +68,18 @@ class UserRepositoryTest : TestDbSupport() {
         assertFalse(repository.existsByUserName("bob"))
         val error = assertThrows(UnableToExecuteStatementException::class.java) { addUser("alice") }
         assertEquals("23505", (error.cause as PSQLException).sqlState)
+    }
+
+    @Test
+    fun duplicateEmailAtRegistrationReturnsUserExists() {
+        val existing = addUser("alice")
+        val service =
+            UserService(repository, mockk(relaxUnitFun = true), mockk { every { encode(any()) } returns "encoded" }, mockk(), mockk())
+        val error = assertThrows(MaaResultException::class.java) {
+            service.register(RegisterDTO(existing.email, "another", "password", "ABC123"))
+        }
+        assertEquals(MaaStatusCode.MAA_USER_EXISTS, error.status)
+        assertEquals(existing, repository.findById(existing.userId))
     }
 
     @Test

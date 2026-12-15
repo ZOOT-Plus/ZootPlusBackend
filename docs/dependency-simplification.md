@@ -8,7 +8,8 @@
 - **已完成：分页、工具和进程内缓存。** 分页使用 Kotlin 类型，关卡缓存直接使用 Caffeine。
 - **已完成：作业备份。** 改用 GitHub REST，移除 JGit、SSH Agent 和 Bouncy Castle。
 - **已完成：共享状态。** 保留 Valkey，使用阻塞式 `valkey-java` 连接池，移除 Spring Data Redis、Spring Data Commons、Lettuce 和 Netty。
-- **下一步：错误契约。** 先用 MockMvc 固定现有响应，再处理 Hutool、认证与文档生成。
+- **已完成：错误契约。** 业务错误不依赖 Spring，MVC 和安全过滤器共用错误映射，保留旧接口的 HTTP 状态和响应体。
+- **下一步：按功能移除 Hutool。** 从邮件和验证码开始，再处理敏感词、JWT 和文档生成。
 
 ### 仍需保留的行为
 
@@ -56,7 +57,7 @@
 
 ## 错误契约与 Hutool
 
-业务层复用并扩展 `MaaStatusCode`，将 `MaaResultException` 从响应 DTO 包移到业务层，携带稳定错误标识、可公开消息和可选原因。保留既有 10001–10004、10011 及其含义；新错误按业务情形命名，不从异常字符串推断，也不为每个异常建类。HTTP 层集中映射，认证过滤器与 MVC 共用同一规则。例如用户已存在仍是 `MAA_USER_EXISTS(10004)`，新接口将它映射到 HTTP 409，不把业务码也改成 409。
+`MaaResultException` 携带 `MaaStatusCode`、可公开的消息和可选原因。枚举名标识业务情形，不能靠文案或数字区分。旧接口沿用原有 `status_code`，包括 10001–10004 和 10011。`handler/ErrorResponse.kt` 单独映射 HTTP 状态，例如 `MAA_USER_EXISTS` 对应 HTTP 409，业务码仍是 10004。
 
 | 情形 | 新接口建议 HTTP 状态 | 旧接口兼容要求 |
 | --- | --- | --- |
@@ -65,7 +66,7 @@
 | 未找到、冲突、限流 | 404、409、429 | 区分任务忙、重复注册与验证码冷却，不复用文案作为标识 |
 | 外部依赖暂不可用、内部错误 | 503、500 | 对外使用安全消息，原因留在服务端，不记录令牌或验证码 |
 
-`MaaResult.status_code` 不是 HTTP 状态。当前 `GlobalExceptionHandler` 可以把冲突返回为 HTTP 200 + `status_code=409`，而安全过滤器直接写 HTTP 401/403。先用 MockMvc 固定两层结果及 `message/data` 的缺省行为，不能顺手把所有旧接口改为 4xx。逐个迁移可预期的业务拒绝后，再取消把所有 `IllegalStateException` 映射为 400 的兜底。
+前端 `src/utils/zoot-plus-client.ts` 会把带认证头的 HTTP 401 视为令牌失效。旧接口的登录失败仍返回 HTTP 200 + `status_code=401`，安全过滤器则直接写 HTTP 401/403。`message` 或 `data` 为空时省略该字段。可预期的业务拒绝应显式抛出 `MaaResultException`，不向客户端透传内部异常消息。
 
 Hutool 按功能退出，不换成另一个工具包：
 

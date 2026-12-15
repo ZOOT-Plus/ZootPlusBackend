@@ -11,6 +11,8 @@ import org.springframework.test.web.servlet.request.MockMvcRequestBuilders.post
 import org.springframework.test.web.servlet.result.MockMvcResultMatchers.status
 import org.springframework.test.web.servlet.setup.MockMvcBuilders
 import org.springframework.web.server.ResponseStatusException
+import plus.maa.backend.common.MaaResultException
+import plus.maa.backend.common.MaaStatusCode
 import plus.maa.backend.config.external.MaaCopilotProperties
 import plus.maa.backend.repository.ktorm.CopilotRepository
 import plus.maa.backend.task.ArkLevelSyncTask
@@ -68,8 +70,8 @@ class WebhookControllerTest {
         val thread = checkNotNull(workers.poll(5, TimeUnit.SECONDS))
         try {
             assertFalse(task.backupCopilots())
-            val error = assertFailsWith<ResponseStatusException> { controller.syncCopilots(request) }
-            assertEquals(HttpStatus.CONFLICT, error.statusCode)
+            val error = assertFailsWith<MaaResultException> { controller.syncCopilots(request) }
+            assertEquals(MaaStatusCode.BACKUP_UNAVAILABLE, error.status)
         } finally {
             release.countDown()
             thread.join(5000)

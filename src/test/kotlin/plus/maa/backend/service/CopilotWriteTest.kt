@@ -7,6 +7,8 @@ import io.mockk.verify
 import org.junit.jupiter.api.Assertions.assertEquals
 import org.junit.jupiter.api.Assertions.assertThrows
 import org.junit.jupiter.api.Test
+import plus.maa.backend.common.MaaResultException
+import plus.maa.backend.common.MaaStatusCode
 import plus.maa.backend.config.SerializationConfig
 import plus.maa.backend.controller.request.copilot.CopilotRatingReq
 import plus.maa.backend.controller.request.copilot.PrtsCUDRequest
@@ -33,7 +35,6 @@ class CopilotWriteTest {
 
     init {
         every { levels.findByLevelIdFuzzy(any()) } returns null
-        every { repository.existsByCopilotId(1) } returns true
         every { repository.findNotDeletedCopilotId(1) } returns row
         every { repository.updateEntity(any()) } answers { firstArg() }
     }
@@ -53,7 +54,9 @@ class CopilotWriteTest {
         val rating = CopilotRatingReq(1, "Like")
         service.rates("7", rating)
         every { repository.findNotDeletedCopilotId(1) } returns null
-        assertThrows(IllegalStateException::class.java) { service.rates("7", rating) }
+        val error = assertThrows(MaaResultException::class.java) { service.rates("7", rating) }
+        assertEquals(MaaStatusCode.COPILOT_NOT_FOUND, error.status)
+        verify(exactly = 1) { ratings.rateCopilot(1, "7", RatingType.LIKE) }
         verify(exactly = 0) { repository.updateEntity(any()) }
     }
 

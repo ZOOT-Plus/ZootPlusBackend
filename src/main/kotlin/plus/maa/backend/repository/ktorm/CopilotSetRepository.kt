@@ -255,10 +255,6 @@ class CopilotSetRepository(
         return entity
     }
 
-    fun findByIdAsOptional(id: Long): Optional<CopilotSetEntity> {
-        return findById(id)?.let { Optional.of(it) } ?: Optional.empty()
-    }
-
     fun save(entity: CopilotSetEntity): CopilotSetEntity {
         return if (isNewEntity(entity)) {
             if (entity.id == 0L) {

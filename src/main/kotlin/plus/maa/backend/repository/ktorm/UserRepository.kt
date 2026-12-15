@@ -1,7 +1,11 @@
 package plus.maa.backend.repository.ktorm
 
 import org.jdbi.v3.core.Jdbi
+import org.jdbi.v3.core.statement.UnableToExecuteStatementException
+import org.postgresql.util.PSQLException
 import org.springframework.stereotype.Repository
+import plus.maa.backend.common.MaaResultException
+import plus.maa.backend.common.MaaStatusCode
 import plus.maa.backend.common.Page
 import plus.maa.backend.common.PageRequest
 import plus.maa.backend.repository.entity.MaaUser
@@ -92,6 +96,14 @@ class UserRepository(
 
     fun isNewEntity(entity: UserEntity): Boolean {
         return entity.userId == 0L || !existsById(entity.userId)
+    }
+
+    fun register(user: MaaUser): UserEntity = try {
+        insertEntity(createFromMaaUser(user))
+    } catch (e: UnableToExecuteStatementException) {
+        val cause = e.cause as? PSQLException
+        if (cause?.serverErrorMessage?.constraint != "idx_user_user_email") throw e
+        throw MaaResultException(MaaStatusCode.MAA_USER_EXISTS, cause = e)
     }
 
     fun createFromMaaUser(maaUser: MaaUser): UserEntity {

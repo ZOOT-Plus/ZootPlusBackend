@@ -6,8 +6,11 @@ import org.junit.jupiter.api.Assertions.assertDoesNotThrow
 import org.junit.jupiter.api.Assertions.assertThrows
 import org.junit.jupiter.api.Test
 import org.springframework.core.io.ByteArrayResource
+import plus.maa.backend.common.MaaResultException
+import plus.maa.backend.common.MaaStatusCode
 import plus.maa.backend.common.serialization.defaultJson
 import plus.maa.backend.config.external.MaaCopilotProperties
+import kotlin.test.assertEquals
 
 class SensitiveWordServiceTest {
     private val properties = MaaCopilotProperties()
@@ -22,9 +25,8 @@ class SensitiveWordServiceTest {
 
     @Test
     fun `word in blacklist should trigger an exception`() {
-        assertThrows(SensitiveWordException::class.java) {
-            service.validate("jb")
-        }
+        val error = assertThrows(MaaResultException::class.java) { service.validate("jb") }
+        assertEquals(MaaStatusCode.SENSITIVE_WORD, error.status)
     }
 
     @Test

@@ -1,14 +1,14 @@
 package plus.maa.backend.service
 
 import org.springframework.stereotype.Service
+import plus.maa.backend.common.MaaResultException
+import plus.maa.backend.common.MaaStatusCode
 import plus.maa.backend.common.Page
 import plus.maa.backend.common.PageRequest
-import plus.maa.backend.common.extensions.requireNotNull
 import plus.maa.backend.controller.request.comments.CommentsAddDTO
 import plus.maa.backend.controller.request.comments.CommentsQueriesDTO
 import plus.maa.backend.controller.request.comments.CommentsRatingDTO
 import plus.maa.backend.controller.request.comments.CommentsToppingDTO
-import plus.maa.backend.controller.response.MaaResultException
 import plus.maa.backend.controller.response.comments.CommentsAreaInfo
 import plus.maa.backend.controller.response.comments.CommentsInfo
 import plus.maa.backend.controller.response.comments.SubCommentsInfo
@@ -36,18 +36,19 @@ class CommentsAreaService(
     fun addComments(userId: Long, commentsAddDTO: CommentsAddDTO) {
         sensitiveWordService.validate(commentsAddDTO.message)
         val copilotId = commentsAddDTO.copilotId
-        val copilot = copilotRepository.findByCopilotId(copilotId).requireNotNull { "作业不存在" }
+        val copilot = copilotRepository.findByCopilotId(copilotId)
+            ?: throw MaaResultException(MaaStatusCode.COPILOT_NOT_FOUND)
 
         if (copilot.commentStatus == CommentStatus.DISABLED && userId != copilot.uploaderId) {
-            throw MaaResultException("评论区已被禁用")
+            throw MaaResultException(MaaStatusCode.COMMENTS_DISABLED)
         }
 
-        if (userId != copilot.uploaderId) {
-            require(commentsAddDTO.message.length <= 150) { "评论内容不可超过150字，请删减" }
+        if (userId != copilot.uploaderId && commentsAddDTO.message.length > 150) {
+            throw MaaResultException(MaaStatusCode.COMMENT_TOO_LONG)
         }
 
         val parentCommentId = commentsAddDTO.fromCommentId
-        val parentComment = parentCommentId?.let { id -> requireCommentsAreaById(id) { "回复的评论不存在" } }
+        val parentComment = parentCommentId?.let { id -> requireCommentsAreaById(id, "回复的评论不存在") }
 
         notifyRelatedUser(userId, commentsAddDTO.message, copilot, parentComment)
 
@@ -93,7 +94,7 @@ class CommentsAreaService(
         val commentsArea = requireCommentsAreaById(commentsId)
         val copilot = copilotRepository.findByCopilotId(commentsArea.copilotId)
         if (userId != copilot?.uploaderId && userId != commentsArea.uploaderId) {
-            throw MaaResultException(400, "您无法删除不属于您的评论")
+            throw MaaResultException(MaaStatusCode.COMMENT_DELETE_DENIED)
         }
 
         val now = LocalDateTime.now()
@@ -127,7 +128,7 @@ class CommentsAreaService(
     fun topping(userId: Long, commentsToppingDTO: CommentsToppingDTO) {
         val commentsArea = requireCommentsAreaById(commentsToppingDTO.commentId)
         val copilot = copilotRepository.findByCopilotId(commentsArea.copilotId)
-        if (userId != copilot?.uploaderId) throw MaaResultException(400, "只有作者才能置顶评论")
+        if (userId != copilot?.uploaderId) throw MaaResultException(MaaStatusCode.COMMENT_PIN_DENIED)
 
         commentsArea.topping = commentsToppingDTO.topping
         commentsAreaRepository.updateEntity(commentsArea)
@@ -207,11 +208,12 @@ class CommentsAreaService(
 
     fun notificationStatus(userId: Long, id: Long, status: Boolean) {
         val commentsArea = requireCommentsAreaById(id)
-        if (userId != commentsArea.uploaderId) throw MaaResultException(400, "您没有权限修改")
+        if (userId != commentsArea.uploaderId) throw MaaResultException(MaaStatusCode.COMMENT_EDIT_DENIED)
         commentsArea.notification = status
         commentsAreaRepository.updateEntity(commentsArea)
     }
 
-    private fun requireCommentsAreaById(commentsId: Long, lazyMessage: () -> Any = { "评论不存在" }): CommentsAreaEntity =
-        commentsAreaRepository.findById(commentsId)?.takeIf { !it.delete }.requireNotNull(lazyMessage)
+    private fun requireCommentsAreaById(commentsId: Long, message: String? = MaaStatusCode.COMMENT_NOT_FOUND.message): CommentsAreaEntity =
+        commentsAreaRepository.findById(commentsId)?.takeIf { !it.delete }
+            ?: throw MaaResultException(MaaStatusCode.COMMENT_NOT_FOUND, message)
 }

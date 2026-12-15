@@ -10,7 +10,8 @@ import org.junit.jupiter.api.Assertions.assertSame
 import org.junit.jupiter.api.Assertions.assertThrows
 import org.junit.jupiter.api.Assertions.assertTrue
 import org.junit.jupiter.api.Test
-import org.springframework.web.server.ResponseStatusException
+import plus.maa.backend.common.MaaResultException
+import plus.maa.backend.common.MaaStatusCode
 import plus.maa.backend.repository.entity.ArkLevelEntity
 import plus.maa.backend.repository.entity.CopilotEntity
 import plus.maa.backend.repository.entity.gamedata.ArkCharacter
@@ -118,7 +119,8 @@ class OperatorRecommendationServiceTest {
             query.copy(activity = "unknown"),
             query.copy(stageId = "unknown"),
         ).forEach { invalid ->
-            assertThrows(ResponseStatusException::class.java) { service.recommend(invalid) }
+            val error = assertThrows(MaaResultException::class.java) { service.recommend(invalid) }
+            assertEquals(MaaStatusCode.INVALID_RECOMMENDATION_FILTER, error.status)
         }
         verify(exactly = 0) { snapshots.load(any()) }
     }

@@ -2,7 +2,8 @@ package plus.maa.backend.common.utils
 
 import freemarker.template.Configuration
 import freemarker.template.TemplateException
-import plus.maa.backend.controller.response.MaaResultException
+import plus.maa.backend.common.MaaResultException
+import plus.maa.backend.common.MaaStatusCode
 import java.io.IOException
 import java.io.StringWriter
 import java.nio.charset.StandardCharsets
@@ -23,9 +24,9 @@ object FreeMarkerUtils {
             template.process(dataModel, sw)
             return sw.toString()
         } catch (e: IOException) {
-            throw MaaResultException("获取freemarker模板失败")
+            throw MaaResultException(MaaStatusCode.TEMPLATE_LOAD_FAILED, cause = e)
         } catch (e: TemplateException) {
-            throw MaaResultException("freemarker模板处理失败")
+            throw MaaResultException(MaaStatusCode.TEMPLATE_RENDER_FAILED, cause = e)
         }
     }
 }
