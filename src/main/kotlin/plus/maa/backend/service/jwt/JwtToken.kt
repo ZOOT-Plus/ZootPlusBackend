@@ -1,78 +1,46 @@
 package plus.maa.backend.service.jwt
 
-import cn.hutool.json.JSONObject
-import cn.hutool.jwt.JWT
-import cn.hutool.jwt.JWTUtil
-import cn.hutool.jwt.RegisteredPayload
+import kotlinx.serialization.SerialName
+import kotlinx.serialization.Serializable
 import java.time.Instant
 
-/** 既有令牌的 iat、exp、nbf 使用毫秒，而非 JWT 标准的秒。 */
-open class JwtToken {
-    protected val jwt: JWT
+@Serializable
+internal class JwtClaims(
+    val sub: String,
+    val typ: String,
+    val iat: Long,
+    val exp: Long,
+    val nbf: Long,
+    val jti: String? = null,
+    @SerialName("Authorities") val authorities: String? = null,
+    val ver: Int? = null,
+    @SerialName("iat_ms") val issuedAtMillis: Long? = null,
+)
 
-    private val payload: JSONObject
+class JwtToken internal constructor(val value: String, internal val claims: JwtClaims) {
+    val subject = claims.sub
+    val issuedAt: Instant
+    val expiresAt: Instant
+    val notBefore: Instant
 
-    constructor(token: String, requiredType: String, key: ByteArray) {
-        if (!JWTUtil.verify(token, key)) throw JwtInvalidException()
-        this.jwt = JWTUtil.parseToken(token)
-        jwt.setKey(key)
-        this.payload = jwt.payloads
+    init {
+        when (claims.ver) {
+            null -> {
+                if (claims.issuedAtMillis != null) throw JwtInvalidException()
+                issuedAt = Instant.ofEpochMilli(claims.iat)
+                expiresAt = Instant.ofEpochMilli(claims.exp)
+                notBefore = Instant.ofEpochMilli(claims.nbf)
+            }
 
-        if (requiredType != type ||
-            payload.getStr(RegisteredPayload.SUBJECT) == null ||
-            payload.getLong(RegisteredPayload.ISSUED_AT) == null ||
-            payload.getLong(RegisteredPayload.EXPIRES_AT) == null ||
-            payload.getLong(RegisteredPayload.NOT_BEFORE) == null
-        ) {
-            throw JwtInvalidException()
+            2 -> {
+                // 改密时间精确到毫秒，不能把同一秒内签发的新令牌误判为改密前的令牌。
+                issuedAt = Instant.ofEpochMilli(claims.issuedAtMillis ?: throw JwtInvalidException())
+                if (issuedAt.epochSecond != claims.iat) throw JwtInvalidException()
+                expiresAt = Instant.ofEpochSecond(claims.exp)
+                notBefore = Instant.ofEpochSecond(claims.nbf)
+            }
+
+            else -> throw JwtInvalidException()
         }
-    }
-
-    constructor(
-        sub: String?,
-        jti: String?,
-        iat: Instant,
-        exp: Instant,
-        nbf: Instant,
-        typ: String?,
-        key: ByteArray,
-    ) {
-        jwt = JWT.create()
-        jwt.setPayload(RegisteredPayload.SUBJECT, sub)
-        jwt.setPayload(RegisteredPayload.JWT_ID, jti)
-        jwt.setPayload(RegisteredPayload.ISSUED_AT, iat.toEpochMilli())
-        jwt.setPayload(RegisteredPayload.EXPIRES_AT, exp.toEpochMilli())
-        jwt.setPayload(RegisteredPayload.NOT_BEFORE, nbf.toEpochMilli())
-        jwt.setPayload(CLAIM_TYPE, typ)
-        jwt.setKey(key)
-        payload = jwt.payloads
-    }
-
-    val subject: String get() = payload.getStr(RegisteredPayload.SUBJECT)
-
-    val jwtId: String? get() = payload.getStr(RegisteredPayload.JWT_ID)
-
-    val issuedAt: Instant get() = Instant.ofEpochMilli(payload.getLong(RegisteredPayload.ISSUED_AT))
-
-    val expiresAt: Instant get() = Instant.ofEpochMilli(payload.getLong(RegisteredPayload.EXPIRES_AT))
-
-    val notBefore: Instant get() = Instant.ofEpochMilli(payload.getLong(RegisteredPayload.NOT_BEFORE))
-
-    var type: String?
-        get() = payload.getStr(CLAIM_TYPE)
-        set(type) {
-            payload[CLAIM_TYPE] = type
-        }
-
-    val value: String get() = jwt.sign()
-
-    @Throws(JwtExpiredException::class)
-    fun validateDate(moment: Instant) {
-        if (!moment.isBefore(expiresAt)) throw JwtExpiredException("expired")
-        if (moment.isBefore(notBefore)) throw JwtExpiredException("haven't take effect")
-    }
-
-    companion object {
-        private const val CLAIM_TYPE = "typ"
     }
 }

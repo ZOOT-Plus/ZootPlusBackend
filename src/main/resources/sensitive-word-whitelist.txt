@@ -1,3 +1,4 @@
 https://creativecommons\.org/licenses/by(-(?:nc(?:-(?:nd|sa))?|nd|sa))?/4\.0/?
 https://www\.bilibili\.com/video/BV[A-Za-z0-9]{10}/?
+(?i)(?<![a-z0-9_./-])(?:https?://)?b23\.tv/[a-z0-9]+
 万国峰会

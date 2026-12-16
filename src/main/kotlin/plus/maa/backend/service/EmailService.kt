@@ -1,9 +1,11 @@
 package plus.maa.backend.service
 
-import cn.hutool.extra.mail.MailAccount
-import cn.hutool.extra.mail.MailUtil
 import io.github.oshai.kotlinlogging.KotlinLogging
-import org.apache.commons.lang3.RandomStringUtils
+import jakarta.mail.Message
+import jakarta.mail.Session
+import jakarta.mail.Transport
+import jakarta.mail.internet.InternetAddress
+import jakarta.mail.internet.MimeMessage
 import org.springframework.beans.factory.annotation.Qualifier
 import org.springframework.beans.factory.annotation.Value
 import org.springframework.stereotype.Service
@@ -12,9 +14,10 @@ import plus.maa.backend.common.MaaStatusCode
 import plus.maa.backend.common.utils.FreeMarkerUtils
 import plus.maa.backend.config.external.MaaCopilotProperties
 import plus.maa.backend.repository.RedisCache
+import java.security.SecureRandom
 import java.time.LocalDateTime
 import java.time.format.DateTimeFormatter
-import java.util.Locale
+import java.util.Properties
 import java.util.concurrent.Executor
 import java.util.concurrent.atomic.AtomicInteger
 import kotlin.time.Duration.Companion.seconds
@@ -29,21 +32,33 @@ class EmailService(
     private val emailTaskExecutor: Executor,
 ) {
     private val log = KotlinLogging.logger { }
-    private val mails = maaCopilotProperties.mails
+    private val random = SecureRandom()
     private val currentMailIdx = AtomicInteger()
-    private val mailAccounts = mails.map {
-        MailAccount()
-            .setHost(it.host)
-            .setPort(it.port)
-            .setFrom(it.from)
-            .setUser(it.user)
-            .setPass(it.pass)
-            .setSslEnable(it.ssl)
-            .setStarttlsEnable(it.starttls)
+    private val mailAccounts = maaCopilotProperties.mails.map { mail ->
+        val props = Properties().apply {
+            setProperty("mail.smtp.host", mail.host.ifBlank { "smtp.${InternetAddress(mail.from).address.substringAfter('@')}" })
+            setProperty("mail.smtp.port", mail.port.toString())
+            setProperty("mail.smtp.auth", mail.pass.isNotBlank().toString())
+            setProperty("mail.smtp.ssl.enable", mail.ssl.toString())
+            setProperty("mail.smtp.starttls.enable", mail.starttls.toString())
+            setProperty("mail.smtp.starttls.required", mail.starttls.toString())
+        }
+        mail to Session.getInstance(props)
     }
     private val timeFormatter = DateTimeFormatter.ofPattern("yyyy-MM-dd HH:mm:ss")
 
-    private fun nextMailAccount() = mailAccounts[currentMailIdx.getAndIncrement() % mailAccounts.size]
+    private fun sendHtml(email: String, subject: String, content: String) {
+        check(mailAccounts.isNotEmpty()) { "未配置发件邮箱" }
+        val (mail, session) = mailAccounts[currentMailIdx.getAndUpdate { (it + 1) % mailAccounts.size }]
+        val sender = InternetAddress(mail.from)
+        val message = MimeMessage(session).apply {
+            setFrom(sender)
+            setRecipient(Message.RecipientType.TO, InternetAddress(email))
+            setSubject(subject.replace('\r', ' ').replace('\n', ' '), "UTF-8")
+            setText(content, "UTF-8", "html")
+        }
+        Transport.send(message, mail.user.ifBlank { sender.address }, mail.pass.ifBlank { null })
+    }
 
     fun sendVCode(email: String) {
         val timeout = maaCopilotProperties.vcode.expire / 10
@@ -54,7 +69,10 @@ class EmailService(
     }
 
     private fun doSendVCode(email: String) {
-        val vCode = RandomStringUtils.insecure().next(6, true, true).uppercase(Locale.getDefault())
+        val alphabet = "ABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789"
+        val vCode = buildString(6) {
+            repeat(6) { append(alphabet[random.nextInt(alphabet.length)]) }
+        }
         if (flagNoSend) {
             log.warn { "Email not sent, no-send enabled, vcode is $vCode" }
         } else {
@@ -66,7 +84,7 @@ class EmailService(
             val content = FreeMarkerUtils.parseData("mail-includeHtml.ftlh", dataModel)
             log.info { "try send email to $email" }
             try {
-                MailUtil.send(nextMailAccount(), listOf(email), subject, content, true)
+                sendHtml(email, subject, content)
                 log.info { "send email to $email successfully" }
             } catch (e: Exception) {
                 throw MaaResultException(MaaStatusCode.EMAIL_UNAVAILABLE, cause = e)
@@ -76,7 +94,7 @@ class EmailService(
     }
 
     fun verifyVCode(email: String, vcode: String) {
-        if (!redisCache.removeKVIfEquals("vCodeEmail:$email", vcode.uppercase(Locale.getDefault()))) {
+        if (!redisCache.removeKVIfEquals("vCodeEmail:$email", vcode.uppercase())) {
             throw MaaResultException(MaaStatusCode.INVALID_VERIFICATION_CODE)
         }
     }
@@ -106,6 +124,6 @@ class EmailService(
             "reMessage" to message,
         )
         val content = FreeMarkerUtils.parseData("mail-includeHtml.ftlh", dataModel)
-        MailUtil.send(nextMailAccount(), listOf(receiverEmail), subject, content, true)
+        sendHtml(receiverEmail, subject, content)
     }
 }

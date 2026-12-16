@@ -1,6 +1,5 @@
 package plus.maa.backend.config.doc
 
-import cn.hutool.core.text.NamingCase
 import io.swagger.v3.oas.models.Components
 import io.swagger.v3.oas.models.ExternalDocumentation
 import io.swagger.v3.oas.models.OpenAPI
@@ -9,6 +8,9 @@ import io.swagger.v3.oas.models.info.License
 import io.swagger.v3.oas.models.media.JsonSchema
 import io.swagger.v3.oas.models.media.Schema
 import io.swagger.v3.oas.models.security.SecurityScheme
+import kotlinx.serialization.ExperimentalSerializationApi
+import kotlinx.serialization.json.JsonNamingStrategy
+import kotlinx.serialization.json.JsonObject
 import org.springdoc.core.customizers.OpenApiCustomizer
 import org.springdoc.core.customizers.OperationCustomizer
 import org.springframework.boot.info.BuildProperties
@@ -118,18 +120,21 @@ class SpringDocConfig(
         const val SECURITY_SCHEME_JWT: String = "Jwt"
         const val SECURITY_SCHEME_API_KEY: String = "API_Key"
 
+        @OptIn(ExperimentalSerializationApi::class)
+        private fun snakeCase(name: String) = JsonNamingStrategy.SnakeCase.serialNameForJson(JsonObject.serializer().descriptor, 0, name)
+
         private fun renamePropertiesToSnakeCase(schema: Schema<*>) {
             schema.properties?.let { props ->
                 val renamed = LinkedHashMap<String, Schema<*>>()
                 props.forEach { (name, propSchema) ->
-                    renamed[NamingCase.toUnderlineCase(name)] = propSchema
+                    renamed[snakeCase(name)] = propSchema
                     renamePropertiesToSnakeCase(propSchema)
                 }
                 schema.properties = renamed
             }
 
             schema.required?.let { required ->
-                schema.required = required.map { NamingCase.toUnderlineCase(it) }
+                schema.required = required.map(::snakeCase)
             }
 
             schema.items?.let { renamePropertiesToSnakeCase(it) }

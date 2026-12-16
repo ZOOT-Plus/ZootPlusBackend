@@ -1,14 +1,24 @@
 package plus.maa.backend.config.doc
 
 import io.swagger.v3.core.converter.ModelConverters
+import io.swagger.v3.oas.models.Components
+import io.swagger.v3.oas.models.OpenAPI
+import io.swagger.v3.oas.models.media.Schema
+import kotlinx.serialization.Serializable
+import kotlinx.serialization.json.encodeToJsonElement
+import kotlinx.serialization.json.jsonObject
 import org.springdoc.core.customizers.KotlinxSerializationRequiredPropertyCustomizer
 import org.springdoc.core.properties.SpringDocConfigProperties
 import org.springdoc.core.providers.ObjectMapperProvider
+import org.springframework.boot.info.BuildProperties
+import plus.maa.backend.config.SerializationConfig
+import plus.maa.backend.config.external.MaaCopilotProperties
 import plus.maa.backend.controller.request.copilotset.CopilotSetUpdateReq
 import plus.maa.backend.controller.response.MaaResult
 import plus.maa.backend.controller.response.copilot.ArkLevelInfo
 import plus.maa.backend.controller.response.copilot.ArkLevelInfoV2
 import plus.maa.backend.controller.response.copilot.CopilotInfo
+import java.util.Properties
 import kotlin.reflect.jvm.javaType
 import kotlin.reflect.typeOf
 import kotlin.test.Test
@@ -18,6 +28,24 @@ import kotlin.test.assertTrue
 class OpenApiRequiredFieldsTest {
     private val converters = ModelConverters(true).apply {
         addConverter(KotlinxSerializationRequiredPropertyCustomizer(ObjectMapperProvider(SpringDocConfigProperties())))
+    }
+
+    @Serializable
+    private data class Names(val videoURL2Path: String, val userID: String)
+
+    @Test
+    fun `properties and required names match JSON for acronyms and digits`() {
+        val schema = Schema<Any>()
+        for (name in listOf("videoURL2Path", "userID")) {
+            schema.addProperty(name, Schema<String>())
+            schema.addRequiredItem(name)
+        }
+        val api = OpenAPI().components(Components().addSchemas("Names", schema))
+        val config = SpringDocConfig(MaaCopilotProperties(), BuildProperties(Properties()))
+        config.enforceSnakeCasePropertyNaming().customise(api)
+        val names = SerializationConfig().kotlinJson().encodeToJsonElement(Names("url", "42")).jsonObject.keys
+        assertEquals(names, schema.properties.keys)
+        assertEquals(names, schema.required.toSet())
     }
 
     @Test

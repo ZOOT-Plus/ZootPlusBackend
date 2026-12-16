@@ -9,7 +9,10 @@
 - **已完成：作业备份。** 改用 GitHub REST，移除 JGit、SSH Agent 和 Bouncy Castle。
 - **已完成：共享状态。** 保留 Valkey，使用阻塞式 `valkey-java` 连接池，移除 Spring Data Redis、Spring Data Commons、Lettuce 和 Netty。
 - **已完成：错误契约。** 业务错误不依赖 Spring，MVC 和安全过滤器共用错误映射，保留旧接口的 HTTP 状态和响应体。
-- **下一步：按功能移除 Hutool。** 从邮件和验证码开始，再处理敏感词、JWT 和文档生成。
+- **已完成：邮件和验证码。** 使用 Jakarta Mail 和 Angus SMTP，移除 `hutool-extra` 和旧 `javax.mail`。验证码由 `SecureRandom` 生成。
+- **已完成：敏感词。** 用 Kotlin 前缀树替代 `hutool-dfa`。
+- **已完成：移除 Hutool。** JWT 改用 Nimbus，OpenAPI 属性名和必填列表复用 kotlinx.serialization 的 `SnakeCase`。
+- **下一步：用显式 Swagger 注解替代 Therapi。**
 
 ### 仍需保留的行为
 
@@ -22,6 +25,7 @@
 
 ### 待确认
 
+- **认证与时区（前后端另案处理，不在本分支）。** 改密后访问令牌最长仍有效 6 小时，刷新后旧令牌仍可用，禁用账号也能刷新。后续一并评估会话撤销、令牌存储、跨标签页刷新和 401 重试。后端返回不带时区的北京时间，浏览器按本地时间解析，可能误判过期；需统一时间点格式并核对其他客户端兼容性。
 - `level_keyword` 未命中时，`CopilotService.queriesCopilot` 用 `document` 筛选 `stage_name`。未传 `document` 会丢失关卡筛选。需决定返回空页还是按原关卡词查询。
 - 客户端中断下载关卡列表时，是否降低 `AsyncRequestNotUsableException` 的日志级别？
 - 删除或转私有时最多扫描三遍 Redis 键空间。按实际键数测量写请求延迟后再决定是否调整。
@@ -55,7 +59,7 @@
 
 当前调用均为同步操作，直接使用 Lettuce 仍需 Netty。[valkey-java](https://valkey.io/clients/) 连接单机实例，沿用 `spring.data.redis` 下的 `host`、`port`、`username`、`password`、`database` 和 `ssl.enabled`。设置 `url` 时从 `redis://` 或 `rediss://` 地址读取主机、端口、凭据和库号。连接池最多 8 个连接，`connect-timeout` 和 `timeout` 默认均为 2 秒，后者也限制等待连接的时间。
 
-## 错误契约与 Hutool
+## 错误契约与行为兼容
 
 `MaaResultException` 携带 `MaaStatusCode`、可公开的消息和可选原因。枚举名标识业务情形，不能靠文案或数字区分。旧接口沿用原有 `status_code`，包括 10001–10004 和 10011。`handler/ErrorResponse.kt` 单独映射 HTTP 状态，例如 `MAA_USER_EXISTS` 对应 HTTP 409，业务码仍是 10004。
 
@@ -68,12 +72,16 @@
 
 前端 `src/utils/zoot-plus-client.ts` 会把带认证头的 HTTP 401 视为令牌失效。旧接口的登录失败仍返回 HTTP 200 + `status_code=401`，安全过滤器则直接写 HTTP 401/403。`message` 或 `data` 为空时省略该字段。可预期的业务拒绝应显式抛出 `MaaResultException`，不向客户端透传内部异常消息。
 
-Hutool 按功能退出，不换成另一个工具包：
+- **邮件**：验证码同步发送，评论异步通知，两者共用发件账号轮换。配置 `starttls: true` 时，服务器不支持 STARTTLS 则发送失败，不回退到明文连接。
+- **敏感词**：白名单正则命中区间两侧分开检测。B 站短链只豁免域名和短码，不豁免后续路径、参数或正文。纯 ASCII 字母数字词不能紧邻其他 ASCII 字母数字，因此 `usb` 不命中 `sb`，`你sb` 和 `s.b` 仍命中。半角 `/()` 不跳过。
 
-- **邮件**：用 [Jakarta Mail + Angus](https://eclipse-ee4j.github.io/angus-mail/) 替代 `MailUtil` 和旧 `javax.mail`，保留多账号轮换、TLS、HTML 模板、验证码同步发送与评论异步通知。验证码使用 `SecureRandom` 生成六位大写字母数字串。
-- **敏感词**：先固定白名单正则、停用字符（特别是 `/()`）、重叠命中及对象序列化行为，再选择小型词树实现。不能简单替换为逐词 `contains`。
-- **JWT**：优先评估 [Nimbus JOSE + JWT](https://repo.maven.apache.org/maven2/com/nimbusds/nimbus-jose-jwt/10.11.1/nimbus-jose-jwt-10.11.1.pom)，不手写签名验证。[Auth0 java-jwt 4.6.2](https://repo.maven.apache.org/maven2/com/auth0/java-jwt/4.6.2/java-jwt-4.6.2.pom) 会重新引入 Jackson 2。旧 `JwtToken` 的 `iat/exp/nbf` 为毫秒，[标准](https://www.rfc-editor.org/rfc/rfc7519#section-2)为秒。先部署兼容读，再签发带明确版本的新格式；旧格式只接受到最后一枚旧令牌过期（刷新令牌默认 30 天，按实际配置）。固定允许的算法，验证签名、类型、时间、权限和改密失效，不能把旧毫秒值直接当秒。
-- **命名**：替换 `SpringDocConfig` 的 `NamingCase` 时同时核对属性名和 required 列表，特别是缩写与数字；以实际 JSON 和生成规范一致为准。
+### JWT 切换
+
+只允许 HS256。`maa-copilot.jwt.secret` 按 UTF-8 编码，少于 32 字节时启动失败。升级期间保持密钥和两种令牌的有效期不变；更换密钥会使存量令牌失效。
+
+先不设置 `maa-copilot.jwt.standard-tokens-from`，此时两种格式都能读，仍签发毫秒令牌。全部实例升级后，再统一设置未来的 UTC 切换时间。届时签发 `ver: 2`，`iat/exp/nbf` 使用[标准秒值](https://www.rfc-editor.org/rfc/rfc7519#section-2)，另用 `iat_ms` 保留改密校验需要的毫秒精度。
+
+切换后保留该配置，不回退到只读毫秒的版本。旧令牌只接受切换前签发且未过期的，最长兼容窗口由两种有效期的较大值决定（默认 30 天）。
 
 ## OpenAPI：显式注解取代 Therapi
 

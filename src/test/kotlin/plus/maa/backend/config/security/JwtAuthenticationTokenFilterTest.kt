@@ -14,7 +14,7 @@ import kotlin.test.assertSame
 class JwtAuthenticationTokenFilterTest {
     @Test
     fun validBearerTokenAuthenticatesTheSubjectAndContinuesTheChain() {
-        val properties = MaaCopilotProperties(jwt = Jwt(secret = "test-secret"))
+        val properties = MaaCopilotProperties(jwt = Jwt(secret = "test-secret".repeat(3)))
         val service = JwtService(properties)
         val token = service.issueAuthToken("42", null, emptyList())
         val helper = AuthenticationHelper()

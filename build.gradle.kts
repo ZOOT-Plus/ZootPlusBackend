@@ -70,8 +70,6 @@ repositories {
 }
 
 dependencies {
-    val hutoolVersion = "5.8.48"
-
     kapt("org.springframework.boot:spring-boot-configuration-processor")
 
     testImplementation("io.mockk:mockk:1.14.13")
@@ -113,11 +111,9 @@ dependencies {
     implementation("org.jdbi:jdbi3-freemarker")
     implementation("org.jdbi:jdbi3-caffeine-cache")
     implementation("org.postgresql:postgresql:42.7.15")
-    // Hutool MailUtil 使用 javax.mail，不能直接换成 jakarta.mail。
-    implementation("com.sun.mail:javax.mail:1.6.2")
-    implementation("cn.hutool:hutool-extra:$hutoolVersion")
-    implementation("cn.hutool:hutool-jwt:$hutoolVersion")
-    implementation("cn.hutool:hutool-dfa:$hutoolVersion")
+    implementation("jakarta.mail:jakarta.mail-api")
+    runtimeOnly("org.eclipse.angus:smtp")
+    implementation("com.nimbusds:nimbus-jose-jwt:10.11.1")
 
     implementation("org.freemarker:freemarker:2.3.35")
     implementation("com.github.ben-manes.caffeine:caffeine:3.3.1")

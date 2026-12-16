@@ -29,7 +29,9 @@ maa-copilot:
   jwt:
     header: Authorization
     expire: 21600 # 秒
-    # 部署时必须替换示例密钥。
+    # 所有实例升级后再指定统一的 UTC 切换时间；未设置时继续签发兼容令牌。
+    # standard-tokens-from: "2030-01-01T00:00:00Z"
+    # 部署时必须替换示例密钥，使用至少 32 字节的随机密钥。
     secret: $I_Am_The_Bone_Of_My_Sword!Steel_Is_My_Body_And_Fire_Is_My_Blood!$
   github:
     # 关卡同步时填写完整的 Authorization 请求头值，如 "Bearer <token>"。

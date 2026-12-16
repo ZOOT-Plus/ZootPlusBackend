@@ -1,11 +1,8 @@
 package plus.maa.backend.service.sensitiveword
 
-import cn.hutool.dfa.StopChar
-import cn.hutool.dfa.WordTree
-import io.github.oshai.kotlinlogging.KotlinLogging
 import kotlinx.serialization.encodeToString
 import kotlinx.serialization.json.Json
-import org.springframework.context.ApplicationContext
+import org.springframework.core.io.ResourceLoader
 import org.springframework.stereotype.Service
 import plus.maa.backend.common.MaaResultException
 import plus.maa.backend.common.MaaStatusCode
@@ -13,41 +10,19 @@ import plus.maa.backend.config.external.MaaCopilotProperties
 
 @Service
 class SensitiveWordService(
-    private val ctx: ApplicationContext,
+    resources: ResourceLoader,
     maaCopilotProperties: MaaCopilotProperties,
     val json: Json,
 ) {
-    private val log = KotlinLogging.logger {}
-    private val wordTree = WordTree().apply {
-        StopChar.STOP_WORD.remove('/')
-        StopChar.STOP_WORD.remove('(')
-        StopChar.STOP_WORD.remove(')')
-        val path = maaCopilotProperties.sensitiveWord.path
-        try {
-            ctx.getResource(path).inputStream.bufferedReader().use { it.lines().forEach(::addWord) }
-            log.info { "初始化敏感词库完成: $path" }
-        } catch (e: Exception) {
-            log.error { "初始化敏感词库失败: $path" }
-            throw e
-        }
-    }
-    private val whiteList = maaCopilotProperties.sensitiveWord.whitelistPath.let { path ->
-        try {
-            val list = mutableListOf<String>()
-            ctx.getResource(path).inputStream.bufferedReader().useLines(list::addAll)
-            val regex = Regex(list.joinToString("|") { "($it)" })
-            log.info { "初始化敏感词白名单规则成功: $path" }
-            regex
-        } catch (e: Exception) {
-            log.error { "初始化敏感词白名单规则失败: $path" }
-            throw e
-        }
+    private val matcher = with(maaCopilotProperties.sensitiveWord) {
+        fun read(path: String) = resources.getResource(path).inputStream.bufferedReader().use { it.readLines() }
+
+        SensitiveWordMatcher(read(path), read(whitelistPath))
     }
 
     @PublishedApi
     internal fun internalValidate(value: String) {
-        val sanitizedText = value.replace(whiteList, "")
-        val detected = wordTree.matchAll(sanitizedText)
+        val detected = matcher.findAll(value)
         if (detected.isNotEmpty()) throw MaaResultException(MaaStatusCode.SENSITIVE_WORD, "包含敏感词：$detected")
     }
 
