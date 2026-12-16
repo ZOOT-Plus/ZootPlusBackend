@@ -19,6 +19,7 @@
 
 ### 仍需保留的行为
 
+- 保留 FreeMarker 和 `jdbi3-freemarker`。邮件用 `.ftlh` 模板自动转义 HTML；作业集列表和计数共用一份动态筛选条件，参数值由 Jdbi 绑定。静态 SQL 不启用模板引擎。
 - Jackson 3 仍使用 [2.x annotations](https://github.com/FasterXML/jackson-annotations#readme)，不要整组排除 `com.fasterxml`。SpringDoc 使用 Jackson 注解，运行时由 kotlinx.serialization 解析；旧请求的 `type` 缺失或为 null 时按 PRTS 处理。
 - 关卡 Webhook 提交后台任务后立即返回 HTTP 200 空响应。`GET /` 通过 JDK `CompletableFuture` 异步延迟 1 秒返回。新增 [Spring MVC 挂起端点](https://docs.spring.io/spring-framework/reference/languages/kotlin/coroutines.html)会重新需要 Reactor 适配器。
 - 删除或转私有后同步失效首页缓存，避免旧内容继续可见。代理式 `@Async` 会让 Kotlin final 属性绕过目标对象，曾使 `RedisCache.expire` 从 60 秒变成 0。若改为异步，先让旧缓存不可读，再用显式 `Executor` 清理。

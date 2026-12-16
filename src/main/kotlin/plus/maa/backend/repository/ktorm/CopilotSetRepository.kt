@@ -66,6 +66,28 @@ class CopilotIdsColumnMapperFactory : ColumnMapperFactory {
     }
 }
 
+private const val FILTERED_COPILOT_SETS = """
+    FROM copilot_set cs
+    WHERE cs."delete" = false
+    <#if userId??>
+      AND (cs.status = 'PUBLIC' OR cs.creator_id = :userId)
+    <#else>
+      AND cs.status = 'PUBLIC'
+    </#if>
+    <#if onlyFollowing>
+      AND cs.creator_id IN (SELECT follow_user_id FROM user_follow WHERE user_id = :userId)
+    </#if>
+    <#if creatorId??>
+      AND cs.creator_id = :creatorId
+    </#if>
+    <#if keyword??>
+      AND (cs.name LIKE :keyword OR cs.description LIKE :keyword)
+    </#if>
+    <#if copilotIdsJson??>
+      AND cs.copilot_ids @> :copilotIdsJson::jsonb
+    </#if>
+"""
+
 @RegisterArgumentFactory(CopilotIdsArgumentFactory::class)
 interface CopilotSetDao {
     @SqlQuery(
@@ -156,25 +178,7 @@ interface CopilotSetDao {
         """
         SELECT cs.id, cs.name, cs.description, cs.copilot_ids, cs.views, cs.hot_score,
                cs.creator_id, cs.create_time, cs.update_time, cs.status, cs."delete"
-        FROM copilot_set cs
-        WHERE cs."delete" = false
-        <#if userId??>
-          AND (cs.status = 'PUBLIC' OR cs.creator_id = :userId)
-        <#else>
-          AND cs.status = 'PUBLIC'
-        </#if>
-        <#if onlyFollowing>
-          AND cs.creator_id IN (SELECT follow_user_id FROM user_follow WHERE user_id = :userId)
-        </#if>
-        <#if creatorId??>
-          AND cs.creator_id = :creatorId
-        </#if>
-        <#if keyword??>
-          AND (cs.name LIKE :keyword OR cs.description LIKE :keyword)
-        </#if>
-        <#if copilotIds??>
-          AND cs.copilot_ids @> :copilotIdsJson::jsonb
-        </#if>
+        $FILTERED_COPILOT_SETS
         ORDER BY cs.id DESC
         LIMIT :limit OFFSET :offset
         """,
@@ -187,35 +191,12 @@ interface CopilotSetDao {
         @Define("onlyFollowing") onlyFollowing: Boolean,
         @Define("creatorId") @Bind("creatorId") creatorId: Long?,
         @Define("keyword") @Bind("keyword") keyword: String?,
-        @Define("copilotIds") copilotIds: Set<Long>?,
-        @Bind("copilotIdsJson") copilotIdsJson: String,
+        @Define("copilotIdsJson") @Bind("copilotIdsJson") copilotIdsJson: String?,
         @Bind("limit") limit: Int,
         @Bind("offset") offset: Int,
     ): List<CopilotSetEntity>
 
-    @SqlQuery(
-        """
-        SELECT COUNT(*) FROM copilot_set cs
-        WHERE cs."delete" = false
-        <#if userId??>
-          AND (cs.status = 'PUBLIC' OR cs.creator_id = :userId)
-        <#else>
-          AND cs.status = 'PUBLIC'
-        </#if>
-        <#if onlyFollowing>
-          AND cs.creator_id IN (SELECT follow_user_id FROM user_follow WHERE user_id = :userId)
-        </#if>
-        <#if creatorId??>
-          AND cs.creator_id = :creatorId
-        </#if>
-        <#if keyword??>
-          AND (cs.name LIKE :keyword OR cs.description LIKE :keyword)
-        </#if>
-        <#if copilotIds??>
-          AND cs.copilot_ids @> :copilotIdsJson::jsonb
-        </#if>
-        """,
-    )
+    @SqlQuery("SELECT COUNT(*) $FILTERED_COPILOT_SETS")
     @UseFreemarkerEngine
     @AllowUnusedBindings
     fun countSets(
@@ -223,8 +204,7 @@ interface CopilotSetDao {
         @Define("onlyFollowing") onlyFollowing: Boolean,
         @Define("creatorId") @Bind("creatorId") creatorId: Long?,
         @Define("keyword") @Bind("keyword") keyword: String?,
-        @Define("copilotIds") copilotIds: Set<Long>?,
-        @Bind("copilotIdsJson") copilotIdsJson: String,
+        @Define("copilotIdsJson") @Bind("copilotIdsJson") copilotIdsJson: String?,
     ): Long
 }
 
@@ -300,9 +280,9 @@ class CopilotSetRepository(
         offset: Int,
         limit: Int,
     ): Pair<List<CopilotSetEntity>, Long> {
-        val copilotIdsJson = copilotIds?.let { defaultJson.encodeToString(it) } ?: ""
-        val sets = dao.querySets(userId, onlyFollowing, creatorId, keyword, copilotIds, copilotIdsJson, limit, offset)
-        val total = dao.countSets(userId, onlyFollowing, creatorId, keyword, copilotIds, copilotIdsJson)
+        val copilotIdsJson = copilotIds?.let { defaultJson.encodeToString(it) }
+        val sets = dao.querySets(userId, onlyFollowing, creatorId, keyword, copilotIdsJson, limit, offset)
+        val total = dao.countSets(userId, onlyFollowing, creatorId, keyword, copilotIdsJson)
         return sets to total
     }
 
