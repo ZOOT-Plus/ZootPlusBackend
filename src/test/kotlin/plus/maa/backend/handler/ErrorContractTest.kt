@@ -2,9 +2,11 @@ package plus.maa.backend.handler
 
 import io.mockk.every
 import io.mockk.mockk
+import kotlinx.serialization.json.JsonPrimitive
 import kotlinx.serialization.json.buildJsonObject
+import kotlinx.serialization.json.jsonObject
+import kotlinx.serialization.json.jsonPrimitive
 import kotlinx.serialization.json.put
-import org.hamcrest.Matchers.containsString
 import org.junit.jupiter.api.Test
 import org.springframework.http.HttpStatus
 import org.springframework.http.MediaType
@@ -14,7 +16,6 @@ import org.springframework.security.access.AccessDeniedException
 import org.springframework.security.authentication.InsufficientAuthenticationException
 import org.springframework.test.web.servlet.request.MockMvcRequestBuilders.get
 import org.springframework.test.web.servlet.request.MockMvcRequestBuilders.post
-import org.springframework.test.web.servlet.result.MockMvcResultMatchers.jsonPath
 import org.springframework.test.web.servlet.result.MockMvcResultMatchers.status
 import org.springframework.test.web.servlet.setup.MockMvcBuilders
 import plus.maa.backend.common.MaaStatusCode
@@ -33,7 +34,9 @@ import plus.maa.backend.service.UserService
 import plus.maa.backend.service.jwt.JwtInvalidException
 import plus.maa.backend.service.jwt.JwtService
 import plus.maa.backend.task.CopilotBackupTask
+import kotlin.test.assertContains
 import kotlin.test.assertEquals
+import kotlin.test.assertFalse
 
 class ErrorContractTest {
     private val json = SerializationConfig().kotlinJson()
@@ -93,11 +96,12 @@ class ErrorContractTest {
 
     @Test
     fun `schema errors retain the location of malformed copilot content`() {
-        mvc.perform(post("/copilot/upload").contentType(MediaType.APPLICATION_JSON).content("""{"content":"{\n!"}"""))
-            .andExpect(status().isOk)
-            .andExpect(jsonPath("$.status_code").value(400))
-            .andExpect(jsonPath("$.message").value(containsString("第 2 行 第 ")))
-            .andExpect(jsonPath("$.data").doesNotHaveJsonPath())
+        val response = mvc.perform(post("/copilot/upload").contentType(MediaType.APPLICATION_JSON).content("""{"content":"{\n!"}"""))
+            .andExpect(status().isOk).andReturn().response
+        val body = json.parseToJsonElement(response.contentAsString).jsonObject
+        assertEquals(JsonPrimitive(400), body["status_code"])
+        assertContains(body.getValue("message").jsonPrimitive.content, "第 2 行 第 ")
+        assertFalse("data" in body)
     }
 
     @Test

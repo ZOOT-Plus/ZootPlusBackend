@@ -14,12 +14,13 @@
 - **已完成：移除 Hutool。** JWT 改用 Nimbus，OpenAPI 属性名和必填列表复用 kotlinx.serialization 的 `SnakeCase`。
 - **已完成：移除 Therapi。** OpenAPI 说明改用显式 Swagger 注解，保留 Scalar 和 `/v3/api-docs`。
 - **已完成：移除 KAPT。** 不再生成项目的 Spring Boot 配置元数据，IDE 可能缺少自定义配置提示，运行时绑定不变。
+- **已完成：移除 Reactor，精简测试依赖。** 后台任务保留 Kotlin 协程。MockMvc 测试直接依赖 `spring-test`，用 kotlinx.serialization 校验 JSON 响应。
 - **下一步：测量资源占用和请求延迟，再决定是否比较其他框架。**
 
 ### 仍需保留的行为
 
 - Jackson 3 仍使用 [2.x annotations](https://github.com/FasterXML/jackson-annotations#readme)，不要整组排除 `com.fasterxml`。SpringDoc 使用 Jackson 注解，运行时由 kotlinx.serialization 解析；旧请求的 `type` 缺失或为 null 时按 PRTS 处理。
-- [Spring MVC 挂起端点](https://docs.spring.io/spring-framework/reference/languages/kotlin/coroutines.html)仍需 `kotlinx-coroutines-reactor`。移除前应通过真实 MVC 分派验证 `WebhookController` 和 `SystemController.test`。
+- 关卡 Webhook 提交后台任务后立即返回 HTTP 200 空响应。`GET /` 通过 JDK `CompletableFuture` 异步延迟 1 秒返回。新增 [Spring MVC 挂起端点](https://docs.spring.io/spring-framework/reference/languages/kotlin/coroutines.html)会重新需要 Reactor 适配器。
 - 删除或转私有后同步失效首页缓存，避免旧内容继续可见。代理式 `@Async` 会让 Kotlin final 属性绕过目标对象，曾使 `RedisCache.expire` 从 60 秒变成 0。若改为异步，先让旧缓存不可读，再用显式 `Executor` 清理。
 - 关卡同步只在整批成功后记录 SHA，失败项下次重试。SHA 只编码一次且不过期。启动回填通过 `setCacheIfAbsent` 抢占 24 小时窗口，返回 true 才表示本次抢占成功。
 - 内部分页从 0 开始。响应里的 `page` 在关注、粉丝和站内信中为从 1 开始的当前页，在评论和作业集中为总页数。

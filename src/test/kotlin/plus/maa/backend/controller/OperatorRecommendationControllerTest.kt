@@ -3,13 +3,15 @@ package plus.maa.backend.controller
 import io.mockk.every
 import io.mockk.mockk
 import io.mockk.verify
+import kotlinx.serialization.json.Json
+import kotlinx.serialization.json.JsonPrimitive
+import kotlinx.serialization.json.jsonObject
 import org.junit.jupiter.api.BeforeEach
 import org.junit.jupiter.api.Test
 import org.springframework.http.converter.json.KotlinSerializationJsonHttpMessageConverter
 import org.springframework.mock.web.MockHttpServletResponse
 import org.springframework.test.web.servlet.MockMvc
 import org.springframework.test.web.servlet.request.MockMvcRequestBuilders.get
-import org.springframework.test.web.servlet.result.MockMvcResultMatchers.jsonPath
 import org.springframework.test.web.servlet.result.MockMvcResultMatchers.status
 import org.springframework.test.web.servlet.setup.MockMvcBuilders
 import org.springframework.validation.beanvalidation.LocalValidatorFactoryBean
@@ -20,6 +22,7 @@ import plus.maa.backend.service.recommendation.OperatorRecommendationService
 import plus.maa.backend.service.recommendation.RecommendationQuery
 import plus.maa.backend.service.recommendation.RecommendationResult
 import plus.maa.backend.service.recommendation.RecommendationScope
+import kotlin.test.assertEquals
 
 class OperatorRecommendationControllerTest {
     private val recommendations = mockk<OperatorRecommendationService>()
@@ -48,9 +51,9 @@ class OperatorRecommendationControllerTest {
 
     @Test
     fun `query constructor defaults bind and response is serializable`() {
-        mvc.perform(get("/copilot/recommendations"))
-            .andExpect(status().isOk)
-            .andExpect(jsonPath("$.data.algorithm_version").value(3))
+        val response = mvc.perform(get("/copilot/recommendations")).andExpect(status().isOk).andReturn().response
+        val data = Json.parseToJsonElement(response.contentAsString).jsonObject.getValue("data").jsonObject
+        assertEquals(JsonPrimitive(3), data["algorithm_version"])
         verify { recommendations.recommend(RecommendationQuery()) }
         mvc.perform(get("/copilot/recommendations").param("scope", "HISTORY").param("days", "0").param("coverage", "0.9"))
             .andExpect(status().isOk)

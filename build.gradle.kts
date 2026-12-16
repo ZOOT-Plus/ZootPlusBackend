@@ -66,7 +66,7 @@ repositories {
 
 dependencies {
     testImplementation("io.mockk:mockk:1.14.13")
-    testImplementation("org.springframework.boot:spring-boot-starter-test")
+    testImplementation("org.springframework:spring-test")
 
     // 默认会拉取所有平台的 PostgreSQL 二进制包，测试只需当前平台。
     testImplementation("io.zonky.test:embedded-postgres:2.2.3") {
@@ -85,8 +85,6 @@ dependencies {
 
     implementation("org.jetbrains.kotlin:kotlin-reflect")
     implementation("org.jetbrains.kotlinx:kotlinx-coroutines-core")
-    // Spring MVC 分派挂起端点仍需 Reactor 协程适配器。
-    implementation("org.jetbrains.kotlinx:kotlinx-coroutines-reactor")
     implementation("org.jetbrains.kotlinx:kotlinx-serialization-json")
     testImplementation("org.jetbrains.kotlinx:kotlinx-coroutines-test")
 

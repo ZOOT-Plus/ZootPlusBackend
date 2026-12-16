@@ -4,7 +4,6 @@ import com.github.benmanes.caffeine.cache.stats.CacheStats
 import io.swagger.v3.oas.annotations.Operation
 import io.swagger.v3.oas.annotations.responses.ApiResponse
 import io.swagger.v3.oas.annotations.tags.Tag
-import kotlinx.coroutines.delay
 import kotlinx.serialization.Contextual
 import kotlinx.serialization.Serializable
 import org.springframework.boot.info.BuildProperties
@@ -16,6 +15,8 @@ import plus.maa.backend.config.external.MaaCopilotProperties
 import plus.maa.backend.controller.SystemController.CacheStatInfo.Companion.covert
 import plus.maa.backend.controller.response.MaaResult
 import java.time.Instant
+import java.util.concurrent.CompletableFuture
+import java.util.concurrent.TimeUnit
 import kotlin.math.roundToLong
 import plus.maa.backend.cache.InternalComposeCache as Cache
 
@@ -30,10 +31,10 @@ class SystemController(
     @Operation(summary = "检查服务是否就绪", description = "检查服务是否就绪")
     @ApiResponse(responseCode = "200", description = "服务运行提示，响应会延迟一秒")
     @GetMapping("/")
-    suspend fun test(): MaaResult<Nothing> {
-        delay(1000L)
-        return MaaResult.success("Maa Copilot Server is Running", null)
-    }
+    fun test(): CompletableFuture<MaaResult<Nothing>> = CompletableFuture.supplyAsync(
+        { MaaResult.success("Maa Copilot Server is Running", null) },
+        CompletableFuture.delayedExecutor(1, TimeUnit.SECONDS),
+    )
 
     @Operation(summary = "获取服务版本", description = "获取服务版本")
     @ApiResponse(responseCode = "200", description = "构建版本和 Git 提交信息")

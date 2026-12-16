@@ -38,14 +38,14 @@ class WebhookController(
 
     @RequireApiKey
     @PostMapping(value = ["/levels/sync"])
-    suspend fun levelsUpdate(request: HttpServletRequest) {
+    fun levelsUpdate(request: HttpServletRequest) {
         request.checkApiKey()
         levelTask.syncArkLevels()
     }
 
     @RequireApiKey
     @PostMapping(value = ["/levels/open-status/sync"])
-    suspend fun levelOpenStatusUpdate(request: HttpServletRequest) {
+    fun levelOpenStatusUpdate(request: HttpServletRequest) {
         request.checkApiKey()
         levelTask.updateOpenStatus()
     }
