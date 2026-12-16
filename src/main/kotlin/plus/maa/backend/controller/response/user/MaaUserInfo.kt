@@ -1,12 +1,13 @@
 ﻿package plus.maa.backend.controller.response.user
 
+import io.swagger.v3.oas.annotations.media.Schema
 import kotlinx.serialization.Contextual
 import kotlinx.serialization.Serializable
 import plus.maa.backend.repository.entity.MaaUser
 import plus.maa.backend.repository.entity.UserEntity
 import java.time.Instant
 
-/** 用户可对外公开的信息 */
+@Schema(description = "用户可对外公开的信息")
 @Serializable
 data class MaaUserInfo(
     val id: String,

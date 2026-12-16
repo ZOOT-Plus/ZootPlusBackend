@@ -13,7 +13,6 @@ plugins {
     kotlin("jvm") version ktVersion
     kotlin("plugin.spring") version ktVersion
     kotlin("plugin.serialization") version ktVersion
-    kotlin("kapt") version ktVersion
 
     id("org.jlleitschuh.gradle.ktlint") version "14.2.0"
 }
@@ -55,10 +54,6 @@ kotlin {
     }
 }
 
-kapt {
-    keepJavacAnnotationProcessors = true
-}
-
 repositories {
     if (System.getenv("CI") != "true") {
         maven(url = "https://maven.aliyun.com/repository/public")
@@ -70,8 +65,6 @@ repositories {
 }
 
 dependencies {
-    kapt("org.springframework.boot:spring-boot-configuration-processor")
-
     testImplementation("io.mockk:mockk:1.14.13")
     testImplementation("org.springframework.boot:spring-boot-starter-test")
 
@@ -89,8 +82,6 @@ dependencies {
     implementation("org.springframework.boot:spring-boot-starter-validation")
 
     implementation("org.springdoc:springdoc-openapi-starter-webmvc-scalar:3.2.1")
-    implementation("com.github.therapi:therapi-runtime-javadoc:0.15.0")
-    kapt("com.github.therapi:therapi-runtime-javadoc-scribe:0.15.0")
 
     implementation("org.jetbrains.kotlin:kotlin-reflect")
     implementation("org.jetbrains.kotlinx:kotlinx-coroutines-core")

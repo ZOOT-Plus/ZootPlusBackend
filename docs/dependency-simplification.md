@@ -12,7 +12,9 @@
 - **已完成：邮件和验证码。** 使用 Jakarta Mail 和 Angus SMTP，移除 `hutool-extra` 和旧 `javax.mail`。验证码由 `SecureRandom` 生成。
 - **已完成：敏感词。** 用 Kotlin 前缀树替代 `hutool-dfa`。
 - **已完成：移除 Hutool。** JWT 改用 Nimbus，OpenAPI 属性名和必填列表复用 kotlinx.serialization 的 `SnakeCase`。
-- **下一步：用显式 Swagger 注解替代 Therapi。**
+- **已完成：移除 Therapi。** OpenAPI 说明改用显式 Swagger 注解，保留 Scalar 和 `/v3/api-docs`。
+- **已完成：移除 KAPT。** 不再生成项目的 Spring Boot 配置元数据，IDE 可能缺少自定义配置提示，运行时绑定不变。
+- **下一步：测量资源占用和请求延迟，再决定是否比较其他框架。**
 
 ### 仍需保留的行为
 
@@ -83,15 +85,13 @@
 
 切换后保留该配置，不回退到只读毫秒的版本。旧令牌只接受切换前签发且未过期的，最长兼容窗口由两种有效期的较大值决定（默认 30 天）。
 
-## OpenAPI：显式注解取代 Therapi
+## OpenAPI 兼容性
 
 **客户端兼容约束：** Kotlin 构造参数有默认值不代表响应会省略该字段。`encodeDefaults = true` 时，`ArkLevelInfo.width/height` 和 `CopilotInfo.like/dislike/ratingLevel/ratingRatio/status` 始终返回，须保留显式必填标记，否则生成的 TypeScript 客户端会使编辑器、评分和创建页类型检查失败。v2 关卡尺寸仍可省略。
 
 只把对客户端有用的文字写成 Swagger 注解，内部实现原因保留在 KDoc。控制器用 `@Operation`、`@ApiResponse` 和 Swagger 的 `@RequestBody`（与 Spring 同名，使用导入别名），模型用 `@Schema`，构造参数属性用 `@field:Schema`。
 
-移除 Therapi 前后分别运行 `./gradlew generateSpec`。对比摘要、描述、响应和请求体说明，再核对必填性、可空性、snake_case、PRTS/VIDEO 判别映射和响应结构。注意 `CopilotSetStatus` 的描述还会传播到查询参数和模型属性。
-
-替换完成后再移除 Therapi 运行库、scribe 处理器与 `src/openapi` 中的 `SpringDocJavadocConfiguration`。KAPT 还用于 Spring Boot 配置元数据；是否放弃配置提示单独决定。保留线上 Scalar 和 `/v3/api-docs`。
+调整注解前后用 `./gradlew generateSpec` 对比接口说明、必填性、可空性、snake_case、PRTS/VIDEO 判别映射和响应结构。`CopilotSetStatus` 的描述也会传播到查询参数和模型属性。
 
 ## 何时比较框架
 

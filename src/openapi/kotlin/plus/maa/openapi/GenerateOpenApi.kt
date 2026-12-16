@@ -1,7 +1,6 @@
 package plus.maa.openapi
 
 import org.springdoc.core.configuration.SpringDocConfiguration
-import org.springdoc.core.configuration.SpringDocJavadocConfiguration
 import org.springdoc.core.configuration.SpringDocKotlinConfiguration
 import org.springdoc.core.configuration.SpringDocKotlinxConfiguration
 import org.springdoc.core.configuration.SpringDocSecurityConfiguration
@@ -36,7 +35,6 @@ import java.io.File
     ProjectInfoAutoConfiguration::class,
     SpringDocConfiguration::class,
     SpringDocConfigProperties::class,
-    SpringDocJavadocConfiguration::class,
     SpringDocKotlinConfiguration::class,
     SpringDocKotlinxConfiguration::class,
     SpringDocSecurityConfiguration::class,

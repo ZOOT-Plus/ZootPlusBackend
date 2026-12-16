@@ -53,7 +53,7 @@ data class TrainingTarget(
     val skill: Int,
     val skillLevel: Int? = null,
     val module: Int? = null,
-    /** Reserved for future structured source data; currently always null. */
+    @field:Schema(description = "Reserved for future structured source data; currently always null.")
     val moduleLevel: Int? = null,
 )
 

@@ -32,14 +32,14 @@ class ArkLevelController(
     @Operation(summary = "获取关卡数据")
     fun getLevels(): MaaResult<List<ArkLevelInfo>> = success(arkLevelService.arkLevelInfos)
 
-    /**
-     * v 仅用于缓存，不查询历史快照。lite=true 只返回近三个月同步的关卡，withSize=true 附带地图尺寸。
-     * 按 v、lite、withSize 的顺序传参，开关只在启用时写作 true。v 匹配且写法规范时缓存一年，否则缓存 60 秒。
-     * If-None-Match 命中时返回 304，无响应体。
-     */
     @GetMapping("/arknights/level/v2")
     @ApiResponse(description = "关卡数据（版本化缓存）")
-    @Operation(summary = "获取关卡数据（v2，内容寻址）")
+    @Operation(
+        summary = "获取关卡数据（v2，内容寻址）",
+        description = "v 仅用于缓存，不查询历史快照。lite=true 只返回近三个月同步的关卡，withSize=true 附带地图尺寸。\n" +
+            " 按 v、lite、withSize 的顺序传参，开关只在启用时写作 true。v 匹配且写法规范时缓存一年，否则缓存 60 秒。\n" +
+            " If-None-Match 命中时返回 304，无响应体。",
+    )
     fun getLevelsV2(
         @RequestParam(required = false) v: String?,
         @RequestParam(defaultValue = "false") lite: Boolean,
@@ -56,10 +56,9 @@ class ArkLevelController(
         return success(payload)
     }
 
-    /** 分别返回完整和精简快照的版本号，供关卡查询的 v 参数使用。 */
     @GetMapping("/arknights/level/v2/version")
     @ApiResponse(description = "关卡数据版本号")
-    @Operation(summary = "获取关卡数据版本号（v2）")
+    @Operation(summary = "获取关卡数据版本号（v2）", description = "分别返回完整和精简快照的版本号，供关卡查询的 v 参数使用。")
     fun getLevelVersions(): MaaResult<LevelVersions> {
         response.setHeader(HttpHeaders.CACHE_CONTROL, LevelCachePolicy.SHORT)
         return success(

@@ -1,6 +1,8 @@
 package plus.maa.backend.controller
 
 import com.github.benmanes.caffeine.cache.stats.CacheStats
+import io.swagger.v3.oas.annotations.Operation
+import io.swagger.v3.oas.annotations.responses.ApiResponse
 import io.swagger.v3.oas.annotations.tags.Tag
 import kotlinx.coroutines.delay
 import kotlinx.serialization.Contextual
@@ -25,20 +27,16 @@ class SystemController(
     private val gitProperties: GitProperties,
     private val buildProperties: BuildProperties,
 ) {
-    /**
-     * 检查服务是否就绪
-     * @return 服务运行提示，响应会延迟一秒
-     */
+    @Operation(summary = "检查服务是否就绪", description = "检查服务是否就绪")
+    @ApiResponse(responseCode = "200", description = "服务运行提示，响应会延迟一秒")
     @GetMapping("/")
     suspend fun test(): MaaResult<Nothing> {
         delay(1000L)
         return MaaResult.success("Maa Copilot Server is Running", null)
     }
 
-    /**
-     * 获取服务版本
-     * @return 构建版本和 Git 提交信息
-     */
+    @Operation(summary = "获取服务版本", description = "获取服务版本")
+    @ApiResponse(responseCode = "200", description = "构建版本和 Git 提交信息")
     @GetMapping("version")
     fun getSystemVersion(): MaaResult<MaaSystemInfo> {
         val info = properties.info
@@ -46,10 +44,8 @@ class SystemController(
         return MaaResult.success(systemInfo)
     }
 
-    /**
-     * 返回进程内缓存统计信息
-     * @return 按缓存名称分组的命中、加载和淘汰统计
-     */
+    @Operation(summary = "返回进程内缓存统计信息", description = "返回进程内缓存统计信息")
+    @ApiResponse(responseCode = "200", description = "按缓存名称分组的命中、加载和淘汰统计")
     @GetMapping("/cache/stat")
     fun getIntraProcessCacheStat(): MaaResult<Map<String, CacheStatInfo>> {
         val ret = mapOf(
