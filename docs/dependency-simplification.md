@@ -15,6 +15,7 @@
 - **已完成：移除 Therapi。** OpenAPI 说明改用显式 Swagger 注解，保留 Scalar 和 `/v3/api-docs`。
 - **已完成：移除 KAPT。** 不再生成项目的 Spring Boot 配置元数据，IDE 可能缺少自定义配置提示，运行时绑定不变。
 - **已完成：移除 Reactor，精简测试依赖。** 后台任务保留 Kotlin 协程。MockMvc 测试直接依赖 `spring-test`，用 kotlinx.serialization 校验 JSON 响应。
+- **已完成：精简容器运行时。** 改用 BellSoft Liberica Alpine JRE 25，不含 `jcmd`、`jstack` 和 `jmap`。Compose 透传 `JAVA_TOOL_OPTIONS`（如 `-Xms64m -Xmx512m`），原有 `JAVA_OPTS` 配置需改名。Spring 参数仍通过 `command` 传入。
 - **下一步：测量资源占用和请求延迟，再决定是否比较其他框架。**
 
 ### 仍需保留的行为

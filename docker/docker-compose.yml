@@ -23,6 +23,8 @@ services:
     image: ghcr.io/zoot-plus/zootplusbackend:latest
     container_name: ZootPlusBackend
     command: --spring.profiles.active=prod
+    environment:
+      - JAVA_TOOL_OPTIONS
     ports:
       - "8080:8080"
     volumes:
