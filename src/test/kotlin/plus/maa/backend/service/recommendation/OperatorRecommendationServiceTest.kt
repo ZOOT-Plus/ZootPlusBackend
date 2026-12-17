@@ -301,11 +301,11 @@ class OperatorRecommendationServiceTest {
                 assertTrue(entered.await(5, SECONDS))
                 assertSame(cached, service.recommend(query))
                 service.rebuild().get(5, SECONDS)
-                assertTrue(service.recommend(query).recommendations.isEmpty())
             } finally {
                 release.countDown()
             }
             assertEquals(1, pending.get(5, SECONDS).recommendations.size)
+            assertTrue(service.recommend(query).recommendations.isEmpty())
             assertTrue(service.recommend(query.copy(coverage = 0.9)).recommendations.isEmpty())
         }
     }
