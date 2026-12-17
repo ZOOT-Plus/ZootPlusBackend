@@ -22,6 +22,25 @@ class RatingRepository(
 ) {
     private val dao: RatingDao = jdbi.onDemand(RatingDao::class.java)
 
+    /** 个人评分发生变化时，只把本次赞踩增量计入目标作业或评论。 */
+    fun rate(type: Rating.KeyType, id: Long, userId: String, rating: RatingType): Boolean {
+        var changed = false
+        jdbi.useTransaction<Exception> { handle ->
+            val previous = handle.attach(RatingDao::class.java)
+                .upsertRating(type, id.toString(), userId, rating, LocalDateTime.now()) ?: return@useTransaction
+            if (previous == rating) return@useTransaction
+
+            val likes = rating.countLike() - previous.countLike()
+            val dislikes = rating.countDislike() - previous.countDislike()
+            when (type) {
+                Rating.KeyType.COPILOT -> handle.attach(CopilotDao::class.java).adjustRating(id, likes, dislikes)
+                Rating.KeyType.COMMENT -> handle.attach(CommentsAreaDao::class.java).adjustRating(id, likes, dislikes)
+            }
+            changed = true
+        }
+        return changed
+    }
+
     fun findByTypeAndKeyAndUserId(type: Rating.KeyType, key: String, userId: String): RatingEntity? =
         dao.findByTypeAndKeyAndUserId(type, key, userId)?.attachSnapshot()
 
@@ -110,6 +129,25 @@ class RatingRepository(
 }
 
 interface RatingDao {
+    // PostgreSQL 18 的 OLD 返回本次写入前的评分。重复评分跳过更新，保留原评分时间。
+    @SqlQuery(
+        """
+        INSERT INTO rating (type, key, user_id, rating, rate_time)
+        VALUES (:type, :key, :userId, :rating, :rateTime)
+        ON CONFLICT (type, key, user_id) DO UPDATE
+        SET rating = EXCLUDED.rating, rate_time = EXCLUDED.rate_time
+        WHERE rating.rating <> EXCLUDED.rating
+        RETURNING COALESCE(OLD.rating, 'NONE')
+        """,
+    )
+    fun upsertRating(
+        @Bind("type") type: Rating.KeyType,
+        @Bind("key") key: String,
+        @Bind("userId") userId: String,
+        @Bind("rating") rating: RatingType,
+        @Bind("rateTime") rateTime: LocalDateTime,
+    ): RatingType?
+
     @SqlQuery(
         """
         SELECT id, type, key, user_id, rating, rate_time

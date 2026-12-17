@@ -205,7 +205,10 @@ class ArkLevelService(
             val content = githubRepo.getContents(github.token, "resource").firstOrNull { it.isFile && "stages.json" == it.name }
             val downloadUrl = checkNotNull(content?.downloadUrl) { "数据不存在" }
 
-            val stale = workIfStale("level:stages:sha", content.sha) {
+            // 地图与开放状态独立同步，stages.json 未变时也可能有新入库的活动关卡。
+            val stale = workIfStale("level:stages:sha", content.sha, hasPendingRows = {
+                withContext(Dispatchers.IO) { arkLevelRepo.hasUnknownOpenStatus(ArkLevelType.ACTIVITIES.display) }
+            }) {
                 logI { "开始下载数据" }
                 val openStages = githubRepo.getRawJson<List<MaaArkStage>>(downloadUrl, MAX_LEVEL_BYTES)
                 val openStageKeys = openStages.map { ArkLevelUtil.getKeyInfoById(it.stageId) }.toSet()
@@ -394,9 +397,13 @@ class ArkLevelService(
     }
 
     /** 返回是否执行过同步；只有整批完成才推进 SHA，失败项下次重试。 */
-    private suspend fun workIfStale(key: String, requiredValue: String, block: suspend () -> Boolean): Boolean {
-        val c = redisCache.getCache<String>(key)
-        if (c == requiredValue) return false
+    private suspend fun workIfStale(
+        key: String,
+        requiredValue: String,
+        hasPendingRows: suspend () -> Boolean = { false },
+        block: suspend () -> Boolean,
+    ): Boolean {
+        if (redisCache.getCache<String>(key) == requiredValue && !hasPendingRows()) return false
         if (block()) redisCache.setData(key, requiredValue)
         return true
     }

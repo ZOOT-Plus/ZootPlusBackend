@@ -21,6 +21,7 @@ enum class MaaStatusCode(
     USERNAME_TAKEN(400, "用户名已存在，请重新取个名字吧"),
     ORIGINAL_PASSWORD_REQUIRED(400, "请输入原密码"),
     ORIGINAL_PASSWORD_INCORRECT(400, "原密码错误"),
+    PASSWORD_TOO_LONG(400, "password cannot be more than 72 bytes"),
     PASSWORD_CHANGE_COOLDOWN(400, "密码修改过于频繁"),
     VERIFICATION_CODE_COOLDOWN(403),
     INVALID_VERIFICATION_CODE(401, "验证码错误"),

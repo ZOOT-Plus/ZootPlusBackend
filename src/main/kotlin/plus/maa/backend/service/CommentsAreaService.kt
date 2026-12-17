@@ -98,31 +98,17 @@ class CommentsAreaService(
         }
 
         val now = LocalDateTime.now()
-        commentsArea.delete = true
-        commentsArea.deleteTime = now
         if (commentsArea.mainCommentId == null) {
             commentsAreaRepository.softDeleteByMainCommentId(commentsId, now)
         }
-        commentsAreaRepository.updateEntity(commentsArea)
+        commentsAreaRepository.softDelete(commentsId, now)
         Cache.invalidateCommentCountById(commentsArea.copilotId)
     }
 
     fun rates(userId: String, commentsRatingDTO: CommentsRatingDTO) {
         val commentId = commentsRatingDTO.commentId
-        val commentsArea = requireCommentsAreaById(commentId)
-
-        val ratingChange = ratingService.rateComment(
-            commentId,
-            userId,
-            RatingType.fromRatingType(commentsRatingDTO.rating),
-        )
-        val (likeCountChange, dislikeCountChange) = ratingService.calcLikeChange(ratingChange)
-
-        // 计数允许并发误差，但不能为负。
-        commentsArea.likeCount = (commentsArea.likeCount + likeCountChange).coerceAtLeast(0)
-        commentsArea.dislikeCount = (commentsArea.dislikeCount + dislikeCountChange).coerceAtLeast(0)
-
-        commentsAreaRepository.updateEntity(commentsArea)
+        requireCommentsAreaById(commentId)
+        ratingService.rateComment(commentId, userId, RatingType.fromRatingType(commentsRatingDTO.rating))
     }
 
     fun topping(userId: Long, commentsToppingDTO: CommentsToppingDTO) {
@@ -130,8 +116,7 @@ class CommentsAreaService(
         val copilot = copilotRepository.findByCopilotId(commentsArea.copilotId)
         if (userId != copilot?.uploaderId) throw MaaResultException(MaaStatusCode.COMMENT_PIN_DENIED)
 
-        commentsArea.topping = commentsToppingDTO.topping
-        commentsAreaRepository.updateEntity(commentsArea)
+        commentsAreaRepository.updateTopping(commentsArea.id, commentsToppingDTO.topping)
     }
 
     fun queriesCommentsArea(request: CommentsQueriesDTO): CommentsAreaInfo {
@@ -209,8 +194,7 @@ class CommentsAreaService(
     fun notificationStatus(userId: Long, id: Long, status: Boolean) {
         val commentsArea = requireCommentsAreaById(id)
         if (userId != commentsArea.uploaderId) throw MaaResultException(MaaStatusCode.COMMENT_EDIT_DENIED)
-        commentsArea.notification = status
-        commentsAreaRepository.updateEntity(commentsArea)
+        commentsAreaRepository.updateNotification(id, status)
     }
 
     private fun requireCommentsAreaById(commentsId: Long, message: String? = MaaStatusCode.COMMENT_NOT_FOUND.message): CommentsAreaEntity =

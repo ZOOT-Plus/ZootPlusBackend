@@ -25,6 +25,7 @@ import plus.maa.backend.repository.ktorm.ArkLevelRepository
 import java.time.LocalDateTime
 import kotlin.test.assertEquals
 import kotlin.test.assertFailsWith
+import kotlin.test.assertNotNull
 import kotlin.test.assertNull
 
 class ArkLevelServiceTest : TestDbSupport() {
@@ -202,5 +203,26 @@ class ArkLevelServiceTest : TestDbSupport() {
         assertEquals(UpdatedAtBackfillStat(scanned = 1, outOfWindow = 1), stat)
         assertEquals(concurrent, levels.findById(row.id)!!.updatedAt)
         verify(exactly = 0) { events.publishEvent(ArkLevelsSyncedEvent) }
+    }
+
+    @Test
+    fun unchangedStageFileStillAppliesToNewActivityRows() = runTest {
+        coEvery { github.getContents(any(), "resource") } returns listOf(
+            GithubContent("stages.json", "resource/stages.json", "sha", 42, "file", "https://example.org/stages.json", "", ""),
+        )
+        files["stages.json"] = """[{"code":"CB-EX8","stageId":"act5d0_ex08"}]"""
+        service.updateActivitiesOpenStatus()
+        levels.insertEntity(ArkLevelEntity(stageId = "act5d0_01", catOne = ArkLevelType.ACTIVITIES.display))
+        levels.insertEntity(ArkLevelEntity(stageId = "act6d0_01", catOne = ArkLevelType.ACTIVITIES.display))
+        service.updateActivitiesOpenStatus()
+
+        assertEquals(true, levels.findByStageId("act5d0_01")?.isOpen)
+        val closed = levels.findByStageId("act6d0_01")!!
+        assertEquals(false, closed.isOpen)
+        assertNotNull(closed.closeTime)
+
+        levels.insertEntity(ArkLevelEntity(catOne = ArkLevelType.MAINLINE.display))
+        service.updateActivitiesOpenStatus()
+        coVerify(exactly = 2) { github.getRaw("https://example.org/stages.json", any()) }
     }
 }

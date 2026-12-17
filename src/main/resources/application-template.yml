@@ -17,7 +17,8 @@ maa-copilot:
   backup:
     uri: https://github.com/ZOOT-Plus/zoot-plus-store.git
     branch: main
-    token: ${COPILOT_BACKUP_TOKEN:}
+    # 启用备份时，在部署机的 application-prod.yml 中填写专用 GitHub 令牌，不加 Bearer 前缀。
+    token: ""
     disabled: true
     username: maacopilotbot
     email: copilot@maa.plus

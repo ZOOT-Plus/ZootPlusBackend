@@ -20,7 +20,9 @@ import plus.maa.backend.service.model.CopilotSetStatus
 sealed interface CopilotCUDRequest {
     val content: String
     val id: Long?
-    val status: CopilotSetStatus
+
+    @get:Schema(description = "省略时，上传默认公开，编辑保留当前可见性。")
+    val status: CopilotSetStatus?
 }
 
 @Serializable
@@ -30,7 +32,7 @@ data class PrtsCUDRequest(
     @JsonSchemaMatch(schema = JsonSchemaMatchValidator.COPILOT_SCHEMA_JSON)
     override val content: String = "",
     override val id: Long? = null,
-    override val status: CopilotSetStatus = CopilotSetStatus.PUBLIC,
+    override val status: CopilotSetStatus? = null,
 ) : CopilotCUDRequest
 
 @Serializable
@@ -40,7 +42,7 @@ data class VideoCUDRequest(
     @JsonSchemaMatch(schema = JsonSchemaMatchValidator.COPILOT_VIDEO_SCHEMA_JSON)
     override val content: String = "",
     override val id: Long? = null,
-    override val status: CopilotSetStatus = CopilotSetStatus.PUBLIC,
+    override val status: CopilotSetStatus? = null,
 ) : CopilotCUDRequest
 
 @Schema(description = "删除作业只需提供 id，无需指定 type。")

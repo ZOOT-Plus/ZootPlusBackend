@@ -7,20 +7,19 @@ import org.jdbi.v3.core.Jdbi
 import org.jdbi.v3.core.statement.Query
 import org.jdbi.v3.core.statement.Update
 import org.jdbi.v3.sqlobject.customizer.AllowUnusedBindings
+import org.jdbi.v3.sqlobject.customizer.Bind
 import org.jdbi.v3.sqlobject.kotlin.BindKotlin
 import org.jdbi.v3.sqlobject.statement.GetGeneratedKeys
 import org.jdbi.v3.sqlobject.statement.SqlBatch
+import org.jdbi.v3.sqlobject.statement.SqlQuery
 import org.jdbi.v3.sqlobject.statement.SqlUpdate
 import org.springframework.stereotype.Repository
 import plus.maa.backend.repository.entity.CopilotEntity
 import plus.maa.backend.repository.entity.OperatorEntity
+import plus.maa.backend.service.model.CommentStatus
 import plus.maa.backend.service.model.CopilotSetStatus
 import plus.maa.backend.service.model.CopilotType
-import java.time.Duration
 import java.time.LocalDateTime
-
-private const val COPILOT_SNAPSHOT_MAX_SIZE = 20_000L
-private val COPILOT_SNAPSHOT_TTL: Duration = Duration.ofDays(14)
 
 @Repository
 class CopilotRepository(private val jdbi: Jdbi) {
@@ -41,9 +40,9 @@ class CopilotRepository(private val jdbi: Jdbi) {
         }
     }
 
-    private val snapshots: Cache<Long, CopilotEntity> = Caffeine.newBuilder()
-        .maximumSize(COPILOT_SNAPSHOT_MAX_SIZE)
-        .expireAfterWrite(COPILOT_SNAPSHOT_TTL)
+    // 弱键按对象身份比较。同一作业的并发编辑各用自己的快照，实体回收后快照也可释放。
+    private val snapshots: Cache<CopilotEntity, CopilotEntity> = Caffeine.newBuilder()
+        .weakKeys()
         .build()
 
     fun getNotDeletedQuery(): List<CopilotEntity> = queryEntities(
@@ -85,6 +84,8 @@ class CopilotRepository(private val jdbi: Jdbi) {
         copilotId,
     )
 
+    fun existsNotDeleted(copilotId: Long): Boolean = dao.existsNotDeleted(copilotId)
+
     /** 包含已软删除的作业。 */
     fun findByCopilotId(copilotId: Long): CopilotEntity? = queryEntity(
         "SELECT * FROM copilot WHERE copilot_id = ?",
@@ -125,7 +126,7 @@ class CopilotRepository(private val jdbi: Jdbi) {
 
     /** 只更新相对上次读写快照发生变化的列；快照缺失时更新全部非主键列。 */
     fun updateEntity(copilot: CopilotEntity): CopilotEntity {
-        val snapshot = snapshots.getIfPresent(copilot.copilotId)
+        val snapshot = snapshots.getIfPresent(copilot)
         if (snapshot == null) {
             dao.updateAll(copilot)
         } else {
@@ -172,6 +173,33 @@ class CopilotRepository(private val jdbi: Jdbi) {
         h.createQuery("SELECT COUNT(*) FROM copilot")
             .mapTo(Long::class.java)
             .one()
+    }
+
+    fun softDelete(id: Long) = dao.softDelete(id, LocalDateTime.now())
+
+    fun updateNotification(id: Long, enabled: Boolean) = dao.updateNotification(id, enabled)
+
+    fun updateCommentStatus(id: Long, status: CommentStatus) = dao.updateCommentStatus(id, status)
+
+    fun updateContent(id: Long, stageName: String, content: String, title: String?, details: String?, status: CopilotSetStatus?) {
+        val visibility = if (status == null) "" else ", status = :status"
+        jdbi.useHandle<Exception> { handle ->
+            val update = handle.createUpdate(
+                """
+                UPDATE copilot SET stage_name = :stageName, content = :content, upload_time = :now,
+                    title = COALESCE(:title, title), details = COALESCE(:details, details)$visibility
+                WHERE copilot_id = :id
+                """,
+            )
+                .bind("id", id)
+                .bind("stageName", stageName)
+                .bind("content", content)
+                .bind("now", LocalDateTime.now())
+                .bind("title", title)
+                .bind("details", details)
+            if (status != null) update.bind("status", status)
+            update.execute()
+        }
     }
 
     fun incrViews(id: Long) {
@@ -320,7 +348,7 @@ class CopilotRepository(private val jdbi: Jdbi) {
     }.also { rows -> rows.forEach { remember(it) } }
 
     private fun remember(copilot: CopilotEntity) {
-        snapshots.put(copilot.copilotId, copilot.copy())
+        snapshots.put(copilot, copilot.copy())
     }
 
     private fun Query.bindAll(args: List<Any?>): Query {
@@ -359,6 +387,32 @@ data class HotScoreUpdate(
 )
 
 interface CopilotDao {
+    @SqlQuery("""SELECT EXISTS (SELECT 1 FROM copilot WHERE copilot_id = :id AND "delete" = FALSE)""")
+    fun existsNotDeleted(@Bind("id") id: Long): Boolean
+
+    @SqlUpdate("""UPDATE copilot SET "delete" = TRUE, delete_time = :now WHERE copilot_id = :id""")
+    fun softDelete(@Bind("id") id: Long, @Bind("now") now: LocalDateTime)
+
+    @SqlUpdate("UPDATE copilot SET notification = :enabled WHERE copilot_id = :id")
+    fun updateNotification(@Bind("id") id: Long, @Bind("enabled") enabled: Boolean)
+
+    @SqlUpdate("UPDATE copilot SET comment_status = :status WHERE copilot_id = :id")
+    fun updateCommentStatus(@Bind("id") id: Long, @Bind("status") status: CommentStatus)
+
+    // 直接对数据库里的当前计数加减，避免并发评分时用旧值覆盖新值。
+    @SqlUpdate(
+        """
+        UPDATE copilot SET (like_count, dislike_count, rating_level, rating_ratio) = (
+            SELECT likes, dislikes, ratio * 10, ratio
+            FROM (
+                SELECT likes, dislikes, COALESCE(ROUND(CAST(likes AS numeric) / NULLIF(likes + dislikes, 0), 1), 0) AS ratio
+                FROM (VALUES (GREATEST(like_count + :likes, 0), GREATEST(dislike_count + :dislikes, 0))) AS counts(likes, dislikes)
+            ) AS score
+        ) WHERE copilot_id = :id
+        """,
+    )
+    fun adjustRating(@Bind("id") id: Long, @Bind("likes") likes: Long, @Bind("dislikes") dislikes: Long)
+
     @SqlUpdate(
         """
         INSERT INTO copilot (type, stage_name, uploader_id, views, rating_level, rating_ratio,

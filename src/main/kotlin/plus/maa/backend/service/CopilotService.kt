@@ -41,7 +41,6 @@ import plus.maa.backend.service.model.CopilotSetStatus
 import plus.maa.backend.service.model.CopilotType
 import plus.maa.backend.service.model.RatingType
 import plus.maa.backend.service.sensitiveword.SensitiveWordService
-import java.math.RoundingMode
 import java.time.LocalDateTime
 import java.time.temporal.ChronoUnit
 import java.util.concurrent.atomic.AtomicLong
@@ -123,7 +122,7 @@ class CopilotService(
             firstUploadTime = now,
             uploadTime = now,
             content = request.content,
-            status = request.status,
+            status = request.status ?: CopilotSetStatus.PUBLIC,
             commentStatus = CommentStatus.ENABLED,
             delete = false,
             deleteTime = null,
@@ -135,7 +134,7 @@ class CopilotService(
         if (!opers.isNullOrEmpty()) {
             copilotRepository.insertOperators(copilotId, opers.map { it.name })
         }
-        if (request.status == CopilotSetStatus.PUBLIC) {
+        if (entity.status == CopilotSetStatus.PUBLIC) {
             try {
                 siteMessageService.notifyCopilotPublished(loginUserId, copilotId, entity.title)
             } catch (e: Exception) {
@@ -145,12 +144,11 @@ class CopilotService(
         return copilotId
     }
 
-    fun delete(loginUserId: Long, copilotIdToDelete: Long?) = userEditCopilot(loginUserId, copilotIdToDelete) {
-        delete = true
-        deleteTime = LocalDateTime.now()
-    }.apply {
-        deleteCacheWhenMatchCopilotId(copilotId)
-        Cache.invalidateCopilotInfoByCid(copilotId)
+    fun delete(loginUserId: Long, copilotIdToDelete: Long?) {
+        val id = requireEditableCopilot(loginUserId, copilotIdToDelete).copilotId
+        copilotRepository.softDelete(id)
+        deleteCacheWhenMatchCopilotId(id)
+        Cache.invalidateCopilotInfoByCid(id)
     }
 
     fun getCopilotById(userIdOrIpAddress: String, id: Long): CopilotInfo? {
@@ -358,56 +356,27 @@ class CopilotService(
     }
 
     fun update(loginUserId: Long, request: CopilotCUDRequest) {
-        var cIdToDeleteCache: Long? = null
-
         val dto = request.parseContent()
-        val requestType = request.copilotType()
-        userEditCopilot(loginUserId, request.id) {
-            if (type != requestType) {
-                throw MaaResultException(MaaStatusCode.COPILOT_TYPE_CHANGE)
-            }
+        val copilot = requireEditableCopilot(loginUserId, request.id)
+        if (copilot.type != request.copilotType()) throw MaaResultException(MaaStatusCode.COPILOT_TYPE_CHANGE)
 
-            if (status == CopilotSetStatus.PUBLIC && request.status == CopilotSetStatus.PRIVATE) cIdToDeleteCache = copilotId
-
-            stageName = dto.stageName
-            title = dto.doc?.title ?: title
-            details = dto.doc?.details ?: details
-            content = request.content
-            status = request.status
-            uploadTime = LocalDateTime.now()
-        }.apply {
-            Cache.invalidateCopilotInfoByCid(copilotId)
-            copilotRepository.replaceOperators(copilotId, dto.opers?.map { it.name } ?: emptyList())
-        }
-
-        cIdToDeleteCache?.let {
-            deleteCacheWhenMatchCopilotId(it)
-        }
+        val id = copilot.copilotId
+        val visibilityChange = request.status?.takeIf { it != copilot.status }
+        copilotRepository.updateContent(id, dto.stageName, request.content, dto.doc?.title, dto.doc?.details, visibilityChange)
+        Cache.invalidateCopilotInfoByCid(id)
+        copilotRepository.replaceOperators(id, dto.opers?.map { it.name }.orEmpty())
+        if (visibilityChange == CopilotSetStatus.PRIVATE) deleteCacheWhenMatchCopilotId(id)
     }
 
     fun rates(userIdOrIpAddress: String, request: CopilotRatingReq) {
-        val copilot = copilotRepository.findNotDeletedCopilotId(request.id)
-            ?: throw MaaResultException(MaaStatusCode.COPILOT_NOT_FOUND)
-
-        val ratingChange = ratingService.rateCopilot(
+        if (!copilotRepository.existsNotDeleted(request.id)) throw MaaResultException(MaaStatusCode.COPILOT_NOT_FOUND)
+        val changed = ratingService.rateCopilot(
             request.id,
             userIdOrIpAddress,
             RatingType.fromRatingType(request.rating),
         )
-        val (likeCountChange, dislikeCountChange) = ratingService.calcLikeChange(ratingChange)
-
-        if (likeCountChange == 0L && dislikeCountChange == 0L) return
-
-        val likeCount = (copilot.likeCount + likeCountChange).coerceAtLeast(0)
-        val ratingCount = (likeCount + copilot.dislikeCount + dislikeCountChange).coerceAtLeast(0)
-
-        val rawRatingLevel = if (ratingCount != 0L) likeCount.toDouble() / ratingCount else 0.0
-        val ratingLevel = rawRatingLevel.toBigDecimal().setScale(1, RoundingMode.HALF_UP).toDouble()
-        copilot.likeCount = likeCount
-        copilot.dislikeCount = ratingCount - likeCount
-        copilot.ratingLevel = (ratingLevel * 10).toInt()
-        copilot.ratingRatio = ratingLevel
-        copilotRepository.updateEntity(copilot)
+        if (!changed) return
+        Cache.invalidateCopilotInfoByCid(request.id)
 
         // 排行按近期评分变动次数，而非好评数。
         redisCache.incZSet(
@@ -441,21 +410,22 @@ class CopilotService(
         status = status,
     )
 
-    fun notificationStatus(userId: Long, copilotId: Long, status: Boolean) = userEditCopilot(userId, copilotId) {
-        notification = status
+    fun notificationStatus(userId: Long, copilotId: Long, status: Boolean) {
+        requireEditableCopilot(userId, copilotId)
+        copilotRepository.updateNotification(copilotId, status)
     }
 
-    fun commentStatus(userId: Long, copilotId: Long, status: CommentStatus) = userEditCopilot(userId, copilotId) {
-        commentStatus = status
+    fun commentStatus(userId: Long, copilotId: Long, status: CommentStatus) {
+        requireEditableCopilot(userId, copilotId)
+        copilotRepository.updateCommentStatus(copilotId, status)
+        Cache.invalidateCopilotInfoByCid(copilotId)
     }
 
-    fun userEditCopilot(userId: Long?, copilotId: Long?, edit: CopilotEntity.() -> Unit): CopilotEntity {
+    private fun requireEditableCopilot(userId: Long, copilotId: Long?): CopilotEntity {
         val cId = copilotId ?: throw MaaResultException(MaaStatusCode.COPILOT_ID_REQUIRED)
         val copilot = copilotRepository.findNotDeletedCopilotId(cId)
             ?: throw MaaResultException(MaaStatusCode.COPILOT_NOT_FOUND, "copilot 不存在")
         if (copilot.uploaderId != userId) throw MaaResultException(MaaStatusCode.COPILOT_EDIT_DENIED)
-        copilot.apply(edit)
-        copilotRepository.updateEntity(copilot)
         return copilot
     }
 

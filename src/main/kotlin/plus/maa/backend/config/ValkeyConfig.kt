@@ -38,13 +38,13 @@ class ValkeyConfig {
             .ssl(ssl.enabled || uri?.scheme == "rediss")
             .sslParameters(SSLParameters().apply { endpointIdentificationAlgorithm = "HTTPS" })
         val address = if (uri == null) {
-            client.user(username).password(password).database(database)
+            client.user(username).password(password?.takeUnless(String::isBlank)).database(database)
             HostAndPort(host, port)
         } else {
             require(uri.scheme in setOf("redis", "rediss") && uri.host != null) { "Invalid spring.data.redis.url" }
             // Spring 也接受 redis://password@host，不带冒号时整段都是密码。
             client.user(uri.userInfo?.substringBefore(':', "")?.ifEmpty { null })
-                .password(uri.userInfo?.substringAfter(':'))
+                .password(uri.userInfo?.substringAfter(':')?.takeUnless(String::isBlank))
                 .database(JedisURIHelper.getDBIndex(uri))
             HostAndPort(uri.host, if (uri.port == -1) 6379 else uri.port)
         }

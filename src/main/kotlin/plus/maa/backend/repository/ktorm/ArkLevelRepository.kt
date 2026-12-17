@@ -186,6 +186,13 @@ class ArkLevelRepository(
         }
     }
 
+    fun hasUnknownOpenStatus(catOne: String): Boolean = jdbi.withHandleUnchecked { handle ->
+        handle.createQuery("SELECT EXISTS (SELECT 1 FROM ark_level WHERE cat_one = :catOne AND is_open IS NULL)")
+            .bind("catOne", catOne)
+            .mapTo<Boolean>()
+            .one()
+    }
+
     fun findAllByCatOne(catOne: String, request: PageRequest): Page<ArkLevelEntity> {
         val total = jdbi.withHandleUnchecked { handle ->
             handle.createQuery("SELECT COUNT(*) FROM ark_level WHERE cat_one = :catOne")

@@ -56,22 +56,29 @@ class UserService(
         )
     }
 
-    fun modifyPassword(userId: Long, rawPassword: String, originPassword: String? = null, verifyOriginPassword: Boolean = true) {
+    // BCrypt 限制 UTF-8 字节数，字符数校验无法覆盖多字节密码。必须在消费验证码之前检查。
+    private fun validateNewPassword(password: String) {
+        if (password.encodeToByteArray().size > 72) throw MaaResultException(MaaStatusCode.PASSWORD_TOO_LONG)
+    }
+
+    fun modifyPassword(userId: Long, rawPassword: String, originPassword: String?) {
         val userEntity = userRepository.findById(userId) ?: return
-        val maaUser = userEntity.toMaaUser()
-        if (verifyOriginPassword) {
-            if (originPassword.isNullOrEmpty()) throw MaaResultException(MaaStatusCode.ORIGINAL_PASSWORD_REQUIRED)
-            if (!passwordEncoder.matches(originPassword, maaUser.password)) {
-                throw MaaResultException(MaaStatusCode.ORIGINAL_PASSWORD_INCORRECT)
-            }
-            if (ChronoUnit.MINUTES.between(maaUser.pwdUpdateTime, Instant.now()) < 10L) {
-                throw MaaResultException(MaaStatusCode.PASSWORD_CHANGE_COOLDOWN)
-            }
+        if (originPassword.isNullOrEmpty()) throw MaaResultException(MaaStatusCode.ORIGINAL_PASSWORD_REQUIRED)
+        if (!passwordEncoder.matches(originPassword, userEntity.password)) {
+            throw MaaResultException(MaaStatusCode.ORIGINAL_PASSWORD_INCORRECT)
         }
+        if (ChronoUnit.MINUTES.between(userEntity.pwdUpdateTime, Instant.now()) < 10L) {
+            throw MaaResultException(MaaStatusCode.PASSWORD_CHANGE_COOLDOWN)
+        }
+        validateNewPassword(rawPassword)
+        savePassword(userEntity, rawPassword)
+    }
+
+    private fun savePassword(userEntity: UserEntity, rawPassword: String) {
         userEntity.password = passwordEncoder.encode(rawPassword)!!
         userEntity.pwdUpdateTime = Instant.now()
         userRepository.save(userEntity)
-        Cache.invalidateMaaUserById(userId.toString())
+        Cache.invalidateMaaUserById(userEntity.userId.toString())
     }
 
     private fun validateUserName(name: String) {
@@ -82,6 +89,7 @@ class UserService(
     fun register(registerDTO: RegisterDTO): MaaUserInfo {
         val userName = registerDTO.userName.trim()
         validateUserName(userName)
+        validateNewPassword(registerDTO.password)
 
         emailService.verifyVCode(registerDTO.email, registerDTO.registrationToken)
 
@@ -147,9 +155,11 @@ class UserService(
     }
 
     fun modifyPasswordByActiveCode(passwordResetDTO: PasswordResetDTO) {
+        validateNewPassword(passwordResetDTO.password)
         emailService.verifyVCode(passwordResetDTO.email, passwordResetDTO.activeCode)
         val userEntity = userRepository.findByEmail(passwordResetDTO.email)
-        modifyPassword(userEntity!!.userId, passwordResetDTO.password, verifyOriginPassword = false)
+            ?: throw MaaResultException(MaaStatusCode.MAA_USER_NOT_FOUND)
+        savePassword(userEntity, passwordResetDTO.password)
     }
 
     fun checkUserExistByEmail(email: String) {

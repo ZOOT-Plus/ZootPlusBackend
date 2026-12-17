@@ -62,6 +62,24 @@ interface CommentsAreaDao {
     )
     fun update(@BindKotlin entity: CommentsAreaEntity): Int
 
+    @SqlUpdate(
+        """
+        UPDATE comments_area SET like_count = GREATEST(like_count + :likes, 0),
+            dislike_count = GREATEST(dislike_count + :dislikes, 0)
+        WHERE id = :id
+        """,
+    )
+    fun adjustRating(@Bind("id") id: Long, @Bind("likes") likes: Long, @Bind("dislikes") dislikes: Long)
+
+    @SqlUpdate("""UPDATE comments_area SET "delete" = TRUE, delete_time = :now WHERE id = :id""")
+    fun softDelete(@Bind("id") id: Long, @Bind("now") now: LocalDateTime)
+
+    @SqlUpdate("UPDATE comments_area SET topping = :topping WHERE id = :id")
+    fun updateTopping(@Bind("id") id: Long, @Bind("topping") topping: Boolean)
+
+    @SqlUpdate("UPDATE comments_area SET notification = :enabled WHERE id = :id")
+    fun updateNotification(@Bind("id") id: Long, @Bind("enabled") enabled: Boolean)
+
     @SqlQuery("SELECT EXISTS(SELECT 1 FROM comments_area WHERE id = :id)")
     fun existsById(@Bind("id") id: Long): Boolean
 
@@ -217,6 +235,12 @@ class CommentsAreaRepository(
     }
 
     fun deleteById(id: Any): Boolean = dao.deleteById(id as Long) > 0
+
+    fun softDelete(id: Long, now: LocalDateTime) = dao.softDelete(id, now)
+
+    fun updateTopping(id: Long, topping: Boolean) = dao.updateTopping(id, topping)
+
+    fun updateNotification(id: Long, enabled: Boolean) = dao.updateNotification(id, enabled)
 
     fun softDeleteByMainCommentId(mainCommentId: Long, deleteTime: LocalDateTime): Int =
         dao.softDeleteByMainCommentId(mainCommentId, true, deleteTime)

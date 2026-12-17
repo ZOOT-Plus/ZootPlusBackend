@@ -40,7 +40,9 @@
 
 `maa-copilot.backup` 默认指向 [ZOOT-Plus/zoot-plus-store](https://github.com/ZOOT-Plus/zoot-plus-store) 的 `main` 分支。`username` 和 `email` 同时指定 Git 作者与提交者，默认 `maacopilotbot <copilot@maa.plus>`，与令牌所属账号无关。
 
-按模板通过 `COPILOT_BACKUP_TOKEN` 注入 `backup.token`，使用仅限该仓库的[细粒度令牌](https://docs.github.com/en/authentication/keeping-your-account-and-data-secure/managing-your-personal-access-tokens)（Contents: write）。不复用下载令牌或 Webhook 密钥。旧的 `dir` 和 SSH 密钥不再使用，切换前检查工作树是否有未推送的提交。
+在部署机的 `application-prod.yml` 中填写 `maa-copilot.backup.token`（不带 `Bearer` 前缀），并将 `maa-copilot.backup.disabled` 设为 `false`。如需定时备份，还要将 `maa-copilot.task-cron.copilot-update` 从 `"-"` 改为所需的 cron 表达式（北京时间）。Docker Compose 从 `docker/application-prod.yml` 只读挂载该文件。请勿提交含令牌的配置文件。
+
+使用仅限备份仓库的[细粒度令牌](https://docs.github.com/en/authentication/keeping-your-account-and-data-secure/managing-your-personal-access-tokens)（Contents: write）。不复用下载令牌或 Webhook 密钥。旧的 `dir` 和 SSH 密钥不再使用，切换前检查工作树是否有未推送的提交。
 
 `CopilotBackupTask` 只查询近 60 天上传或删除的作业，不是完整快照。专用仓库中以 `<作业 ID>.json` 命名的普通文件视为备份：分类变更时移除旧路径，删除或转私有时按 ID 清理，窗口外或关卡未匹配的公开作业保持原样。删除当前文件不会抹掉 Git 历史。
 

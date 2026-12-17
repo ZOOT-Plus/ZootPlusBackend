@@ -1,41 +1,105 @@
 package plus.maa.backend.service
 
+import io.mockk.every
+import io.mockk.mockk
+import io.mockk.spyk
 import org.junit.jupiter.api.Assertions.assertEquals
+import org.junit.jupiter.api.Assertions.assertFalse
 import org.junit.jupiter.api.Assertions.assertNotEquals
 import org.junit.jupiter.api.Assertions.assertNull
+import org.junit.jupiter.api.Assertions.assertTrue
+import org.junit.jupiter.api.BeforeEach
 import org.junit.jupiter.api.Test
+import plus.maa.backend.controller.request.comments.CommentsRatingDTO
+import plus.maa.backend.controller.request.comments.CommentsToppingDTO
 import plus.maa.backend.repository.TestDbSupport
+import plus.maa.backend.repository.entity.CommentsAreaEntity
+import plus.maa.backend.repository.entity.CopilotEntity
 import plus.maa.backend.repository.entity.Rating
+import plus.maa.backend.repository.ktorm.CommentsAreaRepository
+import plus.maa.backend.repository.ktorm.CopilotRepository
 import plus.maa.backend.repository.ktorm.RatingRepository
 import plus.maa.backend.service.model.RatingType
+import java.util.concurrent.Callable
+import java.util.concurrent.Executors
 
 class RatingServiceTest : TestDbSupport() {
+    private val copilots = CopilotRepository(jdbi)
     private val ratingRepository = RatingRepository(jdbi)
     private val service = RatingService(ratingRepository)
 
+    @BeforeEach
+    fun insertCopilot() {
+        copilots.insertEntity(CopilotEntity(copilotId = 100, uploaderId = 9))
+    }
+
     @Test
-    fun ratingChangesReuseOneRowAndReturnTheCorrectCountDeltas() {
+    fun repeatedVotesReuseOneRowAndOnlyChangesAffectTheCounts() {
         fun rate(value: RatingType) = service.rateCopilot(100, "user", value)
         assertNull(service.findPersonalRatingOfCopilot("user", 100))
 
-        val first = rate(RatingType.LIKE)
-        assertEquals(RatingType.NONE, first.first.rating)
-        assertEquals(1L to 0L, service.calcLikeChange(first))
-        assertEquals(RatingType.LIKE, service.findPersonalRatingOfCopilot("user", 100)!!.rating)
+        assertTrue(rate(RatingType.LIKE))
+        val first = service.findPersonalRatingOfCopilot("user", 100)!!
+        assertEquals(RatingType.LIKE, first.rating)
+        assertFalse(rate(RatingType.LIKE))
+        assertEquals(first, service.findPersonalRatingOfCopilot("user", 100))
 
-        val repeated = rate(RatingType.LIKE)
-        assertEquals(repeated.first, repeated.second)
-        assertEquals(0L to 0L, service.calcLikeChange(repeated))
-
-        val changed = rate(RatingType.DISLIKE)
-        assertEquals(-1L to 1L, service.calcLikeChange(changed))
-        assertEquals(first.second.id, changed.second.id)
-        assertEquals(RatingType.DISLIKE, service.findPersonalRatingOfCopilot("user", 100)!!.rating)
+        assertTrue(rate(RatingType.DISLIKE))
+        val changed = service.findPersonalRatingOfCopilot("user", 100)!!
+        assertEquals(first.id, changed.id)
+        assertEquals(RatingType.DISLIKE, changed.rating)
+        val disliked = copilots.findById(100L)!!
+        assertEquals(0L, disliked.likeCount)
+        assertEquals(1L, disliked.dislikeCount)
         assertEquals(1L, ratingRepository.count())
+
+        assertTrue(rate(RatingType.NONE))
+        val cleared = copilots.findById(100L)!!
+        assertEquals(0L, cleared.dislikeCount)
+        assertEquals(0, cleared.ratingLevel)
+        assertEquals(0.0, cleared.ratingRatio)
+    }
+
+    @Test
+    fun concurrentRatingsCountEachVoterOnce() {
+        val requests = List(64) { index ->
+            val voter = index / 2
+            val vote = if (voter % 4 == 0) RatingType.DISLIKE else RatingType.LIKE
+            Callable { service.rateCopilot(100, voter.toString(), vote) }
+        }
+        Executors.newFixedThreadPool(8).use { pool ->
+            assertEquals(32, pool.invokeAll(requests).count { it.get() })
+        }
+        val result = copilots.findById(100L)!!
+        assertEquals(24L, result.likeCount)
+        assertEquals(8L, result.dislikeCount)
+        assertEquals(0.8, result.ratingRatio)
+        assertEquals(8, result.ratingLevel)
+    }
+
+    @Test
+    fun ratingInFlightDoesNotRestoreADeletedCommentOrUndoItsSettings() {
+        val comments = CommentsAreaRepository(jdbi)
+        val id = comments.insertEntity(CommentsAreaEntity(copilotId = 100, uploaderId = 7)).id
+        val ratings = spyk(service)
+        val area = CommentsAreaService(comments, ratings, copilots, mockk(), mockk(), mockk())
+        every { ratings.rateComment(any(), any(), any()) } answers {
+            area.topping(9, CommentsToppingDTO(id))
+            area.notificationStatus(7, id, true)
+            area.deleteComments(7, id)
+            callOriginal()
+        }
+        area.rates("user", CommentsRatingDTO(id, "Like"))
+        val updated = comments.findById(id)!!
+        assertEquals(true, updated.delete)
+        assertEquals(true, updated.notification)
+        assertEquals(true, updated.topping)
+        assertEquals(1L, updated.likeCount)
     }
 
     @Test
     fun rateCommentAndCopilotUseDistinctTriples() {
+        CommentsAreaRepository(jdbi).insertEntity(CommentsAreaEntity(id = 100, copilotId = 100))
         service.rateComment(100L, "user-1", RatingType.LIKE)
         service.rateCopilot(100L, "user-1", RatingType.DISLIKE)
 

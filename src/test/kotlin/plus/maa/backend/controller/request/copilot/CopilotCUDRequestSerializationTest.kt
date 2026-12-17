@@ -15,7 +15,7 @@ class CopilotCUDRequestSerializationTest {
     @Test
     fun bothCodecsAgreeOnRequestTypesAndFields() {
         val cases = mapOf<String, CopilotCUDRequest>(
-            """{"type":"PRTS","content":"{}","id":7,"status":"PUBLIC"}""" to PrtsCUDRequest("{}", 7),
+            """{"type":"PRTS","content":"{}","id":7,"status":"PUBLIC"}""" to PrtsCUDRequest("{}", 7, CopilotSetStatus.PUBLIC),
             """{"type":"VIDEO","content":"c","id":8,"status":"PRIVATE"}""" to VideoCUDRequest("c", 8, CopilotSetStatus.PRIVATE),
         )
         for ((body, request) in cases) {
@@ -28,7 +28,7 @@ class CopilotCUDRequestSerializationTest {
     }
 
     @Test
-    fun missingOrNullDiscriminatorDefaultsToPublicPrts() {
+    fun missingOrNullDiscriminatorDefaultsToPrtsWithoutSettingVisibility() {
         for (body in listOf("""{"content":"{}","id":1}""", """{"type":null,"content":"{}","id":1}""")) {
             assertEquals(PrtsCUDRequest("{}", 1), json.decodeFromString<CopilotCUDRequest>(body))
         }

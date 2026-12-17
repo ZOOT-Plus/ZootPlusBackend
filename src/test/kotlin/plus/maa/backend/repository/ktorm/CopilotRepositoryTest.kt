@@ -58,6 +58,20 @@ class CopilotRepositoryTest : TestDbSupport() {
     }
 
     @Test
+    fun overlappingEditsToTheSameCopilotKeepTheirOwnSnapshots() {
+        val id = repo.insertEntity(copilot).copilotId
+        val settings = repo.findByCopilotId(id)!!
+        val edit = repo.findByCopilotId(id)!!
+        edit.status = CopilotSetStatus.PRIVATE
+        edit.title = "private"
+        repo.updateEntity(edit)
+
+        settings.notification = true
+        repo.updateEntity(settings)
+        assertEquals(edit.copy(notification = true), repo.findByCopilotId(id))
+    }
+
+    @Test
     fun activeQueriesRequireExplicitlyNonDeletedRows() {
         val first = repo.insertEntity(copilot.copy())
         val deleted = repo.insertEntity(copilot.copy())

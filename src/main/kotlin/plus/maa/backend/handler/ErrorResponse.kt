@@ -34,7 +34,7 @@ internal val MaaStatusCode.httpStatus: HttpStatus
 
         MaaStatusCode.MAA_ACTIVE_ERROR, MaaStatusCode.MAA_REGISTRATION_CODE_NOT_FOUND,
         MaaStatusCode.INVALID_PAGE_SIZE, MaaStatusCode.INVALID_USERNAME, MaaStatusCode.ORIGINAL_PASSWORD_REQUIRED,
-        MaaStatusCode.ORIGINAL_PASSWORD_INCORRECT, MaaStatusCode.SELF_FOLLOW,
+        MaaStatusCode.ORIGINAL_PASSWORD_INCORRECT, MaaStatusCode.PASSWORD_TOO_LONG, MaaStatusCode.SELF_FOLLOW,
         MaaStatusCode.FOLLOW_REQUIRED, MaaStatusCode.COPILOT_PARSE_FAILED,
         MaaStatusCode.COPILOT_TYPE_CHANGE, MaaStatusCode.COPILOT_SET_LIMIT,
         MaaStatusCode.COPILOT_ID_REQUIRED, MaaStatusCode.COMMENT_TOO_LONG, MaaStatusCode.SENSITIVE_WORD,

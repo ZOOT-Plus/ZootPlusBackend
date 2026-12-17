@@ -2,6 +2,7 @@ package plus.maa.backend.handler
 
 import io.mockk.every
 import io.mockk.mockk
+import io.mockk.verify
 import kotlinx.serialization.json.JsonPrimitive
 import kotlinx.serialization.json.buildJsonObject
 import kotlinx.serialization.json.jsonObject
@@ -14,6 +15,7 @@ import org.springframework.mock.web.MockHttpServletRequest
 import org.springframework.mock.web.MockHttpServletResponse
 import org.springframework.security.access.AccessDeniedException
 import org.springframework.security.authentication.InsufficientAuthenticationException
+import org.springframework.security.crypto.bcrypt.BCryptPasswordEncoder
 import org.springframework.test.web.servlet.request.MockMvcRequestBuilders.get
 import org.springframework.test.web.servlet.request.MockMvcRequestBuilders.post
 import org.springframework.test.web.servlet.result.MockMvcResultMatchers.status
@@ -34,6 +36,7 @@ import plus.maa.backend.service.UserService
 import plus.maa.backend.service.jwt.JwtInvalidException
 import plus.maa.backend.service.jwt.JwtService
 import plus.maa.backend.task.CopilotBackupTask
+import java.time.Instant
 import kotlin.test.assertContains
 import kotlin.test.assertEquals
 import kotlin.test.assertFalse
@@ -49,7 +52,8 @@ class ErrorContractTest {
     }
     private val cache = mockk<RedisCache>()
     private val email = EmailService(properties, false, cache, mockk())
-    private val service = UserService(users, email, mockk(), mockk(), jwt)
+    private val encoder = BCryptPasswordEncoder(4)
+    private val service = UserService(users, email, encoder, mockk(), jwt)
     private val mvc = MockMvcBuilders.standaloneSetup(
         UserController(service, email, mockk(relaxed = true)),
         UserFollowController(mockk(), mockk()),
@@ -92,6 +96,36 @@ class ErrorContractTest {
         mvc.perform(
             post("/user/sendRegistrationToken").contentType(MediaType.APPLICATION_JSON).content("""{"email":"test@example.org"}"""),
         ).andReturn().response.assertError(200, 403, "发送验证码的请求至少需要间隔 60 秒")
+    }
+
+    @Test
+    fun `new passwords over 72 UTF-8 bytes fail before consuming the verification code`() {
+        val user = UserEntity(password = encoder.encode("original")!!, pwdUpdateTime = Instant.EPOCH)
+        every { users.findById(any()) } returns user
+        every { users.findByEmail(any()) } returns user
+        every { users.existsByUserName(any()) } returns false
+        val password = "测".repeat(25)
+        val requests = mapOf(
+            "/user/register" to """{"user_name":"user1","email":"test@example.org","password":"$password","registration_token":"ABC123"}""",
+            "/user/password/reset" to """{"email":"test@example.org","password":"$password","active_code":"ABC123"}""",
+            "/user/update/password" to """{"original_password":"original","new_password":"$password"}""",
+        )
+        for ((path, body) in requests) {
+            mvc.perform(post(path).contentType(MediaType.APPLICATION_JSON).content(body)).andReturn().response
+                .assertError(200, 400, "password cannot be more than 72 bytes")
+        }
+        verify(exactly = 0) { cache.removeKVIfEquals(any(), any()) }
+        verify(exactly = 0) { users.save(any()) }
+    }
+
+    @Test
+    fun `a 72 byte password reaches code verification`() {
+        every { users.existsByUserName(any()) } returns false
+        every { cache.removeKVIfEquals("vCodeEmail:test@example.org", "ABC123") } returns false
+        val password = "测".repeat(24)
+        val body = """{"user_name":"user1","email":"test@example.org","password":"$password","registration_token":"ABC123"}"""
+        mvc.perform(post("/user/register").contentType(MediaType.APPLICATION_JSON).content(body)).andReturn().response
+            .assertError(200, 401, "验证码错误")
     }
 
     @Test
