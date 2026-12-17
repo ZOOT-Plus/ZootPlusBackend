@@ -21,6 +21,9 @@ import plus.maa.backend.repository.ktorm.UserRepository
 import plus.maa.backend.service.UserDetailServiceImpl
 import plus.maa.backend.service.UserService
 import java.time.Instant
+import java.util.Base64
+import javax.crypto.Mac
+import javax.crypto.spec.SecretKeySpec
 import kotlin.test.assertEquals
 import kotlin.test.assertFalse
 import kotlin.test.assertTrue
@@ -35,6 +38,24 @@ class JwtServiceTest {
         val jws = JWSObject(JWSHeader.Builder(algorithm).type(JOSEObjectType.JWT).build(), Payload(json))
         jws.sign(MACSigner(key))
         return jws.serialize()
+    }
+
+    @Test
+    fun `short secrets preserve legacy HMAC signatures`() {
+        val secret = "legacy-secret"
+        val jwt = JwtService(MaaCopilotProperties(jwt = Jwt(secret = secret)))
+        val token = jwt.issueRefreshToken("42", null).value
+        val input = token.substringBeforeLast('.')
+        val mac = Mac.getInstance("HmacSHA256")
+        mac.init(SecretKeySpec(secret.toByteArray(), mac.algorithm))
+        val signature = Base64.getUrlEncoder().withoutPadding().encodeToString(mac.doFinal(input.toByteArray()))
+        assertEquals("$input.$signature", token)
+        assertEquals("42", jwt.verifyAndParseRefreshToken(token).subject)
+    }
+
+    @Test
+    fun `missing secret is rejected`() {
+        assertThrows<IllegalArgumentException> { JwtService(MaaCopilotProperties()) }
     }
 
     @Test

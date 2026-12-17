@@ -21,8 +21,10 @@ class JwtService(properties: MaaCopilotProperties) {
     private val verifier: MACVerifier
 
     init {
-        val key = config.secret.toByteArray()
-        require(key.size >= 32) { "maa-copilot.jwt.secret 必须至少为 32 字节" }
+        require(config.secret.isNotBlank()) { "maa-copilot.jwt.secret 不能为空" }
+        val secret = config.secret.toByteArray()
+        // HMAC 对短密钥本就会补零，补至 Nimbus 要求的长度不改变旧签名。
+        val key = if (secret.size < 32) secret.copyOf(32) else secret
         signer = MACSigner(key)
         verifier = MACVerifier(key)
     }
