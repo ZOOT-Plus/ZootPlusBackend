@@ -12,6 +12,7 @@ import plus.maa.backend.service.level.ArkLevelService
 import plus.maa.backend.service.model.CopilotSetStatus
 import java.time.LocalDateTime
 import java.util.concurrent.atomic.AtomicBoolean
+import kotlin.time.TimeSource
 
 private val log = KotlinLogging.logger { }
 
@@ -46,6 +47,7 @@ class CopilotBackupTask(
     }
 
     internal suspend fun runBackup() {
+        val start = TimeSource.Monotonic.markNow()
         val since = LocalDateTime.now().minusDays(60)
         val files = mutableMapOf<Long, GithubBackup.File?>()
         for (copilot in copilotRepository.findAllByUploadTimeAfterOrDeleteTimeAfter(since, since)) {
@@ -60,6 +62,12 @@ class CopilotBackupTask(
             require(path.none { it == "." || it == ".." || it.equals(".git", ignoreCase = true) })
             files[id] = GithubBackup.File(path.joinToString("/"), copilot.content)
         }
-        if (files.isNotEmpty()) GithubBackup(github, config.backup).publish(files)
+        if (files.isEmpty()) return
+        val backup = config.backup
+        val result = GithubBackup(github, backup).publish(files) ?: return
+        log.info {
+            "作业备份成功：${backup.repository}:${backup.branch}，${result.changeCount} 项变更，" +
+                "耗时 ${start.elapsedNow().inWholeMilliseconds} ms，提交 ${result.commit}"
+        }
     }
 }

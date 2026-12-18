@@ -21,6 +21,8 @@ private val log = KotlinLogging.logger { }
 internal class GithubBackup(private val github: GithubRepository, private val config: CopilotBackup) {
     data class File(val path: String, val content: String)
 
+    data class Published(val commit: String, val changeCount: Int)
+
     private val repository = requireNotNull(config.repository)
     private val branch = config.branch.split('/').joinToString("/") { GithubRepository.encode(it) }
 
@@ -37,7 +39,7 @@ internal class GithubBackup(private val github: GithubRepository, private val co
 
     private suspend fun head() = api<JsonObject>("ref/heads/$branch").getValue("object").jsonObject.sha
 
-    suspend fun publish(files: Map<Long, File?>) {
+    suspend fun publish(files: Map<Long, File?>): Published? {
         val parent = head()
         val base = api<JsonObject>("commits/$parent").getValue("tree").jsonObject.sha
         val existing = readTree(base)
@@ -53,7 +55,7 @@ internal class GithubBackup(private val github: GithubRepository, private val co
                 if (sha == null || sha != blobSha(file.content)) add(entry(file.path, file.content))
             }
         }
-        if (changes.isEmpty()) return
+        if (changes.isEmpty()) return null
 
         val tree = api<JsonObject>(
             "trees",
@@ -91,6 +93,7 @@ internal class GithubBackup(private val github: GithubRepository, private val co
             // 更新可能已生效但响应丢失；分支已分叉时不重放写入。
             if (head() != commit) throw e
         }
+        return Published(commit, changes.size)
     }
 
     private suspend fun readTree(root: String): Map<String, String> {
