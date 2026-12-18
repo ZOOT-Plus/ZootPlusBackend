@@ -6,6 +6,7 @@ import kotlinx.coroutines.runBlocking
 import org.junit.jupiter.api.AfterEach
 import org.junit.jupiter.api.Test
 import plus.maa.backend.config.SerializationConfig
+import plus.maa.backend.config.external.Github
 import java.io.IOException
 import java.net.InetSocketAddress
 import java.net.http.HttpTimeoutException
@@ -61,6 +62,15 @@ class GithubRepositoryTest {
     }
 
     @Test
+    fun defaultAndBlankTokensOmitAuthorization() = runBlocking<Unit> {
+        respond("[]")
+        for (token in listOf(Github().token, "   ")) {
+            repo.getCommits(token)
+            assertNull(request.requestHeaders.getFirst("Authorization"))
+        }
+    }
+
+    @Test
     fun testGetCommits() = runBlocking<Unit> {
         respond("""[{"sha":"latest","extra":true}]""")
         assertEquals("latest", repo.getCommits("Bearer test").single().sha)
@@ -90,10 +100,11 @@ class GithubRepositoryTest {
     }
 
     @Test
-    fun rejectsErrorStatusBeforeDecoding() = runBlocking<Unit> {
-        respond("[]", 403)
+    fun preservesGitHubErrorBeforeDecoding() = runBlocking<Unit> {
+        val body = """{"message":"Token lifetime exceeds 366 days","status":"403"}"""
+        respond(body, 403)
         val error = assertFailsWith<IOException> { repo.getCommits("Bearer test") }
-        assertEquals("GitHub HTTP 403", error.message)
+        assertEquals("GitHub HTTP 403 GET /repos/MaaAssistantArknights/MaaAssistantArknights/commits: $body", error.message)
     }
 
     @Test

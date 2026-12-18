@@ -64,7 +64,7 @@ class GithubRepository(
         val request = HttpRequest.newBuilder(uri)
             .header("Accept", "application/vnd.github+json")
             .header("X-GitHub-Api-Version", "2022-11-28")
-            .header("Authorization", token)
+        if (token.isNotBlank()) request.header("Authorization", token)
         if (body != null) {
             request.header("Content-Type", "application/json")
                 .method(method, HttpRequest.BodyPublishers.ofString(body.toString()))
@@ -90,23 +90,43 @@ class GithubRepository(
             throw HttpTimeoutException("GitHub 响应超时")
         }
         try {
-            client.sendAsync(request) { response ->
-                if (response.statusCode() !in 200..299) throw IOException("GitHub HTTP ${response.statusCode()}")
+            val response = client.sendAsync(request) { info ->
                 lastRead.set(System.nanoTime())
-                val body = BodySubscribers.limiting(BodySubscribers.ofByteArray(), maxBytes)
+                val success = info.statusCode() in 200..299
+                val body = if (success) BodySubscribers.limiting(BodySubscribers.ofByteArray(), maxBytes) else BodySubscribers.ofByteArray()
                 object : BodySubscriber<ByteArray> by body {
+                    private var remaining = MAX_ERROR_BYTES + 1
+
                     override fun onNext(item: List<ByteBuffer>) {
                         lastRead.set(System.nanoTime())
-                        body.onNext(item)
+                        if (success) return body.onNext(item)
+                        if (remaining == 0) return
+                        body.onNext(
+                            item.map { buffer ->
+                                val size = minOf(buffer.remaining(), remaining)
+                                remaining -= size
+                                buffer.slice(buffer.position(), size)
+                            },
+                        )
                     }
                 }
-            }.await().body()
+            }.await()
+            val bytes = response.body()
+            if (response.statusCode() !in 200..299) {
+                val detail = bytes.decodeToString(endIndex = minOf(bytes.size, MAX_ERROR_BYTES)).trim()
+                val suffix = if (bytes.size > MAX_ERROR_BYTES) "…" else ""
+                val message = "GitHub HTTP ${response.statusCode()} ${request.method()} ${request.uri().rawPath}"
+                throw IOException(if (detail.isEmpty()) message else "$message: $detail$suffix")
+            }
+            bytes
         } finally {
             timer.cancel()
         }
     }
 
     companion object {
+        private const val MAX_ERROR_BYTES = 4096
+
         internal fun encode(value: String) = URLEncoder.encode(value, StandardCharsets.UTF_8).replace("+", "%20")
     }
 }

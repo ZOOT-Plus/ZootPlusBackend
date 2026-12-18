@@ -35,8 +35,8 @@ maa-copilot:
     # 部署时必须替换示例密钥，使用至少 32 字节的随机密钥。
     secret: $I_Am_The_Bone_Of_My_Sword!Steel_Is_My_Body_And_Fire_Is_My_Blood!$
   github:
-    # 关卡同步时填写完整的 Authorization 请求头值，如 "Bearer <token>"。
-    token: github_pat_xxx
+    # 留空时匿名访问，需要认证时填写 "Bearer <token>"。
+    token: ""
   vcode:
     expire: 600 # 秒，重发间隔为有效期的十分之一。
   cache:

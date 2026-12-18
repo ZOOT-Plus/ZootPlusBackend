@@ -8,7 +8,7 @@ ZOOT Plus 后端，使用 Kotlin 2.5、JDK 25、Spring Boot 4、PostgreSQL 18 �
 2. 将 [application-template.yml](src/main/resources/application-template.yml) 复制为同目录下的 `application-dev.yml`，填入连接信息。
 3. 运行 `./gradlew bootRun`，打开 [Scalar](http://127.0.0.1:8848/scalar) 调试接口。Windows 下用 `gradlew.bat` 替代 `./gradlew`。
 
-关卡同步默认停用。需要关卡数据时，配置 `maa-copilot.github.token`（完整的 `Authorization` 请求头值，如 `Bearer <token>`）和 `maa-copilot.task-cron.ark-level`。同步后可将 cron 改回 `"-"`。
+关卡同步默认停用。需要关卡数据时，配置 `maa-copilot.task-cron.ark-level`，同步后可将 cron 改回 `"-"`。默认匿名访问 GitHub，需要认证时将 `maa-copilot.github.token` 设为 `Bearer <token>`。
 
 - `./gradlew test` 使用嵌入式 PostgreSQL，无需外部数据库。
 - 作业搜索优先使用 [zhparser](docs/zhparser-migration.md)，不可用时降级为标题和详情的子串匹配。
