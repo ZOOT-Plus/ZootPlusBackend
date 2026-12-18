@@ -9,7 +9,7 @@ import plus.maa.backend.service.model.CopilotType
 @Serializable
 data class CopilotQueriesRequest(
     val page: Int = 0,
-    @field:Max(value = 50, message = "单页大小不得超过50")
+    @field:Max(value = 100, message = "单页大小不得超过{value}")
     val limit: Int = 10,
     @field:BindParam("level_keyword") var levelKeyword: String? = null,
     val operator: String? = null,
