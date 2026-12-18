@@ -6,7 +6,6 @@ import kotlinx.coroutines.future.await
 import kotlinx.coroutines.launch
 import kotlinx.serialization.ExperimentalSerializationApi
 import kotlinx.serialization.json.Json
-import kotlinx.serialization.json.JsonObject
 import kotlinx.serialization.json.decodeFromStream
 import plus.maa.backend.common.serialization.defaultJson
 import plus.maa.backend.repository.entity.github.GithubCommit
@@ -58,7 +57,7 @@ class GithubRepository(
         repository: String,
         path: String,
         method: String = "GET",
-        body: JsonObject? = null,
+        body: ByteArray? = null,
     ): T {
         val uri = URI.create("$apiBase/repos/$repository/$path")
         val request = HttpRequest.newBuilder(uri)
@@ -67,7 +66,7 @@ class GithubRepository(
         if (token.isNotBlank()) request.header("Authorization", token)
         if (body != null) {
             request.header("Content-Type", "application/json")
-                .method(method, HttpRequest.BodyPublishers.ofString(body.toString()))
+                .method(method, HttpRequest.BodyPublishers.ofByteArray(body))
         }
         return json.decodeFromStream(send(request.build(), 20L * 1024 * 1024).inputStream())
     }
@@ -79,6 +78,7 @@ class GithubRepository(
     internal suspend fun getRaw(url: String, maxBytes: Long): ByteArray = send(HttpRequest.newBuilder(URI.create(url)).build(), maxBytes)
 
     private suspend fun send(request: HttpRequest, maxBytes: Long): ByteArray = coroutineScope {
+        val endpoint = "${request.method()} ${request.uri().rawPath}"
         // JDK 25 的请求超时只管到响应头；大文件持续有数据时不应被 30 秒总时限截断。
         val lastRead = AtomicLong(System.nanoTime())
         val timer = launch {
@@ -87,10 +87,10 @@ class GithubRepository(
                 delay(remaining.nanoseconds)
                 remaining = timeout.toNanos() - (System.nanoTime() - lastRead.get())
             }
-            throw HttpTimeoutException("GitHub 响应超时")
+            throw HttpTimeoutException("GitHub 响应超时 $endpoint")
         }
-        try {
-            val response = client.sendAsync(request) { info ->
+        val response = try {
+            client.sendAsync(request) { info ->
                 lastRead.set(System.nanoTime())
                 val success = info.statusCode() in 200..299
                 val body = if (success) BodySubscribers.limiting(BodySubscribers.ofByteArray(), maxBytes) else BodySubscribers.ofByteArray()
@@ -111,17 +111,19 @@ class GithubRepository(
                     }
                 }
             }.await()
-            val bytes = response.body()
-            if (response.statusCode() !in 200..299) {
-                val detail = bytes.decodeToString(endIndex = minOf(bytes.size, MAX_ERROR_BYTES)).trim()
-                val suffix = if (bytes.size > MAX_ERROR_BYTES) "…" else ""
-                val message = "GitHub HTTP ${response.statusCode()} ${request.method()} ${request.uri().rawPath}"
-                throw IOException(if (detail.isEmpty()) message else "$message: $detail$suffix")
-            }
-            bytes
+        } catch (e: IOException) {
+            throw IOException("GitHub $endpoint", e)
         } finally {
             timer.cancel()
         }
+        val bytes = response.body()
+        if (response.statusCode() !in 200..299) {
+            val detail = bytes.decodeToString(endIndex = minOf(bytes.size, MAX_ERROR_BYTES)).trim()
+            val suffix = if (bytes.size > MAX_ERROR_BYTES) "…" else ""
+            val message = "GitHub HTTP ${response.statusCode()} $endpoint"
+            throw IOException(if (detail.isEmpty()) message else "$message: $detail$suffix")
+        }
+        bytes
     }
 
     companion object {

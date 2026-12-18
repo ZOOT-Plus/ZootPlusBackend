@@ -1,10 +1,12 @@
 package plus.maa.backend.repository
 
+import io.github.oshai.kotlinlogging.KotlinLogging
 import kotlinx.serialization.json.JsonNull
 import kotlinx.serialization.json.JsonObject
 import kotlinx.serialization.json.add
 import kotlinx.serialization.json.buildJsonArray
 import kotlinx.serialization.json.buildJsonObject
+import kotlinx.serialization.json.jsonArray
 import kotlinx.serialization.json.jsonObject
 import kotlinx.serialization.json.jsonPrimitive
 import kotlinx.serialization.json.put
@@ -14,14 +16,22 @@ import java.io.IOException
 import java.security.MessageDigest
 import java.time.LocalDate
 
+private val log = KotlinLogging.logger { }
+
 internal class GithubBackup(private val github: GithubRepository, private val config: CopilotBackup) {
     data class File(val path: String, val content: String)
 
     private val repository = requireNotNull(config.repository)
     private val branch = config.branch.split('/').joinToString("/") { GithubRepository.encode(it) }
 
-    private suspend inline fun <reified T> api(path: String, method: String = "GET", body: JsonObject? = null): T =
-        github.request("Bearer ${config.token}", repository, "git/$path", method, body)
+    private suspend inline fun <reified T> api(path: String, method: String = "GET", body: JsonObject? = null): T {
+        val bytes = body?.toString()?.encodeToByteArray()
+        if (path == "trees" && bytes != null) {
+            val count = body.getValue("tree").jsonArray.size
+            log.info { "创建 Git Tree：$count 项变更，请求体 ${bytes.size} 字节" }
+        }
+        return github.request("Bearer ${config.token}", repository, "git/$path", method, bytes)
+    }
 
     private val JsonObject.sha get() = getValue("sha").jsonPrimitive.content
 
