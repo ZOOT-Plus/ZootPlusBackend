@@ -73,6 +73,13 @@ class ErrorContractTest {
     }
 
     @Test
+    fun `numeric rating returns a request error without exposing decoding details`() {
+        mvc.perform(
+            post("/copilot/rating").contentType(MediaType.APPLICATION_JSON).content("""{"id":1,"rating":1}"""),
+        ).andReturn().response.assertError(200, 400, "请求体格式错误")
+    }
+
+    @Test
     fun `MVC keeps the business code and omits absent fields`() {
         every { users.findByEmail("test@example.org") } returns UserEntity()
         mvc.perform(

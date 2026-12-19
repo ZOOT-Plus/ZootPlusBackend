@@ -3,7 +3,10 @@ package plus.maa.backend.handler
 import io.github.oshai.kotlinlogging.KotlinLogging
 import jakarta.servlet.http.HttpServletRequest
 import jakarta.validation.ConstraintViolationException
+import kotlinx.serialization.ExperimentalSerializationApi
+import kotlinx.serialization.json.JsonDecodingException
 import org.springframework.http.HttpStatus
+import org.springframework.http.converter.HttpMessageNotReadableException
 import org.springframework.security.access.AccessDeniedException
 import org.springframework.security.core.AuthenticationException
 import org.springframework.web.HttpRequestMethodNotSupportedException
@@ -26,6 +29,16 @@ private val log = KotlinLogging.logger { }
 
 @RestControllerAdvice
 class GlobalExceptionHandler {
+    @OptIn(ExperimentalSerializationApi::class)
+    @ExceptionHandler(HttpMessageNotReadableException::class)
+    fun unreadableRequestBody(e: HttpMessageNotReadableException, request: HttpServletRequest): MaaResult<Unit> {
+        val cause = e.cause
+        if (cause is JsonDecodingException) {
+            log.warn { "${request.method} ${request.requestURI}: path=${cause.path} offset=${cause.offset} ${cause.shortMessage}" }
+        }
+        return fail(400, "请求体格式错误")
+    }
+
     @ExceptionHandler(MissingServletRequestParameterException::class)
     fun missingServletRequestParameterException(e: MissingServletRequestParameterException, request: HttpServletRequest): MaaResult<Unit> {
         log.warn { "请求参数缺失: ${request.requestURI} ${e.parameterName}" }
