@@ -1,12 +1,12 @@
 name: Openapi and Clients
 
 on:
-  release:
-    types: [published]
   push:
     branches:
       - main
       - dev
+    tags:
+      - 'v*'
   workflow_dispatch:
 
 concurrency:
@@ -95,7 +95,7 @@ jobs:
         working-directory: zoot-plus-client-ts
         run: |
           refs=("HEAD:refs/tags/$CLIENT_VERSION")
-          if [[ "$GITHUB_EVENT_NAME" == push ]]; then
+          if [[ "$GITHUB_REF_TYPE" == branch ]]; then
             if git show-ref --verify --quiet "refs/remotes/origin/$GITHUB_REF_NAME"; then
               git switch --detach "origin/$GITHUB_REF_NAME"
             fi

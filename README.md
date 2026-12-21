@@ -24,9 +24,9 @@ JAR、`/version`、OpenAPI 和客户端共用 [gradle.properties](gradle.propert
 | --- | --- |
 | 本地 | `<baseVersion>-local` |
 | `dev` / `main` | `<baseVersion>-alpha.<提交数>` / `<baseVersion>-beta.<提交数>` |
-| GitHub Release | 标签去掉前缀 `v`，例如 `v2.1.0` → `2.1.0` |
+| 推送 `v*` 标签 | 去掉前缀 `v`，例如 `v2.1.0` → `2.1.0` |
 
-提交数取自 `git rev-list --count HEAD`。发布后需手动更新 `baseVersion`。手动运行客户端工作流只生成构件，不发布。
+提交数取自 `git rev-list --count HEAD`。推送版本标签会发布 Docker 镜像和 TypeScript 客户端，无需创建 GitHub Release。发布后需手动更新 `baseVersion`。手动运行客户端工作流只生成构件，不发布。
 
 安装 TypeScript 客户端：`npm install github:ZOOT-Plus/zoot-plus-client-ts#dev`。可将 `#dev` 换成 `#main` 或已发布的版本标签。
 
