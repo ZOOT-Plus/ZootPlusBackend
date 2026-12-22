@@ -39,6 +39,8 @@ cd /opt/zoot
 ./zoot-plus-backend/bin/zoot-plus-backend --spring.profiles.active=prod
 ```
 
+[systemd 示例](systemd/zoot.service) 使用动态用户，工作目录只读，滚动日志写入 `/var/log/zoot/`。请确保服务可读取配置文件，勿将密钥文件设为全局可读。
+
 沿用 `spring.*` 配置键，无需 Spring 运行时。先加载工作目录和 `config/` 的 `application.yml`，再加载指定 profile 的配置（也支持 `.yaml`）。环境变量、JVM 系统属性、`--键=值` 依次覆盖文件。可用 `--spring.config.location=file:/绝对路径/application-prod.yml` 替换默认搜索路径。包内模板不参与运行时配置；缺少数据源或 JWT 密钥时启动失败。
 
 **Docker**：运行 `installDist` 后可用 `docker build -t zoot-plus-backend .` 构建镜像。镜像默认使用 prod，监听 `0.0.0.0:8848`。

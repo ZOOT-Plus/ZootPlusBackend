@@ -8,6 +8,8 @@ DynamicUser=yes
 WorkingDirectory=/opt/zoot
 ExecStart=/opt/zoot/zoot-plus-backend/bin/zoot-plus-backend --spring.profiles.active=prod
 RuntimeDirectory=zoot
+LogsDirectory=zoot
+Environment=LOGGING_FILE_NAME=/var/log/zoot/latest.log
 SuccessExitStatus=143
 
 [Install]
