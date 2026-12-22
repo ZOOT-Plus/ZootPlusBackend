@@ -21,6 +21,7 @@ private val tags = linkedMapOf(
     "System" to "系统管理接口",
     "SiteMessage" to "站内信接口",
     "CopilotController" to "作业本体管理接口",
+    "ArkLevelController" to "关卡数据管理接口",
     "CopilotSet" to "作业集相关接口",
     "CopilotUser" to "用户管理",
     "CommentArea" to "评论区管理接口",
@@ -99,6 +100,7 @@ internal fun RoutingRoot.apiSpec(properties: MaaCopilotProperties, version: Stri
 
 private fun JsonObject.withTypes(endpoint: Endpoint, models: ApiModels): JsonObject {
     val operation = toMutableMap()
+    operation.remove("summary", JsonPrimitive(""))
     if (endpoint.jwt == false || operation["security"]?.jsonArray?.any { it.jsonObject.isEmpty() } == true) {
         operation.remove("security")
     }

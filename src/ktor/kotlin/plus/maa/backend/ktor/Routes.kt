@@ -61,6 +61,11 @@ import plus.maa.backend.service.jwt.JwtExpiredException
 import plus.maa.backend.service.jwt.JwtIdentity
 import plus.maa.backend.service.jwt.JwtInvalidException
 import plus.maa.backend.service.jwt.JwtService
+import plus.maa.backend.service.level.ArkLevelService
+import plus.maa.backend.service.level.ArkLevelV2Service
+import plus.maa.backend.service.recommendation.OperatorRecommendationService
+import plus.maa.backend.task.ArkLevelSyncTask
+import plus.maa.backend.task.CopilotBackupTask
 import java.security.MessageDigest
 
 class Services(
@@ -73,6 +78,12 @@ class Services(
     val comments: CommentsAreaService,
     val follows: UserFollowService,
     val messages: SiteMessageService,
+    val levels: ArkLevelService,
+    val v2: ArkLevelV2Service,
+    val recommendations: OperatorRecommendationService,
+    val levelTask: ArkLevelSyncTask,
+    val backup: CopilotBackupTask,
+    val apiKey: String,
     val blockingIo: CoroutineDispatcher,
 )
 
@@ -159,7 +170,7 @@ fun Application.installApi(jwtHeader: String, services: Services) {
     }
     // ConditionalHeaders 在压缩后执行，须先按 Spring 的规则对未压缩正文计算弱 ETag。
     sendPipeline.intercept(ApplicationSendPipeline.ContentEncoding) {
-        val query = context.request.path() == "/copilot/query"
+        val query = context.request.path() in listOf("/copilot/query", "/arknights/level")
         if (!context.response.headers.contains(HttpHeaders.CacheControl)) {
             val policy = if (query) "private, no-cache, max-age=0, must-revalidate" else "no-cache, no-store, max-age=0, must-revalidate"
             context.response.header(HttpHeaders.CacheControl, policy)
@@ -217,6 +228,9 @@ internal fun Application.registerRoutes(jwtHeader: String): RoutingRoot {
 
 @OptIn(ExperimentalKtorApi::class)
 private fun Route.apiRoutes() {
+    systemRoutes()
+    route("/arknights/level") { levelRoutes() }.describe { tag("ArkLevelController") }
+    route("/webhook") { webhookRoutes() }.describe { tag("Webhook") }
     get("/version") {
         call.respond(MaaResult.success(call.services.system))
     }.doc<MaaSystemInfo>("getSystemVersion", "获取服务版本", "构建版本和 Git 提交信息", 200, "获取服务版本")

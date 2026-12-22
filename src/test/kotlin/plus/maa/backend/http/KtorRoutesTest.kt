@@ -1,5 +1,6 @@
 package plus.maa.backend.http
 
+import io.ktor.client.request.get
 import io.ktor.client.request.header
 import io.ktor.client.request.options
 import io.ktor.client.request.request
@@ -18,6 +19,9 @@ import plus.maa.backend.ktor.Services
 import plus.maa.backend.ktor.installApi
 import java.util.concurrent.Executors
 import kotlin.test.assertEquals
+import kotlin.test.assertTrue
+import kotlin.time.Duration.Companion.seconds
+import kotlin.time.TimeSource
 
 class KtorRoutesTest : FirstRoutesContract() {
     private fun withApi(test: suspend ApplicationTestBuilder.() -> Unit) {
@@ -28,12 +32,25 @@ class KtorRoutesTest : FirstRoutesContract() {
                     val system = MaaSystemInfo(info.title, info.description, checkNotNull(build.version), git)
                     installApi(
                         properties.jwt.header,
-                        Services(system, jwt, service, users, email, sets, comments, follows, messages, blockingIo),
+                        Services(
+                            system, jwt, service, users, email, sets, comments, follows, messages,
+                            levels, v2, recommendations, levelTask, backup, properties.webhook.levelSyncApiKey, blockingIo,
+                        ),
                     )
                 }
                 test()
             }
         }
+    }
+
+    @Test
+    fun rootKeepsItsDelayedCamelCaseEnvelope() = withApi {
+        startApplication()
+        val start = TimeSource.Monotonic.markNow()
+        val response = client.get("/")
+        assertTrue(start.elapsedNow() >= 1.seconds)
+        assertEquals(200, response.status.value)
+        assertEquals("""{"statusCode":200,"message":"Maa Copilot Server is Running","data":null}""", response.bodyAsText())
     }
 
     @Test
@@ -62,6 +79,7 @@ class KtorRoutesTest : FirstRoutesContract() {
                     contentType(ContentType.Application.Json)
                     setBody(body)
                 }
+                apiKey?.let { header("X-API-Key", it) }
                 if (token != null) header(HttpHeaders.Authorization, "Bearer $token")
                 if (etag != null) header(HttpHeaders.IfNoneMatch, etag)
             }

@@ -35,6 +35,7 @@ import plus.maa.backend.controller.request.copilot.CopilotQueriesRequest
 import plus.maa.backend.controller.response.copilot.ArkLevelInfo
 import plus.maa.backend.repository.RedisCache
 import plus.maa.backend.repository.TestDbSupport
+import plus.maa.backend.repository.entity.ArkLevelEntity
 import plus.maa.backend.repository.entity.CopilotEntity
 import plus.maa.backend.repository.entity.UserEntity
 import plus.maa.backend.repository.ktorm.CommentsAreaRepository
@@ -54,8 +55,17 @@ import plus.maa.backend.service.UserService
 import plus.maa.backend.service.follow.UserFollowService
 import plus.maa.backend.service.jwt.JwtService
 import plus.maa.backend.service.level.ArkLevelService
+import plus.maa.backend.service.level.ArkLevelV2Service
+import plus.maa.backend.service.level.LevelCachePolicy
+import plus.maa.backend.service.level.LevelSnapshot
 import plus.maa.backend.service.model.CopilotSetStatus
 import plus.maa.backend.service.model.CopilotType
+import plus.maa.backend.service.recommendation.OperatorRecommendationService
+import plus.maa.backend.service.recommendation.RecommendationQuery
+import plus.maa.backend.service.recommendation.RecommendationResult
+import plus.maa.backend.service.recommendation.RecommendationScope
+import plus.maa.backend.task.ArkLevelSyncTask
+import plus.maa.backend.task.CopilotBackupTask
 import java.util.Properties
 import kotlin.test.assertContains
 import kotlin.test.assertEquals
@@ -79,11 +89,26 @@ abstract class FirstRoutesContract : TestDbSupport() {
         Payload("""{"typ":"auth","sub":"7","iat":1000,"nbf":1000,"exp":2000,"Authorities":"0,1"}"""),
     ).apply { sign(MACSigner(properties.jwt.secret.toByteArray().copyOf(32))) }.serialize()
     private val repo = CopilotRepository(jdbi)
-    private val levels = mockk<ArkLevelService> {
+    protected val levels = mockk<ArkLevelService> {
+        every { arkLevelInfos } returns emptyList()
         every { findByLevelIdFuzzy(any()) } returns null
         every { queryLevelInfosByKeyword(any()) } returns emptyList()
         every { queryLevelInfosByKeyword("match") } returns listOf(ArkLevelInfo("s1", "s1", "", "", "", ""))
     }
+    private val full = "1".repeat(32)
+    private val lite = "2".repeat(32)
+    protected val v2 = mockk<ArkLevelV2Service> {
+        val rows = listOf(ArkLevelEntity(width = 3, height = 5))
+        every { snapshot(false) } returns LevelSnapshot(full, rows)
+        every { snapshot(true) } returns LevelSnapshot(lite, rows)
+    }
+    protected val recommendations = mockk<OperatorRecommendationService> {
+        every { recommend(any()) } returns
+            RecommendationResult("2026-07-10T12:00:00", 3, 0, 0, 0, emptyList(), emptyList(), emptyList(), emptyList())
+    }
+    protected val levelTask = mockk<ArkLevelSyncTask>(relaxed = true)
+    protected val backup = mockk<CopilotBackupTask>()
+    protected var apiKey: String? = null
     private val cache = mutableMapOf<String, String>()
     private val valkey = mockk<JedisCommands>(relaxed = true) {
         every { this@mockk.get(any<String>()) } answers { cache[firstArg()] }
@@ -426,6 +451,88 @@ abstract class FirstRoutesContract : TestDbSupport() {
         assertEquals(JsonPrimitive(0), send("/message/readAll", fan, "", null).check()["data"])
         send("/follow/unfollow/8", fan, "", null).check()
         assertEquals(emptyList(), send("/follow/followingList", fan, null, null).ids())
+    }
+
+    @Test
+    fun levelsUseCanonicalVersionsDimensionsAndWeakEtags() = routes {
+        val path = "/arknights/level"
+        val first = send(path, null, null, null)
+        first.check()
+        assertEquals("private, no-cache, max-age=0, must-revalidate", first.cacheControl)
+        assertEquals(304, send(path, null, null, assertNotNull(first.etag)).status)
+        val versions = send("$path/v2/version", null, null, null)
+        assertEquals(LevelCachePolicy.SHORT, versions.cacheControl)
+        assertEquals(null, versions.etag)
+        assertEquals(Json.parseToJsonElement("""{"full":"$full","lite":"$lite"}"""), versions.check()["data"])
+        val current = send("$path/v2?v=$full", null, null, null)
+        assertEquals(LevelCachePolicy.IMMUTABLE, current.cacheControl)
+        assertEquals("W/\"$full\"", current.etag)
+        fun Response.level() = check().getValue("data").jsonObject.getValue("levels").jsonArray.single().jsonObject
+        assertTrue("width" !in current.level())
+        val canonical = "$path/v2?v=$lite&lite=true&withSize=true"
+        val sized = send(canonical, null, null, null)
+        assertEquals(JsonPrimitive(3), sized.level()["width"])
+        assertEquals(JsonPrimitive(5), sized.level()["height"])
+        assertEquals(LevelCachePolicy.IMMUTABLE, sized.cacheControl)
+        assertEquals("W/\"$lite\"", sized.etag)
+        val hit = send(canonical, null, null, sized.etag)
+        assertEquals(304, hit.status)
+        assertEquals("", hit.body)
+        assertEquals(LevelCachePolicy.IMMUTABLE, hit.cacheControl)
+        assertEquals(LevelCachePolicy.SHORT, send("$path/v2?lite=true&v=$lite", null, null, null).cacheControl)
+        assertEquals(LevelCachePolicy.SHORT, send("$path/v2?v=$lite", null, null, sized.etag).cacheControl)
+    }
+
+    @Test
+    fun recommendationsUsePresetsAndNeverCache() = routes {
+        val path = "/copilot/recommendations"
+        for (invalid in listOf(
+            "days=91",
+            "scope=bad",
+            "coverage=NaN",
+            "coverage=0.7",
+            "minOperationCount=2",
+            "stageId=${"a".repeat(201)}",
+        )) {
+            send("$path?$invalid", null, null, null).check(code = 400)
+        }
+        verify(exactly = 0) { recommendations.recommend(any()) }
+        val result = send(path, null, null, null)
+        assertEquals("no-store", result.cacheControl)
+        assertEquals(JsonPrimitive(3), result.check().getValue("data").jsonObject["algorithm_version"])
+        verify { recommendations.recommend(RecommendationQuery()) }
+        send("$path?scope=HISTORY&days=0&coverage=0.9", null, null, null).check()
+        verify { recommendations.recommend(RecommendationQuery(scope = RecommendationScope.HISTORY, days = 0, coverage = 0.9)) }
+    }
+
+    @Test
+    fun disabledWebhookDoesNotStartBackup() = routes {
+        send("/webhook/copilots/sync", null, "", null).check(code = 404)
+        verify(exactly = 0) { backup.backupCopilots() }
+    }
+
+    @Test
+    fun webhookChecksKeyBeforeScheduling() {
+        properties.webhook.levelSyncApiKey = "test"
+        routes {
+            val path = "/webhook/copilots/sync"
+            apiKey = "wrong"
+            send(path, token(7), "", null).check(code = 401)
+            verify(exactly = 0) { backup.backupCopilots() }
+            apiKey = "test"
+            every { backup.backupCopilots() } returnsMany listOf(false, true)
+            send(path, null, "", null).check(code = 409)
+            val accepted = send(path, null, "", null)
+            assertEquals(202, accepted.status)
+            assertEquals("", accepted.body)
+            for (suffix in listOf("sync", "open-status/sync")) {
+                val res = send("/webhook/levels/$suffix", null, "", null)
+                assertEquals(200, res.status)
+                assertEquals("", res.body)
+            }
+            verify(exactly = 1) { levelTask.syncArkLevels() }
+            verify(exactly = 1) { levelTask.updateOpenStatus() }
+        }
     }
 
     private fun operators() = jdbi.withHandle<List<Long>, Exception> {

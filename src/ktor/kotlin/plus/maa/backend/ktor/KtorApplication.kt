@@ -32,6 +32,7 @@ import plus.maa.backend.repository.ktorm.CommentsAreaRepository
 import plus.maa.backend.repository.ktorm.CopilotRepository
 import plus.maa.backend.repository.ktorm.CopilotSetRepository
 import plus.maa.backend.repository.ktorm.RatingRepository
+import plus.maa.backend.repository.ktorm.RecommendationSnapshotRepository
 import plus.maa.backend.repository.ktorm.SiteMessageRepository
 import plus.maa.backend.repository.ktorm.UserRepository
 import plus.maa.backend.service.CommentsAreaService
@@ -45,7 +46,12 @@ import plus.maa.backend.service.UserService
 import plus.maa.backend.service.follow.UserFollowService
 import plus.maa.backend.service.jwt.JwtService
 import plus.maa.backend.service.level.ArkLevelService
+import plus.maa.backend.service.level.ArkLevelV2Service
+import plus.maa.backend.service.level.ArkLevelsSyncedEvent
+import plus.maa.backend.service.recommendation.OperatorRecommendationService
 import plus.maa.backend.service.sensitiveword.SensitiveWordService
+import plus.maa.backend.task.ArkLevelSyncTask
+import plus.maa.backend.task.CopilotBackupTask
 import java.util.Properties
 import java.util.concurrent.Executors
 
@@ -103,18 +109,19 @@ fun Application.configureBackend(env: Environment) {
     val db = JdbiConfig(pool).jdbi()
     val cache = RedisCache(Math.toIntExact(properties.cache.defaultExpire), valkeyConfig.valkey().managed())
     val json = SerializationConfig().kotlinJson()
-    val levels = ArkLevelService(
-        properties,
-        GithubRepository(json).managed(),
-        cache,
-        ArkLevelRepository(db),
-        ArkLevelEntityConverter(),
-    ) { /* 此入口尚未接管关卡同步任务。 */ }
+    val github = GithubRepository(json).managed()
+    val levelRepo = ArkLevelRepository(db)
+    val v2 = ArkLevelV2Service(levelRepo)
+    val levels = ArkLevelService(properties, github, cache, levelRepo, ArkLevelEntityConverter()) {
+        v2.onArkLevelsChanged(ArkLevelsSyncedEvent)
+    }
     val users = UserRepository(db)
     val email = EmailService(properties, env.getProperty("debug.email.no-send", "false").toBoolean(), cache, blockingIo.executor)
     val userService = UserService(users, email, BCryptPasswordEncoder(), UserDetailServiceImpl(users), jwt)
     val copilotRepo = CopilotRepository(db)
-    val ratings = RatingService(RatingRepository(db))
+    val ratingRepo = RatingRepository(db)
+    val ratings = RatingService(ratingRepo)
+    val recommendations = OperatorRecommendationService(copilotRepo, ratingRepo, levelRepo, levels, RecommendationSnapshotRepository(db))
     val commentRepo = CommentsAreaRepository(db)
     val words = SensitiveWordService(DefaultResourceLoader(), properties, json)
     val messages = SiteMessageService(SiteMessageRepository(db), users)
@@ -123,7 +130,11 @@ fun Application.configureBackend(env: Environment) {
     val sets = CopilotSetService(CopilotSetRepository(db), cache, userService)
     installApi(
         properties.jwt.header,
-        Services(system, jwt, service, userService, email, sets, comments, UserFollowService(users), messages, blockingIo),
+        Services(
+            system, jwt, service, userService, email, sets, comments, UserFollowService(users), messages,
+            levels, v2, recommendations, ArkLevelSyncTask(levels), CopilotBackupTask(properties, copilotRepo, levels, github),
+            properties.webhook.levelSyncApiKey, blockingIo,
+        ),
     )
 }
 

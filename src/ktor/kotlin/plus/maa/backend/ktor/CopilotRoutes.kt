@@ -16,6 +16,7 @@ import plus.maa.backend.service.model.CommentStatus
 import kotlin.reflect.typeOf
 
 internal fun Route.copilotRoutes() {
+    recommendationRoute()
     authenticate("Jwt", optional = true) {
         get("query") {
             val query = call.request.copilotQuery()

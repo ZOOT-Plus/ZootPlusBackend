@@ -1,6 +1,5 @@
 package plus.maa.backend.http
 
-import io.mockk.mockk
 import jakarta.servlet.Filter
 import kotlinx.coroutines.runBlocking
 import org.springframework.context.annotation.AnnotatedBeanDefinitionReader
@@ -26,7 +25,6 @@ import plus.maa.backend.controller.SystemController
 import plus.maa.backend.controller.UserController
 import plus.maa.backend.filter.MaaEtagHeaderFilterRegistrationBean
 import plus.maa.backend.handler.GlobalExceptionHandler
-import plus.maa.backend.service.recommendation.OperatorRecommendationService
 
 @EnableWebMvc
 @EnableWebSecurity
@@ -38,6 +36,8 @@ import plus.maa.backend.service.recommendation.OperatorRecommendationService
     SerializationConfig::class,
     SystemController::class,
     CopilotController::class,
+    plus.maa.backend.controller.ArkLevelController::class,
+    plus.maa.backend.controller.WebhookController::class,
     plus.maa.backend.controller.CommentsAreaController::class,
     plus.maa.backend.controller.UserFollowController::class,
     plus.maa.backend.controller.MessageController::class,
@@ -57,7 +57,7 @@ class SpringRoutesTest : FirstRoutesContract() {
         GenericWebApplicationContext(MockServletContext()).use { context ->
             val beans = listOf(
                 properties, jwt, git, build, service, users, email, sets, comments, messages, follows,
-                mockk<OperatorRecommendationService>(),
+                levels, v2, recommendations, levelTask, backup,
             )
             for (bean in beans) {
                 context.beanFactory.registerSingleton(bean.javaClass.name, bean)
@@ -68,10 +68,11 @@ class SpringRoutesTest : FirstRoutesContract() {
             etagFilter.init(MockFilterConfig())
             val mvc = MockMvcBuilders.webAppContextSetup(context)
                 .addFilters<DefaultMockMvcBuilder>(context.getBean("springSecurityFilterChain", Filter::class.java))
-                .addFilter<DefaultMockMvcBuilder>(etagFilter, "/copilot/query")
+                .addFilter<DefaultMockMvcBuilder>(etagFilter, "/copilot/query", "/arknights/level")
                 .build()
             val client = Http { path, token, body, etag ->
                 val req = if (body == null) get(path) else post(path).contentType("application/json").content(body)
+                apiKey?.let { req.header("X-API-Key", it) }
                 if (token != null) req.header("Authorization", "Bearer $token")
                 if (etag != null) req.header("If-None-Match", etag)
                 val res = mvc.perform(req).andReturn().response

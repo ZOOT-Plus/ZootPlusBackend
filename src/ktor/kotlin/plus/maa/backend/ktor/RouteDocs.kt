@@ -28,9 +28,10 @@ internal inline fun <reified T> Route.doc(
     bodyDescription: String? = null,
     notFound: Boolean = false,
     jwt: Boolean? = null,
+    result: KType? = typeOf<MaaResult<T>>(),
     crossinline params: Parameters.Builder.() -> Unit = {},
 ): Route {
-    attributes.put(endpointKey, Endpoint(id, typeOf<MaaResult<T>>(), body, bodyDescription, jwt))
+    attributes.put(endpointKey, Endpoint(id, result, body, bodyDescription, jwt))
     return describe {
         operationId = id
         summary = title
