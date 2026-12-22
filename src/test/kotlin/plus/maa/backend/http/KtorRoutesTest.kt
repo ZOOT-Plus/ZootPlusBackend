@@ -26,7 +26,10 @@ class KtorRoutesTest : FirstRoutesContract() {
                 application {
                     val info = properties.info
                     val system = MaaSystemInfo(info.title, info.description, checkNotNull(build.version), git)
-                    installApi(properties.jwt.header, Services(system, jwt, service, users, email, sets, blockingIo))
+                    installApi(
+                        properties.jwt.header,
+                        Services(system, jwt, service, users, email, sets, comments, follows, messages, blockingIo),
+                    )
                 }
                 test()
             }

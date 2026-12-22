@@ -50,10 +50,13 @@ import plus.maa.backend.config.SerializationConfig
 import plus.maa.backend.controller.SystemController.MaaSystemInfo
 import plus.maa.backend.controller.response.MaaResult
 import plus.maa.backend.handler.legacyFailure
+import plus.maa.backend.service.CommentsAreaService
 import plus.maa.backend.service.CopilotService
 import plus.maa.backend.service.CopilotSetService
 import plus.maa.backend.service.EmailService
+import plus.maa.backend.service.SiteMessageService
 import plus.maa.backend.service.UserService
+import plus.maa.backend.service.follow.UserFollowService
 import plus.maa.backend.service.jwt.JwtExpiredException
 import plus.maa.backend.service.jwt.JwtIdentity
 import plus.maa.backend.service.jwt.JwtInvalidException
@@ -67,6 +70,9 @@ class Services(
     val users: UserService,
     val email: EmailService,
     val sets: CopilotSetService,
+    val comments: CommentsAreaService,
+    val follows: UserFollowService,
+    val messages: SiteMessageService,
     val blockingIo: CoroutineDispatcher,
 )
 
@@ -215,6 +221,9 @@ private fun Route.apiRoutes() {
         call.respond(MaaResult.success(call.services.system))
     }.doc<MaaSystemInfo>("getSystemVersion", "获取服务版本", "构建版本和 Git 提交信息", 200, "获取服务版本")
         .describe { tag("System") }
+    route("/comments") { commentRoutes() }.describe { tag("CommentArea") }
+    route("/follow") { followRoutes() }.describe { tag("UserFollow") }
+    route("/message") { messageRoutes() }.describe { tag("SiteMessage") }
     route("/set") { setRoutes() }.describe { tag("CopilotSet") }
     route("/copilot") { copilotRoutes() }.describe { tag("CopilotController") }
 }

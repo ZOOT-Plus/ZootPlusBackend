@@ -33,6 +33,7 @@ import kotlin.reflect.full.primaryConstructor
 import kotlin.reflect.full.superclasses
 import kotlin.reflect.full.withNullability
 import kotlin.reflect.jvm.javaField
+import kotlin.reflect.jvm.javaGetter
 import kotlin.reflect.jvm.jvmErasure
 import kotlin.reflect.typeOf
 
@@ -81,18 +82,10 @@ internal class ApiModels {
                 put("enum", Json.encodeToJsonElement(klass.java.enumConstants.map { (it as Enum<*>).name }))
             } else {
                 val name = register(type)
+                val variants = klass.sealedSubclasses.sortedBy { it.simpleName }
                 when {
-                    klass.isSealed -> put(
-                        "oneOf",
-                        JsonArray(
-                            klass.sealedSubclasses.sortedBy {
-                                it.simpleName
-                            }.map { ref(it.simpleName!!) },
-                        ),
-                    )
-
+                    variants.isNotEmpty() -> put("oneOf", JsonArray(variants.map { ref(it.simpleName!!) }))
                     type.isMarkedNullable -> put("oneOf", JsonArray(listOf(ref(name), buildJsonObject { put("type", "null") })))
-
                     else -> put("\$ref", "#/components/schemas/$name")
                 }
             }
@@ -115,9 +108,11 @@ internal class ApiModels {
         val parent = klass.superclasses.firstOrNull { it.isSealed }
         val inherited = parent?.memberProperties.orEmpty().associateBy { it.name }
         val parameters = klass.primaryConstructor?.parameters.orEmpty().associateBy { it.name }
+        val methods = klass.java.declaredMethods
+        val fields = klass.memberProperties.sortedBy { parameters[it.name]?.index ?: methods.indexOf(it.javaGetter) }
         val required = sortedSetOf<String>()
         val properties = buildJsonObject {
-            for (property in klass.memberProperties.sortedBy { parameters[it.name]?.index }) {
+            for (property in fields) {
                 val name = property.name
                 val fieldType = property.returnType.resolve(type) ?: continue
                 val annotations = property.javaField?.annotations.orEmpty()

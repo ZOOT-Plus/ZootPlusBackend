@@ -36,17 +36,22 @@ import plus.maa.backend.controller.response.copilot.ArkLevelInfo
 import plus.maa.backend.repository.RedisCache
 import plus.maa.backend.repository.TestDbSupport
 import plus.maa.backend.repository.entity.CopilotEntity
+import plus.maa.backend.repository.entity.UserEntity
 import plus.maa.backend.repository.ktorm.CommentsAreaRepository
 import plus.maa.backend.repository.ktorm.CopilotRepository
 import plus.maa.backend.repository.ktorm.CopilotSetRepository
 import plus.maa.backend.repository.ktorm.RatingRepository
+import plus.maa.backend.repository.ktorm.SiteMessageRepository
 import plus.maa.backend.repository.ktorm.UserRepository
+import plus.maa.backend.service.CommentsAreaService
 import plus.maa.backend.service.CopilotService
 import plus.maa.backend.service.CopilotSetService
 import plus.maa.backend.service.EmailService
 import plus.maa.backend.service.RatingService
+import plus.maa.backend.service.SiteMessageService
 import plus.maa.backend.service.UserDetailServiceImpl
 import plus.maa.backend.service.UserService
+import plus.maa.backend.service.follow.UserFollowService
 import plus.maa.backend.service.jwt.JwtService
 import plus.maa.backend.service.level.ArkLevelService
 import plus.maa.backend.service.model.CopilotSetStatus
@@ -92,6 +97,9 @@ abstract class FirstRoutesContract : TestDbSupport() {
     protected val users = UserService(userRepo, email, BCryptPasswordEncoder(4), UserDetailServiceImpl(userRepo), jwt)
     protected val sets = CopilotSetService(CopilotSetRepository(jdbi), RedisCache(60, valkey), users)
     private val ratings = RatingService(RatingRepository(jdbi))
+    protected val messages = SiteMessageService(SiteMessageRepository(jdbi), userRepo)
+    protected val follows = UserFollowService(userRepo)
+    protected val comments = CommentsAreaService(CommentsAreaRepository(jdbi), ratings, repo, users, email, mockk(relaxed = true))
     protected val service = CopilotService(
         repo, ratings, SerializationConfig().kotlinJson(), levels, RedisCache(60, valkey),
         users, userRepo, CommentsAreaRepository(jdbi), properties,
@@ -364,6 +372,60 @@ abstract class FirstRoutesContract : TestDbSupport() {
         assertEquals(Json.parseToJsonElement("[4]"), updated["copilot_ids"])
         send("/set/delete", owner, """{"id":$id}""", null).check()
         assertEquals(emptyList(), send("/set/query", owner, "{}", null).ids())
+    }
+
+    @Test
+    fun commentVisibilityAndRoles() = routes {
+        repo.save(CopilotEntity(uploaderId = 7, content = "{}"))
+        val body = """{"copilot_id":1,"message":"comment"}"""
+        val id = """{"comment_id":1}"""
+        val author = token(7)
+        val reader = token(8)
+        send("/comments/add", null, body, null).check(401, 401)
+        send("/comments/add", token(8, 0), body, null).check(403, 403)
+        send("/comments/add", reader, body, null).check()
+        send("/comments/status?id=1&status=false", reader, null, null).check()
+        send("/comments/status?id=1&status=true", author, null, null).check(code = 400)
+        send("/comments/topping", reader, id, null).check(code = 400)
+        send("/comments/topping", author, id, null).check()
+        send("/comments/rating", null, """{"comment_id":1,"rating":"Like"}""", null).check()
+        send("/comments/query?copilot_id=1", null, null, null).check(code = 400)
+        val query = "/comments/query?copilotId=1&limit=51&justSeeId=1"
+        val entry = send(query, null, null, null).check().getValue("data").jsonObject.getValue("data").jsonArray.single().jsonObject
+        assertEquals(JsonPrimitive(true), entry["topping"])
+        assertEquals(JsonPrimitive(1), entry["like"])
+        send("/comments/delete", token(9), id, null).check(code = 400)
+        send("/comments/delete", author, id, null).check()
+        assertEquals(emptyList(), send(query, null, null, null).ids())
+    }
+
+    @Test
+    fun specialFollowNotifiesOnlyRecipientAndReadIsIdempotent() = routes {
+        for (id in 7L..8L) {
+            userRepo.save(UserEntity(id, "user$id", "$id@example.org", status = 1, pwdUpdateTime = java.time.Instant.EPOCH))
+        }
+        val fan = token(7)
+        val creator = token(8)
+        send("/follow/fansList", null, null, null).check(401, 401)
+        send("/follow/fansList?size=0", fan, null, null).check(code = 400)
+        send("/follow/follow/8", fan, "", null).check()
+        send("/follow/special/8?status=1", fan, "", null).check()
+        val status = send("/follow/status/8", fan, null, null).check().getValue("data").jsonObject
+        assertEquals(JsonPrimitive(true), status["special_follow"])
+        assertEquals(listOf(8L), send("/follow/followingList", fan, null, null).ids())
+        assertEquals(listOf(7L), send("/follow/fansList", creator, null, null).ids())
+        assertEquals(1, messages.notifyCopilotPublished(8, 1, "title"))
+        val path = "/message/list?unread_only=true"
+        assertEquals(emptyList(), send(path, creator, null, null).ids())
+        val message = send(path, fan, null, null).ids().single()
+        val count = send("/message/unreadCount", fan, null, null).check().getValue("data").jsonObject
+        assertEquals(JsonPrimitive(1), count["unread_count"])
+        assertEquals(JsonPrimitive(false), send("/message/read/$message", creator, "", null).check()["data"])
+        assertEquals(JsonPrimitive(true), send("/message/read/$message", fan, "", null).check()["data"])
+        assertEquals(emptyList(), send(path, fan, null, null).ids())
+        assertEquals(JsonPrimitive(0), send("/message/readAll", fan, "", null).check()["data"])
+        send("/follow/unfollow/8", fan, "", null).check()
+        assertEquals(emptyList(), send("/follow/followingList", fan, null, null).ids())
     }
 
     private fun operators() = jdbi.withHandle<List<Long>, Exception> {

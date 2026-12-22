@@ -38,6 +38,9 @@ import plus.maa.backend.service.recommendation.OperatorRecommendationService
     SerializationConfig::class,
     SystemController::class,
     CopilotController::class,
+    plus.maa.backend.controller.CommentsAreaController::class,
+    plus.maa.backend.controller.UserFollowController::class,
+    plus.maa.backend.controller.MessageController::class,
     plus.maa.backend.controller.CopilotSetController::class,
     UserController::class,
     org.springframework.validation.beanvalidation.MethodValidationPostProcessor::class,
@@ -52,7 +55,11 @@ private class SpringRoutes(private val config: SerializationConfig) : WebMvcConf
 class SpringRoutesTest : FirstRoutesContract() {
     override fun routes(test: suspend Http.() -> Unit) {
         GenericWebApplicationContext(MockServletContext()).use { context ->
-            for (bean in listOf(properties, jwt, git, build, service, users, email, sets, mockk<OperatorRecommendationService>())) {
+            val beans = listOf(
+                properties, jwt, git, build, service, users, email, sets, comments, messages, follows,
+                mockk<OperatorRecommendationService>(),
+            )
+            for (bean in beans) {
                 context.beanFactory.registerSingleton(bean.javaClass.name, bean)
             }
             AnnotatedBeanDefinitionReader(context).register(SpringRoutes::class.java)

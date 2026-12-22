@@ -19,9 +19,12 @@ import plus.maa.backend.config.external.MaaCopilotProperties
 
 private val tags = linkedMapOf(
     "System" to "系统管理接口",
+    "SiteMessage" to "站内信接口",
     "CopilotController" to "作业本体管理接口",
     "CopilotSet" to "作业集相关接口",
     "CopilotUser" to "用户管理",
+    "CommentArea" to "评论区管理接口",
+    "UserFollow" to "用户关注管理接口",
 )
 
 internal fun RoutingRoot.apiSpec(properties: MaaCopilotProperties, version: String, origin: String = "http://localhost:8848"): String {

@@ -45,7 +45,7 @@ internal fun ApplicationRequest.copilotQuery(): CopilotQueriesRequest {
     )
 }
 
-private fun conversionFailure(type: String, reason: String, source: String = "java.lang.String"): Nothing =
+internal fun conversionFailure(type: String, reason: String, source: String = "java.lang.String"): Nothing =
     throw QueryError("Failed to convert value of type '$source' to required type '$type'; $reason")
 
 internal fun String.number(): Long? {
@@ -59,14 +59,14 @@ internal fun String.number(): Long? {
     }
 }
 
-private fun List<String>.intValue(): Int {
+internal fun List<String>.intValue(): Int {
     val value = first().number()
     if (value != null && value in Int.MIN_VALUE..Int.MAX_VALUE) return value.toInt()
     val type = if (size == 1) "java.lang.String" else "java.lang.String[]"
     conversionFailure("int", "For input string: \"${joinToString(",")}\"", type)
 }
 
-private fun String.booleanValue() = asBoolean() ?: conversionFailure("boolean", "Invalid boolean value [$this]")
+internal fun String.booleanValue() = asBoolean() ?: conversionFailure("boolean", "Invalid boolean value [$this]")
 
 internal fun String.asBoolean(): Boolean? = when (trim().lowercase()) {
     "true", "on", "yes", "1" -> true
@@ -74,7 +74,7 @@ internal fun String.asBoolean(): Boolean? = when (trim().lowercase()) {
     else -> null
 }
 
-private inline fun <reified T : Enum<T>> String.enumValue(): T? {
+internal inline fun <reified T : Enum<T>> String.enumValue(): T? {
     if (isBlank()) return null
     val name = T::class.java.name
     return enumValues<T>().find { it.name == trim() }

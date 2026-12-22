@@ -34,6 +34,7 @@ import plus.maa.backend.repository.ktorm.CopilotSetRepository
 import plus.maa.backend.repository.ktorm.RatingRepository
 import plus.maa.backend.repository.ktorm.SiteMessageRepository
 import plus.maa.backend.repository.ktorm.UserRepository
+import plus.maa.backend.service.CommentsAreaService
 import plus.maa.backend.service.CopilotService
 import plus.maa.backend.service.CopilotSetService
 import plus.maa.backend.service.EmailService
@@ -41,6 +42,7 @@ import plus.maa.backend.service.RatingService
 import plus.maa.backend.service.SiteMessageService
 import plus.maa.backend.service.UserDetailServiceImpl
 import plus.maa.backend.service.UserService
+import plus.maa.backend.service.follow.UserFollowService
 import plus.maa.backend.service.jwt.JwtService
 import plus.maa.backend.service.level.ArkLevelService
 import plus.maa.backend.service.sensitiveword.SensitiveWordService
@@ -111,14 +113,18 @@ fun Application.configureBackend(env: Environment) {
     val users = UserRepository(db)
     val email = EmailService(properties, env.getProperty("debug.email.no-send", "false").toBoolean(), cache, blockingIo.executor)
     val userService = UserService(users, email, BCryptPasswordEncoder(), UserDetailServiceImpl(users), jwt)
-    val service = CopilotService(
-        CopilotRepository(db), RatingService(RatingRepository(db)), json, levels, cache,
-        userService,
-        users, CommentsAreaRepository(db), properties, SensitiveWordService(DefaultResourceLoader(), properties, json),
-        SiteMessageService(SiteMessageRepository(db), users),
-    )
+    val copilotRepo = CopilotRepository(db)
+    val ratings = RatingService(RatingRepository(db))
+    val commentRepo = CommentsAreaRepository(db)
+    val words = SensitiveWordService(DefaultResourceLoader(), properties, json)
+    val messages = SiteMessageService(SiteMessageRepository(db), users)
+    val comments = CommentsAreaService(commentRepo, ratings, copilotRepo, userService, email, words)
+    val service = CopilotService(copilotRepo, ratings, json, levels, cache, userService, users, commentRepo, properties, words, messages)
     val sets = CopilotSetService(CopilotSetRepository(db), cache, userService)
-    installApi(properties.jwt.header, Services(system, jwt, service, userService, email, sets, blockingIo))
+    installApi(
+        properties.jwt.header,
+        Services(system, jwt, service, userService, email, sets, comments, UserFollowService(users), messages, blockingIo),
+    )
 }
 
 internal fun buildInfo(path: String, prefix: String): Properties {
