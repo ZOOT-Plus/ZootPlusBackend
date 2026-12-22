@@ -121,6 +121,7 @@ configurations[ktor.implementationConfigurationName].extendsFrom(configurations.
 configurations[ktor.runtimeOnlyConfigurationName].extendsFrom(configurations.runtimeOnly.get())
 configurations.testImplementation.get().extendsFrom(configurations[ktor.implementationConfigurationName])
 dependencies {
+    add(ktor.implementationConfigurationName, "tools.jackson.dataformat:jackson-dataformat-yaml:3.1.9")
     val ktorVersion = "3.6.3"
     listOf(
         "server-cio", "server-auth", "server-status-pages", "server-content-negotiation",

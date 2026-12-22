@@ -8,22 +8,12 @@ import io.ktor.server.cio.CIO
 import io.ktor.server.engine.embeddedServer
 import kotlinx.coroutines.asCoroutineDispatcher
 import org.flywaydb.core.Flyway
-import org.springframework.boot.context.config.ConfigDataEnvironmentPostProcessor
-import org.springframework.boot.context.properties.bind.Bindable
-import org.springframework.boot.context.properties.bind.Binder
 import org.springframework.boot.info.GitProperties
-import org.springframework.core.env.Environment
-import org.springframework.core.env.MapPropertySource
-import org.springframework.core.env.SimpleCommandLinePropertySource
-import org.springframework.core.env.StandardEnvironment
-import org.springframework.core.io.ClassPathResource
 import org.springframework.core.io.DefaultResourceLoader
 import org.springframework.security.crypto.bcrypt.BCryptPasswordEncoder
 import plus.maa.backend.common.utils.converter.ArkLevelEntityConverter
 import plus.maa.backend.config.JdbiConfig
 import plus.maa.backend.config.SerializationConfig
-import plus.maa.backend.config.ValkeyConfig
-import plus.maa.backend.config.external.MaaCopilotProperties
 import plus.maa.backend.controller.SystemController.MaaSystemInfo
 import plus.maa.backend.repository.GithubRepository
 import plus.maa.backend.repository.RedisCache
@@ -56,33 +46,16 @@ import java.util.Properties
 import java.util.concurrent.Executors
 
 fun main(args: Array<String>) {
-    val env = StandardEnvironment()
-    env.propertySources.addFirst(SimpleCommandLinePropertySource(*args))
-    // 试运行只读外置配置，避免 profile 拼错时 Flyway 回退到仓库内的远程数据库。
-    env.propertySources.addLast(
-        MapPropertySource("ktor", mapOf("spring.config.location" to "optional:file:./,optional:file:./config/")),
-    )
-    ConfigDataEnvironmentPostProcessor.applyTo(env)
-    require(!env.getProperty("spring.datasource.url").isNullOrBlank()) {
-        "请用外置配置或 --spring.datasource.url 指定隔离数据库"
-    }
-    embeddedServer(
-        CIO,
-        host = env.getProperty("server.address", "127.0.0.1"),
-        port = env.getProperty("server.port", "8848").toInt(),
-    ) { configureBackend(env) }.start(wait = true)
+    val config = BackendConfig.load(args)
+    embeddedServer(CIO, host = config.host, port = config.port) { configureBackend(config) }.start(wait = true)
 }
 
-fun Application.configureBackend(env: Environment) {
-    val binder = Binder.get(env)
-    val properties = MaaCopilotProperties()
-    binder.bind("maa-copilot", Bindable.ofInstance(properties))
+fun Application.configureBackend(config: BackendConfig) {
+    val properties = config.properties
     val jwt = JwtService(properties)
     val info = properties.info
     val version = buildInfo("META-INF/build-info.properties", "build.").getProperty("version")
     val system = MaaSystemInfo(info.title, info.description, checkNotNull(version), GitProperties(buildInfo("git.properties", "git.")))
-    val valkeyConfig = ValkeyConfig()
-    binder.bind("spring.data.redis", Bindable.ofInstance(valkeyConfig))
 
     val resources = ArrayDeque<AutoCloseable>()
     fun <T : AutoCloseable> T.managed(): T = also { resources.addFirst(it) }
@@ -96,18 +69,15 @@ fun Application.configureBackend(env: Environment) {
         }
     }
     val blockingIo = Executors.newVirtualThreadPerTaskExecutor().asCoroutineDispatcher().managed()
-    val pool = HikariDataSource().managed().apply {
-        jdbcUrl = env.getRequiredProperty("spring.datasource.url")
-        username = env.getRequiredProperty("spring.datasource.username")
-        password = env.getRequiredProperty("spring.datasource.password")
-        binder.bind("spring.datasource.hikari", Bindable.ofInstance(this))
+    val pool = HikariDataSource(config.hikari).managed()
+    if (config.flywayEnabled) {
+        Flyway.configure().dataSource(pool)
+            .baselineOnMigrate(config.baselineOnMigrate)
+            .baselineVersion(config.baselineVersion)
+            .load().migrate()
     }
-    Flyway.configure().dataSource(pool)
-        .baselineOnMigrate(env.getProperty("spring.flyway.baseline-on-migrate", "false").toBooleanStrict())
-        .baselineVersion(env.getProperty("spring.flyway.baseline-version", "1"))
-        .load().migrate()
     val db = JdbiConfig(pool).jdbi()
-    val cache = RedisCache(Math.toIntExact(properties.cache.defaultExpire), valkeyConfig.valkey().managed())
+    val cache = RedisCache(Math.toIntExact(properties.cache.defaultExpire), config.valkey.valkey().managed())
     val json = SerializationConfig().kotlinJson()
     val github = GithubRepository(json).managed()
     val levelRepo = ArkLevelRepository(db)
@@ -116,7 +86,7 @@ fun Application.configureBackend(env: Environment) {
         v2.onArkLevelsChanged(ArkLevelsSyncedEvent)
     }
     val users = UserRepository(db)
-    val email = EmailService(properties, env.getProperty("debug.email.no-send", "false").toBoolean(), cache, blockingIo.executor)
+    val email = EmailService(properties, config.noSend, cache, blockingIo.executor)
     val userService = UserService(users, email, BCryptPasswordEncoder(), UserDetailServiceImpl(users), jwt)
     val copilotRepo = CopilotRepository(db)
     val ratingRepo = RatingRepository(db)
@@ -128,7 +98,7 @@ fun Application.configureBackend(env: Environment) {
     val comments = CommentsAreaService(commentRepo, ratings, copilotRepo, userService, email, words)
     val service = CopilotService(copilotRepo, ratings, json, levels, cache, userService, users, commentRepo, properties, words, messages)
     val sets = CopilotSetService(CopilotSetRepository(db), cache, userService)
-    installApi(
+    val routes = installApi(
         properties.jwt.header,
         Services(
             system, jwt, service, userService, email, sets, comments, UserFollowService(users), messages,
@@ -136,11 +106,12 @@ fun Application.configureBackend(env: Environment) {
             properties.webhook.levelSyncApiKey, blockingIo,
         ),
     )
+    routes.apiDocs(properties, system.version)
 }
 
 internal fun buildInfo(path: String, prefix: String): Properties {
     val values = Properties()
-    ClassPathResource(path).inputStream.use { values.load(it) }
+    checkNotNull(BackendConfig::class.java.classLoader.getResourceAsStream(path)) { "缺少 $path" }.use { values.load(it) }
     return Properties().apply {
         for (key in values.stringPropertyNames()) setProperty(key.removePrefix(prefix), values.getProperty(key))
     }

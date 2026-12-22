@@ -113,7 +113,7 @@ internal suspend inline fun <reified T> ApplicationCall.success(message: String?
 
 internal class Forbidden : Exception()
 
-fun Application.installApi(jwtHeader: String, services: Services) {
+fun Application.installApi(jwtHeader: String, services: Services): RoutingRoot {
     val factory = Validation.buildDefaultValidatorFactory()
     monitor.subscribe(ApplicationStopped) { factory.close() }
     attributes.put(servicesKey, services)
@@ -185,7 +185,7 @@ fun Application.installApi(jwtHeader: String, services: Services) {
         mode = CompressionConfig.Mode.CompressResponse
         gzip { minimumSize(2048) }
     }
-    registerRoutes(jwtHeader)
+    return registerRoutes(jwtHeader)
 }
 
 @OptIn(ExperimentalKtorApi::class)
