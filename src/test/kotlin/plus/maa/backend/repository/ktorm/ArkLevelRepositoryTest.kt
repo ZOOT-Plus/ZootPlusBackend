@@ -126,4 +126,20 @@ class ArkLevelRepositoryTest : TestDbSupport() {
         assertEquals(listOf(old, edge, later, pending), repository.findAllOrdered())
         assertEquals(listOf(edge, later), repository.findAllUpdatedSince(time))
     }
+
+    @Test
+    fun sixStarLabelMigrationOnlyTouchesMislabeledSixStarStages() {
+        val mainline = level.copy(catOne = "主题曲", stageId = "main_15-05", catThree = "15-6（标准）")
+        val normal = repository.insertEntity(mainline.copy())
+        val sixStar = repository.insertEntity(mainline.copy(stageId = "main_15-05#s"))
+        val activity = repository.insertEntity(level.copy(stageId = "act1_01#s", catThree = "DP-1（标准）"))
+        val sql = requireNotNull(javaClass.classLoader.getResource("db/migration/V5__fix_six_star_level_label.sql")).readText()
+
+        for (updated in listOf(1, 0)) {
+            assertEquals(updated, jdbi.withHandle<Int, Exception> { it.createUpdate(sql).execute() })
+            assertEquals(sixStar.copy(catThree = "15-6（险地）"), repository.findById(sixStar.id))
+        }
+        assertEquals(normal, repository.findById(normal.id))
+        assertEquals(activity, repository.findById(activity.id))
+    }
 }
