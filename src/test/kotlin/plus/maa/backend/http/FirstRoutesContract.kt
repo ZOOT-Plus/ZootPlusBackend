@@ -27,6 +27,7 @@ import org.junit.jupiter.api.Test
 import org.springframework.boot.info.BuildProperties
 import org.springframework.boot.info.GitProperties
 import org.springframework.security.core.authority.SimpleGrantedAuthority
+import org.springframework.security.crypto.bcrypt.BCryptPasswordEncoder
 import plus.maa.backend.config.SerializationConfig
 import plus.maa.backend.config.external.Jwt
 import plus.maa.backend.config.external.MaaCopilotProperties
@@ -39,6 +40,9 @@ import plus.maa.backend.repository.ktorm.CommentsAreaRepository
 import plus.maa.backend.repository.ktorm.CopilotRepository
 import plus.maa.backend.repository.ktorm.UserRepository
 import plus.maa.backend.service.CopilotService
+import plus.maa.backend.service.EmailService
+import plus.maa.backend.service.UserDetailServiceImpl
+import plus.maa.backend.service.UserService
 import plus.maa.backend.service.jwt.JwtService
 import plus.maa.backend.service.level.ArkLevelService
 import plus.maa.backend.service.model.CopilotSetStatus
@@ -79,9 +83,12 @@ abstract class FirstRoutesContract : TestDbSupport() {
             "OK"
         }
     }
+    protected val userRepo = UserRepository(jdbi)
+    protected val email = mockk<EmailService>(relaxed = true)
+    protected val users = UserService(userRepo, email, BCryptPasswordEncoder(4), UserDetailServiceImpl(userRepo), jwt)
     protected val service = CopilotService(
         repo, mockk(), SerializationConfig().kotlinJson(), levels, RedisCache(60, valkey),
-        mockk(), UserRepository(jdbi), CommentsAreaRepository(jdbi), properties,
+        users, userRepo, CommentsAreaRepository(jdbi), properties,
         mockk(relaxed = true) { every { json } returns SerializationConfig().kotlinJson() }, mockk(relaxed = true),
     )
 
@@ -111,6 +118,69 @@ abstract class FirstRoutesContract : TestDbSupport() {
     private suspend fun Http.upload(body: String, token: String?) = send("/copilot/upload", token, body, null)
     private fun token(id: Long, status: Int = 1) =
         jwt.issueAuthToken(id.toString(), null, (0..status).map { SimpleGrantedAuthority(it.toString()) }).value
+
+    @Test
+    fun userRegistrationLoginRefreshAndProfile() = routes {
+        val account = """"email":"test@example.org","password":"八个字符的密码！""""
+        val body = """{$account,"user_name":"test_user","registration_token":"ABC123"}"""
+        val id = send("/user/register", null, body, null).check().getValue("data").jsonObject.getValue("id").jsonPrimitive.content
+        verify(exactly = 1) { email.verifyVCode("test@example.org", "ABC123") }
+        assertEquals("test_user", userRepo.findById(id.toLong())?.userName)
+        val login = send("/user/login", "invalid", "{$account}", null)
+        assertEquals(200, login.status)
+        val result = Json.parseToJsonElement(login.body).jsonObject
+        assertEquals(JsonPrimitive("登陆成功"), result["message"])
+        val session = result.getValue("data").jsonObject
+        val auth = session.getValue("token").jsonPrimitive.content
+        val refresh = session.getValue("refresh_token").jsonPrimitive.content
+        val update = """{"user_name":"another_name"}"""
+        send("/user/update/info", auth, update, null).check()
+        val me = send("/user/me", auth, null, null).check().getValue("data").jsonObject
+        assertEquals(JsonPrimitive("another_name"), me["user_name"])
+        val info = send("/user/info?userId=$id", auth, null, null).check().getValue("data").jsonObject
+        assertEquals(JsonPrimitive("SELF"), info["relation"])
+        val batch = send("/user/batch?ids=$id,999,$id", auth, null, null).check()
+        assertEquals(listOf(info, info), batch.getValue("data").jsonArray.toList())
+        assertEquals(1, send("/user/search?userName=another", null, null, null).check().getValue("data").jsonArray.size)
+        val renewed = send("/user/refresh", auth, """{"refresh_token":"$refresh"}""", null).check()
+        assertEquals(JsonPrimitive(refresh), renewed.getValue("data").jsonObject["refresh_token"])
+        send("/user/me", refresh, null, null).check(401, 401)
+        send("/user/sendRegistrationToken", null, """{"email":"test@example.org"}""", null).check(code = 10004)
+        send("/user/password/reset_request", auth, """{"email":"test@example.org"}""", null).check()
+        verify { email.sendVCode("test@example.org") }
+        send(
+            "/user/password/reset",
+            null,
+            """{"email":"test@example.org","active_code":"ABC123","password":"next-password"}""",
+            null,
+        ).check()
+        send("/user/refresh", null, """{"refresh_token":"$refresh"}""", null).check(code = 401)
+        send("/user/login", null, "{$account}", null).check(code = 401)
+        send("/user/update/password", auth, """{"original_password":"bad","new_password":"12345678"}""", null).check(code = 400)
+    }
+
+    @Test
+    fun userGuardsBeforeBindingAndVerification() = routes {
+        for (path in listOf("login", "register", "sendRegistrationToken")) {
+            send("/user/$path", token(7), "broken", null).check(403, 403)
+        }
+        send("/user/update/info", null, "broken", null).check(401, 401)
+        send("/user/batch?ids=1", null, null, null).check(401, 401)
+        send("/user/me", token(7), null, null).check(code = 404)
+        send("/user/info", null, null, null).check(code = 400)
+        send("/user/info?userId=a", null, null, null).check(code = 400)
+        send("/user/search?userName=abc&size=51", null, null, null).check(code = 400)
+        val ids = (1..51).joinToString(",")
+        send("/user/batch?ids=$ids", token(7), null, null).check(code = 400)
+        val body = """{"user_name":"test_user","email":"test@example.org","password":"${"测".repeat(25)}","registration_token":"ABC123"}"""
+        val failure = send("/user/register", null, body, null).check(code = 400)
+        assertEquals(JsonPrimitive("password cannot be more than 72 bytes"), failure["message"])
+        verify(exactly = 0) { email.verifyVCode(any(), any()) }
+        assertEquals(0L, userRepo.count())
+        val invalid = send("/user/refresh", null, """{"refresh_token":"invalid"}""", null)
+        assertEquals(200, invalid.status)
+        assertEquals("""{"status_code":401}""", invalid.body)
+    }
 
     @Test
     fun versionUsesBuildMetadataAndBeijingTime() = routes {

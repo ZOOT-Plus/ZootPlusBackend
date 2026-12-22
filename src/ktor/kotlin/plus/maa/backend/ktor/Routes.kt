@@ -1,6 +1,5 @@
 package plus.maa.backend.ktor
 
-import io.ktor.http.ContentType
 import io.ktor.http.HttpHeaders
 import io.ktor.http.HttpMethod
 import io.ktor.http.HttpStatusCode
@@ -38,6 +37,7 @@ import io.ktor.server.routing.RoutingRoot
 import io.ktor.server.routing.get
 import io.ktor.server.routing.openapi.describe
 import io.ktor.server.routing.post
+import io.ktor.server.routing.route
 import io.ktor.server.routing.routing
 import io.ktor.util.AttributeKey
 import io.ktor.utils.io.ExperimentalKtorApi
@@ -55,33 +55,48 @@ import plus.maa.backend.controller.response.MaaResult
 import plus.maa.backend.controller.response.copilot.CopilotPageInfo
 import plus.maa.backend.handler.legacyFailure
 import plus.maa.backend.service.CopilotService
+import plus.maa.backend.service.EmailService
+import plus.maa.backend.service.UserService
 import plus.maa.backend.service.jwt.JwtExpiredException
 import plus.maa.backend.service.jwt.JwtIdentity
 import plus.maa.backend.service.jwt.JwtInvalidException
 import plus.maa.backend.service.jwt.JwtService
 import java.security.MessageDigest
+import kotlin.reflect.typeOf
 
-private class Services(
+class Services(
     val system: MaaSystemInfo,
     val jwt: JwtService,
     val copilots: CopilotService,
+    val users: UserService,
+    val email: EmailService,
     val blockingIo: CoroutineDispatcher,
-    val validator: Validator,
 )
 
 private val servicesKey = AttributeKey<Services>("services")
-private val ApplicationCall.services get() = application.attributes[servicesKey]
+private val validatorKey = AttributeKey<Validator>("validator")
+internal val ApplicationCall.services get() = application.attributes[servicesKey]
+internal val ApplicationCall.viewerId get() = principal<JwtIdentity>()?.subject?.toLongOrNull()
+internal val ApplicationCall.userId get() = viewerId ?: throw RequestError("401 UNAUTHORIZED", 401)
 
-fun Application.installApi(
-    system: MaaSystemInfo,
-    jwtHeader: String,
-    jwt: JwtService,
-    copilots: CopilotService,
-    blockingIo: CoroutineDispatcher,
-) {
+internal fun <T : Any> ApplicationCall.validate(value: T): T {
+    val violation = application.attributes[validatorKey].validate(value).firstOrNull()
+    if (violation != null) throw QueryError(violation.message)
+    return value
+}
+
+internal suspend inline fun <reified T> ApplicationCall.success(message: String? = null, crossinline action: suspend Services.() -> T) {
+    val result = withContext(services.blockingIo) { services.action() }
+    respond(MaaResult.success<T>(message, result))
+}
+
+internal class Forbidden : Exception()
+
+fun Application.installApi(jwtHeader: String, services: Services) {
     val factory = Validation.buildDefaultValidatorFactory()
     monitor.subscribe(ApplicationStopped) { factory.close() }
-    attributes.put(servicesKey, Services(system, jwt, copilots, blockingIo, factory.validator))
+    attributes.put(servicesKey, services)
+    attributes.put(validatorKey, factory.validator)
     install(ContentNegotiation) { json(SerializationConfig().kotlinJson()) }
     // Ktor 的 CORS 插件固定放行 HEAD，旧白名单不包含它。
     intercept(ApplicationCallPipeline.Validators) {
@@ -112,7 +127,12 @@ fun Application.installApi(
 
                 is MaaResultException -> error.status.legacyFailure(error.message)
 
-                is QueryError -> MaaResult.fail(400, error.message)
+                is Forbidden -> return@exception call.respond<MaaResult<Unit>>(
+                    HttpStatusCode.Forbidden,
+                    MaaStatusCode.ACCESS_DENIED.legacyFailure(),
+                )
+
+                is RequestError -> MaaResult.fail(error.code, error.message)
 
                 is BadRequestException, is ContentTransformationException -> {
                     if (error.cause is CancellationException) throw error.cause!!
@@ -147,6 +167,7 @@ fun Application.installApi(
     registerRoutes(jwtHeader)
 }
 
+@OptIn(ExperimentalKtorApi::class)
 internal fun Application.registerRoutes(jwtHeader: String): RoutingRoot {
     install(Authentication) {
         provider("Jwt") {
@@ -178,57 +199,41 @@ internal fun Application.registerRoutes(jwtHeader: String): RoutingRoot {
             }
         }
     }
-    return routing { apiRoutes() }
+    return routing {
+        apiRoutes()
+        route("/user") { userRoutes() }.describe { tag("CopilotUser") }
+    }
 }
 
 @OptIn(ExperimentalKtorApi::class)
 private fun Route.apiRoutes() {
     get("/version") {
         call.respond(MaaResult.success(call.services.system))
-    }.describe {
-        tag("System")
-        operationId = "getSystemVersion"
-        summary = "获取服务版本"
-        description = summary
-        responses { response(200) { result<MaaSystemInfo>("构建版本和 Git 提交信息") } }
-    }
+    }.doc<MaaSystemInfo>("getSystemVersion", "获取服务版本", "构建版本和 Git 提交信息", 200, "获取服务版本")
+        .describe { tag("System") }
+    route("/copilot") { copilotRoutes() }.describe { tag("CopilotController") }
+}
+
+private fun Route.copilotRoutes() {
     authenticate("Jwt", optional = true) {
-        get("/copilot/query") {
+        get("query") {
             val userId = call.principal<JwtIdentity>()?.subject?.toLongOrNull()
             val query = call.request.copilotQuery()
             call.response.header(HttpHeaders.CacheControl, "private, max-age=3, must-revalidate")
             val page = withContext(call.services.blockingIo) { call.services.copilots.queriesCopilot(userId, query) }
             call.respond(MaaResult.success(page))
-        }.describe {
-            tag("CopilotController")
-            operationId = "queriesCopilot"
-            summary = "分页查询作业，提供登录凭据时查询用户自己的作业"
-            parameters { copilotQueryParameters() }
-            responses { default { result<CopilotPageInfo>("作业信息") } }
+        }.doc<CopilotPageInfo>("queriesCopilot", "分页查询作业，提供登录凭据时查询用户自己的作业", "作业信息") {
+            copilotQueryParameters()
         }
     }
     authenticate("Jwt") {
-        post("/copilot/upload") {
+        post("upload") {
             val user = checkNotNull(call.principal<JwtIdentity>())
             if ("1" !in user.authorities) {
                 return@post call.respond<MaaResult<Unit>>(HttpStatusCode.Forbidden, MaaStatusCode.ACCESS_DENIED.legacyFailure())
             }
-            val request = call.receive<CopilotCUDRequest>()
-            val violation = call.services.validator.validate(request).firstOrNull()
-            if (violation != null) {
-                return@post call.respond<MaaResult<Unit>>(MaaResult.fail(400, "参数校验错误: ${violation.message}"))
-            }
-            val id = withContext(call.services.blockingIo) { call.services.copilots.upload(user.subject.toLong(), request) }
-            call.respond(MaaResult.success(id))
-        }.describe {
-            tag("CopilotController")
-            operationId = "uploadCopilot"
-            summary = "上传作业"
-            requestBody {
-                required = true
-                ContentType.Application.Json { schema = copilotUploadSchema() }
-            }
-            responses { default { result<Long>("上传作业结果") } }
-        }
+            val request = call.validate(call.receive<CopilotCUDRequest>())
+            call.success { copilots.upload(user.subject.toLong(), request) }
+        }.doc<Long>("uploadCopilot", "上传作业", "上传作业结果", body = typeOf<CopilotCUDRequest>())
     }
 }

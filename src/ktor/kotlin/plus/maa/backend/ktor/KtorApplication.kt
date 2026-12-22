@@ -108,13 +108,14 @@ fun Application.configureBackend(env: Environment) {
     ) { /* 此入口尚未接管关卡同步任务。 */ }
     val users = UserRepository(db)
     val email = EmailService(properties, env.getProperty("debug.email.no-send", "false").toBoolean(), cache, blockingIo.executor)
+    val userService = UserService(users, email, BCryptPasswordEncoder(), UserDetailServiceImpl(users), jwt)
     val service = CopilotService(
         CopilotRepository(db), RatingService(RatingRepository(db)), json, levels, cache,
-        UserService(users, email, BCryptPasswordEncoder(), UserDetailServiceImpl(users), jwt),
+        userService,
         users, CommentsAreaRepository(db), properties, SensitiveWordService(DefaultResourceLoader(), properties, json),
         SiteMessageService(SiteMessageRepository(db), users),
     )
-    installApi(system, properties.jwt.header, jwt, service, blockingIo)
+    installApi(properties.jwt.header, Services(system, jwt, service, userService, email, blockingIo))
 }
 
 internal fun buildInfo(path: String, prefix: String): Properties {

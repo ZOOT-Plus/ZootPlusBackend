@@ -14,6 +14,7 @@ import io.ktor.server.testing.testApplication
 import kotlinx.coroutines.asCoroutineDispatcher
 import org.junit.jupiter.api.Test
 import plus.maa.backend.controller.SystemController.MaaSystemInfo
+import plus.maa.backend.ktor.Services
 import plus.maa.backend.ktor.installApi
 import java.util.concurrent.Executors
 import kotlin.test.assertEquals
@@ -25,7 +26,7 @@ class KtorRoutesTest : FirstRoutesContract() {
                 application {
                     val info = properties.info
                     val system = MaaSystemInfo(info.title, info.description, checkNotNull(build.version), git)
-                    installApi(system, properties.jwt.header, jwt, service, blockingIo)
+                    installApi(properties.jwt.header, Services(system, jwt, service, users, email, blockingIo))
                 }
                 test()
             }

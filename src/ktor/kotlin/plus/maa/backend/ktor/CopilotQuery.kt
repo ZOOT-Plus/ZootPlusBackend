@@ -8,11 +8,12 @@ import plus.maa.backend.controller.request.copilot.CopilotQueriesRequest
 import plus.maa.backend.service.model.CopilotSetStatus
 import plus.maa.backend.service.model.CopilotType
 
-internal class QueryError(detail: String) : Exception("参数校验错误: $detail")
+internal open class RequestError(message: String, val code: Int = 400) : Exception(message)
+internal class QueryError(detail: String) : RequestError("参数校验错误: $detail")
 
-internal fun ApplicationRequest.copilotQuery(): CopilotQueriesRequest {
+internal fun ApplicationRequest.queryValues(): Map<String, List<String>> {
     // Ktor Parameters 会合并 LIMIT 和 limit，也会丢掉无等号的空值。
-    val values = try {
+    return try {
         queryString().splitToSequence('&').groupBy(
             { it.substringBefore('=').decodeURLQueryComponent(plusIsSpace = true) },
             { it.substringAfter('=', "").decodeURLQueryComponent(plusIsSpace = true) },
@@ -20,6 +21,10 @@ internal fun ApplicationRequest.copilotQuery(): CopilotQueriesRequest {
     } catch (_: URLDecodeException) {
         throw QueryError("查询参数编码错误")
     }
+}
+
+internal fun ApplicationRequest.copilotQuery(): CopilotQueriesRequest {
+    val values = queryValues()
     fun param(name: String) = values[name]?.firstOrNull()
     val defaults = CopilotQueriesRequest()
     return CopilotQueriesRequest(
@@ -43,7 +48,7 @@ internal fun ApplicationRequest.copilotQuery(): CopilotQueriesRequest {
 private fun conversionFailure(type: String, reason: String, source: String = "java.lang.String"): Nothing =
     throw QueryError("Failed to convert value of type '$source' to required type '$type'; $reason")
 
-private fun String.number(): Long? {
+internal fun String.number(): Long? {
     val value = filterNot(Char::isWhitespace)
     val unsigned = value.removePrefix("-")
     if (!unsigned.startsWith("0x", ignoreCase = true) && !unsigned.startsWith('#')) return value.toLongOrNull()

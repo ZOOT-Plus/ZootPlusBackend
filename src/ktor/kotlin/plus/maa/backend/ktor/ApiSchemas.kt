@@ -1,22 +1,14 @@
 package plus.maa.backend.ktor
 
-import io.ktor.http.ContentType
 import io.ktor.openapi.JsonSchema
-import io.ktor.openapi.JsonSchemaDiscriminator
 import io.ktor.openapi.JsonType
 import io.ktor.openapi.KotlinxSerializerJsonSchemaInference
 import io.ktor.openapi.Parameters
-import io.ktor.openapi.ReferenceOr
-import io.ktor.openapi.Response
 import io.ktor.openapi.jsonSchema
 import io.swagger.v3.oas.annotations.media.Schema
 import jakarta.validation.constraints.Max
-import kotlinx.serialization.SerialName
 import plus.maa.backend.common.serialization.defaultJson
-import plus.maa.backend.controller.request.copilot.CopilotCUDRequest
 import plus.maa.backend.controller.request.copilot.CopilotQueriesRequest
-import plus.maa.backend.controller.request.copilot.PrtsCUDRequest
-import plus.maa.backend.controller.request.copilot.VideoCUDRequest
 import plus.maa.backend.controller.response.MaaResult
 import kotlin.reflect.KClass
 import kotlin.reflect.KType
@@ -28,13 +20,6 @@ private val inference = KotlinxSerializerJsonSchemaInference(defaultJson.seriali
     when (it.serialName) {
         "Instant", "LocalDateTime" -> "date-time"
         else -> null
-    }
-}
-
-internal inline fun <reified T : Any> Response.Builder.result(message: String) {
-    description = message
-    ContentType.Any {
-        schema = inference.jsonSchema<MaaResult<T>>().withMetadata(typeOf<MaaResult<T>>()).copy(title = "MaaResult${T::class.simpleName}")
     }
 }
 
@@ -85,34 +70,4 @@ internal fun Parameters.Builder.copilotQueryParameters() {
             this.schema = property.queryType().copy(maximum = max?.value?.toDouble())
         }
     }
-}
-
-private val uploads = listOf(PrtsCUDRequest::class, VideoCUDRequest::class)
-
-internal fun copilotUploadSchema() = JsonSchema(oneOf = uploads.map { ReferenceOr.schema(it.simpleName!!) })
-
-internal fun uploadComponents(): Map<String, JsonSchema> {
-    val base = CopilotCUDRequest::class
-    val status = CopilotCUDRequest::status.getter.findAnnotation<Schema>()!!.description
-    val props = inference.jsonSchema<PrtsCUDRequest>().withMetadata(typeOf<PrtsCUDRequest>()).properties!!.toMutableMap()
-    props["status"] = props.getValue("status").mapValue { it.copy(description = status) }
-    val discriminator = uploads.associate {
-        it.findAnnotation<SerialName>()!!.value to ReferenceOr.schema(it.simpleName!!).ref
-    }
-    val common = JsonSchema(
-        type = JsonType.OBJECT,
-        description = base.findAnnotation<Schema>()!!.description,
-        discriminator = JsonSchemaDiscriminator("type", discriminator),
-        properties = props + ("type" to ReferenceOr.value(JsonSchema(type = JsonType.STRING))),
-        required = listOf("type"),
-    )
-    val content = ReferenceOr.value(JsonSchema(type = JsonType.STRING, minLength = 1))
-    val child = JsonSchema(
-        allOf = listOf(
-            ReferenceOr.schema(base.simpleName!!),
-            ReferenceOr.value(JsonSchema(type = JsonType.OBJECT, properties = props + ("content" to content))),
-        ),
-        required = listOf("content"),
-    )
-    return uploads.associate { it.simpleName!! to child } + (base.simpleName!! to common)
 }
