@@ -66,10 +66,12 @@ private fun List<String>.intValue(): Int {
     conversionFailure("int", "For input string: \"${joinToString(",")}\"", type)
 }
 
-private fun String.booleanValue(): Boolean = when (trim().lowercase()) {
+private fun String.booleanValue() = asBoolean() ?: conversionFailure("boolean", "Invalid boolean value [$this]")
+
+internal fun String.asBoolean(): Boolean? = when (trim().lowercase()) {
     "true", "on", "yes", "1" -> true
     "false", "off", "no", "0" -> false
-    else -> conversionFailure("boolean", "Invalid boolean value [$this]")
+    else -> null
 }
 
 private inline fun <reified T : Enum<T>> String.enumValue(): T? {

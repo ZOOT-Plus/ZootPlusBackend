@@ -4,15 +4,17 @@ import io.ktor.openapi.JsonSchema
 import io.ktor.openapi.JsonType
 import io.ktor.openapi.Parameters
 import io.ktor.openapi.ReferenceOr
+import io.ktor.openapi.jsonSchema
 import io.ktor.server.routing.Route
 import io.ktor.server.routing.openapi.describe
 import io.ktor.util.AttributeKey
 import io.ktor.utils.io.ExperimentalKtorApi
 import plus.maa.backend.controller.response.MaaResult
+import plus.maa.backend.service.model.CommentStatus
 import kotlin.reflect.KType
 import kotlin.reflect.typeOf
 
-internal data class Endpoint(val id: String, val result: KType?, val body: KType?, val bodyDescription: String?)
+internal data class Endpoint(val id: String, val result: KType?, val body: KType?, val bodyDescription: String?, val jwt: Boolean?)
 internal val endpointKey = AttributeKey<Endpoint>("endpoint")
 
 @OptIn(ExperimentalKtorApi::class)
@@ -25,9 +27,10 @@ internal inline fun <reified T> Route.doc(
     body: KType? = null,
     bodyDescription: String? = null,
     notFound: Boolean = false,
+    jwt: Boolean? = null,
     crossinline params: Parameters.Builder.() -> Unit = {},
 ): Route {
-    attributes.put(endpointKey, Endpoint(id, typeOf<MaaResult<T>>(), body, bodyDescription))
+    attributes.put(endpointKey, Endpoint(id, typeOf<MaaResult<T>>(), body, bodyDescription, jwt))
     return describe {
         operationId = id
         summary = title
@@ -51,6 +54,7 @@ internal inline fun <reified T> Parameters.Builder.param(
         this.required = required
         this.description = description
         schema = when (T::class) {
+            CommentStatus::class -> inference.jsonSchema<CommentStatus>()
             String::class -> JsonSchema(type = JsonType.STRING)
             Long::class -> longSchema
             Boolean::class -> JsonSchema(type = JsonType.BOOLEAN)
@@ -59,4 +63,17 @@ internal inline fun <reified T> Parameters.Builder.param(
             else -> error("Unsupported query type: ${T::class}")
         }
     }
+}
+
+internal fun Parameters.Builder.pathId(name: String = "id", text: String? = null) {
+    path(name) {
+        description = text
+        required = true
+        schema = longSchema
+    }
+}
+
+internal fun Parameters.Builder.statusParams() {
+    param<Long>("id", required = true)
+    param<Boolean>("status", required = true)
 }

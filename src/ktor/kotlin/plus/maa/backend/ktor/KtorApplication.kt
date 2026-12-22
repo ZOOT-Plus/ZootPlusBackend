@@ -30,10 +30,12 @@ import plus.maa.backend.repository.RedisCache
 import plus.maa.backend.repository.ktorm.ArkLevelRepository
 import plus.maa.backend.repository.ktorm.CommentsAreaRepository
 import plus.maa.backend.repository.ktorm.CopilotRepository
+import plus.maa.backend.repository.ktorm.CopilotSetRepository
 import plus.maa.backend.repository.ktorm.RatingRepository
 import plus.maa.backend.repository.ktorm.SiteMessageRepository
 import plus.maa.backend.repository.ktorm.UserRepository
 import plus.maa.backend.service.CopilotService
+import plus.maa.backend.service.CopilotSetService
 import plus.maa.backend.service.EmailService
 import plus.maa.backend.service.RatingService
 import plus.maa.backend.service.SiteMessageService
@@ -115,7 +117,8 @@ fun Application.configureBackend(env: Environment) {
         users, CommentsAreaRepository(db), properties, SensitiveWordService(DefaultResourceLoader(), properties, json),
         SiteMessageService(SiteMessageRepository(db), users),
     )
-    installApi(properties.jwt.header, Services(system, jwt, service, userService, email, blockingIo))
+    val sets = CopilotSetService(CopilotSetRepository(db), cache, userService)
+    installApi(properties.jwt.header, Services(system, jwt, service, userService, email, sets, blockingIo))
 }
 
 internal fun buildInfo(path: String, prefix: String): Properties {

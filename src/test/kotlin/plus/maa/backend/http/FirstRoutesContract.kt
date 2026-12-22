@@ -38,9 +38,13 @@ import plus.maa.backend.repository.TestDbSupport
 import plus.maa.backend.repository.entity.CopilotEntity
 import plus.maa.backend.repository.ktorm.CommentsAreaRepository
 import plus.maa.backend.repository.ktorm.CopilotRepository
+import plus.maa.backend.repository.ktorm.CopilotSetRepository
+import plus.maa.backend.repository.ktorm.RatingRepository
 import plus.maa.backend.repository.ktorm.UserRepository
 import plus.maa.backend.service.CopilotService
+import plus.maa.backend.service.CopilotSetService
 import plus.maa.backend.service.EmailService
+import plus.maa.backend.service.RatingService
 import plus.maa.backend.service.UserDetailServiceImpl
 import plus.maa.backend.service.UserService
 import plus.maa.backend.service.jwt.JwtService
@@ -86,8 +90,10 @@ abstract class FirstRoutesContract : TestDbSupport() {
     protected val userRepo = UserRepository(jdbi)
     protected val email = mockk<EmailService>(relaxed = true)
     protected val users = UserService(userRepo, email, BCryptPasswordEncoder(4), UserDetailServiceImpl(userRepo), jwt)
+    protected val sets = CopilotSetService(CopilotSetRepository(jdbi), RedisCache(60, valkey), users)
+    private val ratings = RatingService(RatingRepository(jdbi))
     protected val service = CopilotService(
-        repo, mockk(), SerializationConfig().kotlinJson(), levels, RedisCache(60, valkey),
+        repo, ratings, SerializationConfig().kotlinJson(), levels, RedisCache(60, valkey),
         users, userRepo, CommentsAreaRepository(jdbi), properties,
         mockk(relaxed = true) { every { json } returns SerializationConfig().kotlinJson() }, mockk(relaxed = true),
     )
@@ -302,6 +308,62 @@ abstract class FirstRoutesContract : TestDbSupport() {
             assertEquals(if (i == 2) CopilotType.VIDEO else CopilotType.PRTS, row.type)
         }
         assertEquals(listOf(1L, 2L), operators())
+    }
+
+    @Test
+    fun copilotWritesRequireAuthorityAndOwnership() = routes {
+        val owner = token(7)
+        val other = token(8)
+        val edit = buildJsonObject {
+            put("id", 1)
+            put("content", prts)
+        }.toString()
+        for (path in listOf("update", "delete")) {
+            send("/copilot/$path", token(7, 0), "bad", null).check(403, 403)
+        }
+        send("/copilot/ban?copilotId=1&status=DISABLED", null, null, null).check(code = 401)
+        send("/copilot/status?id=1&status=0", null, null, null).check(401, 401)
+        send("/copilot/get/1", null, null, null).check(code = 404)
+        repo.save(CopilotEntity(uploaderId = 7, content = "{}"))
+        send("/copilot/update", other, edit, null).check(code = 400)
+        assertTrue(operators().isEmpty())
+        send("/copilot/update", owner, edit, null).check()
+        assertEquals(listOf(1L), operators())
+        send("/copilot/get/1", null, null, null).check()
+        send("/copilot/ban?copilotId=1&status=DISABLED", owner, null, null).check()
+        send("/copilot/status?id=1&status=1", owner, null, null).check()
+        val row = assertNotNull(repo.findByCopilotId(1))
+        assertTrue(row.notification)
+        assertEquals("DISABLED", row.commentStatus.name)
+        send("/copilot/rating", null, """{"id":1,"rating":"bad"}""", null).check(code = 400)
+        for (who in listOf(null, null, other)) send("/copilot/rating", who, """{"id":1,"rating":"Like"}""", null).check()
+        assertEquals(2L, repo.findByCopilotId(1)?.likeCount)
+        send("/copilot/delete", other, """{"id":1}""", null).check(code = 400)
+        assertEquals(1L, repo.countNotDeleted())
+        send("/copilot/delete", owner, """{"id":1}""", null).check()
+        assertEquals(0L, repo.countNotDeleted())
+    }
+
+    @Test
+    fun setVisibilityAndOwnedWrites() = routes {
+        val owner = token(7, 0)
+        val body = """{"name":"set","copilot_ids":[4,2],"status":"PRIVATE"}"""
+        send("/set/create", null, body, null).check(401, 401)
+        val id = send("/set/create", owner, body, null).check().getValue("data")
+        val change = """{"id":$id,"copilot_ids":[2,3]}"""
+        assertEquals(emptyList(), send("/set/query", null, "{}", null).ids())
+        assertEquals(listOf(1L), send("/set/query", owner, """{"creator_id":"me"}""", null).ids())
+        send("/set/remove", token(8), change, null).check(code = 400)
+        send("/set/add", owner, change, null).check()
+        val detail = send("/set/get?id=$id", owner, null, null).check().getValue("data").jsonObject
+        assertEquals(Json.parseToJsonElement("[4,2,3]"), detail["copilot_ids"])
+        send("/set/remove", owner, change, null).check()
+        send("/set/update", owner, """{"id":$id,"status":"PUBLIC"}""", null).check()
+        assertEquals(listOf(1L), send("/set/query", null, """{"limit":51}""", null).ids())
+        val updated = send("/set/get?id=$id", null, null, null).check().getValue("data").jsonObject
+        assertEquals(Json.parseToJsonElement("[4]"), updated["copilot_ids"])
+        send("/set/delete", owner, """{"id":$id}""", null).check()
+        assertEquals(emptyList(), send("/set/query", owner, "{}", null).ids())
     }
 
     private fun operators() = jdbi.withHandle<List<Long>, Exception> {

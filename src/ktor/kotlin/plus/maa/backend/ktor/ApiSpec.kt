@@ -20,6 +20,7 @@ import plus.maa.backend.config.external.MaaCopilotProperties
 private val tags = linkedMapOf(
     "System" to "系统管理接口",
     "CopilotController" to "作业本体管理接口",
+    "CopilotSet" to "作业集相关接口",
     "CopilotUser" to "用户管理",
 )
 
@@ -95,10 +96,10 @@ internal fun RoutingRoot.apiSpec(properties: MaaCopilotProperties, version: Stri
 
 private fun JsonObject.withTypes(endpoint: Endpoint, models: ApiModels): JsonObject {
     val operation = toMutableMap()
-    // 旧文档未给 batch 标注 JWT，实际仍需登录。
-    if (endpoint.id == "getBatchUserInfo" || operation["security"]?.jsonArray?.any { it.jsonObject.isEmpty() } == true) {
+    if (endpoint.jwt == false || operation["security"]?.jsonArray?.any { it.jsonObject.isEmpty() } == true) {
         operation.remove("security")
     }
+    if (endpoint.jwt == true) operation["security"] = JsonArray(listOf(buildJsonObject { putJsonArray("Jwt") {} }))
     operation["parameters"]?.let { parameters ->
         operation["parameters"] = JsonArray(
             parameters.jsonArray.map {
@@ -121,13 +122,8 @@ private fun JsonObject.withTypes(endpoint: Endpoint, models: ApiModels): JsonObj
                 if (code == "404") {
                     response
                 } else {
-                    JsonObject(
-                        response.jsonObject + (
-                            "content" to buildJsonObject {
-                                putJsonObject("*/*") { put("schema", models.schema(type)) }
-                            }
-                            ),
-                    )
+                    val content = buildJsonObject { putJsonObject("*/*") { put("schema", models.schema(type)) } }
+                    JsonObject(response.jsonObject + ("content" to content))
                 }
             },
         )

@@ -16,7 +16,7 @@ import kotlin.reflect.full.findAnnotation
 import kotlin.reflect.full.memberProperties
 import kotlin.reflect.typeOf
 
-private val inference = KotlinxSerializerJsonSchemaInference(defaultJson.serializersModule) {
+internal val inference = KotlinxSerializerJsonSchemaInference(defaultJson.serializersModule) {
     when (it.serialName) {
         "Instant", "LocalDateTime" -> "date-time"
         else -> null

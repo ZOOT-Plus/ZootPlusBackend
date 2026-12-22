@@ -59,7 +59,7 @@ internal fun Route.userRoutes() {
             body = typeOf<SendRegistrationTokenDTO>(),
         )
         get("info") {
-            val id = Params(call.request.queryValues()).required("userId").toLongOrNull()
+            val id = call.params.required("userId").toLongOrNull()
                 ?: throw RequestError("400 BAD_REQUEST \"Invalid user ID\"")
             call.success { users.getWithRelation(id, call.viewerId) }
         }.doc<MaaUserInfo>(
@@ -111,7 +111,7 @@ internal fun Route.userRoutes() {
         body = typeOf<PasswordResetVCodeDTO>(),
     )
     get("search") {
-        val params = Params(call.request.queryValues())
+        val params = call.params
         val name = params.required("userName")
         val page = params.int("page", 1)
         val size = params.int("size", 10)
@@ -138,13 +138,14 @@ internal fun Route.userRoutes() {
             description = "需登录。用户不存在时，响应体中的 status_code 为 404。",
         )
         get("batch") {
-            val ids = Params(call.request.queryValues()).ids()
+            val ids = call.params.ids()
             if (ids.size > 50) throw RequestError("400 BAD_REQUEST \"单次查询用户量不能超过50\"")
             call.success { users.getBatchUserInfos(ids, call.userId) }
         }.doc<List<MaaUserInfo>>(
             "getBatchUserInfo",
             "批量获取用户信息",
             "用户信息列表",
+            jwt = false,
             description = "每次最多查询 50 个 ID，按传入顺序返回，跳过不存在的用户。",
         ) { param<List<Long>>("ids", required = true) }
         post("update/password") {

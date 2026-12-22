@@ -45,6 +45,6 @@ class AuthenticationHelper {
         if (id != null) return id
 
         val request = (RequestContextHolder.getRequestAttributes() as? ServletRequestAttributes)?.request
-        return checkNotNull(request).run(IpUtil::getIpAddr)
+        return IpUtil.getIpAddr(checkNotNull(request).remoteAddr, request::getHeader)
     }
 }
