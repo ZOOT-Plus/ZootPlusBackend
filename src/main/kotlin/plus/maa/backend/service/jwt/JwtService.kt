@@ -55,9 +55,14 @@ class JwtService(properties: MaaCopilotProperties) {
         return JwtToken(jws.serialize(), claims)
     }
 
-    fun verifyAndParseAuthToken(authToken: String): JwtAuthToken {
-        val token = verify(authToken, "auth", config.expire)
-        return JwtAuthToken(token.claims)
+    fun verifyAndParseAuthToken(authToken: String): JwtAuthToken = JwtAuthToken(verifyIdentity(authToken))
+
+    fun verifyIdentity(authToken: String): JwtIdentity {
+        val claims = verify(authToken, "auth", config.expire).claims
+        val raw = claims.authorities ?: throw JwtInvalidException()
+        val authorities = if (raw.isEmpty()) emptySet() else raw.split(',').toSet()
+        if (authorities.any(String::isBlank)) throw JwtInvalidException()
+        return JwtIdentity(claims.sub, claims.jti, authorities)
     }
 
     fun verifyAndParseRefreshToken(refreshToken: String): JwtToken = verify(refreshToken, "refresh", config.refreshExpire)

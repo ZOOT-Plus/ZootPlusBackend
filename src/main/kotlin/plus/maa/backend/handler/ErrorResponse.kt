@@ -43,7 +43,7 @@ internal val MaaStatusCode.httpStatus: HttpStatus
     }
 
 // 旧客户端区分 HTTP 401 和正文 status_code=401，不能用业务码直接设置 HTTP 状态。
-internal fun MaaStatusCode.legacyFailure(message: String? = this.message): MaaResult<Nothing> {
+fun MaaStatusCode.legacyFailure(message: String? = this.message): MaaResult<Nothing> {
     val legacyMessage = when (this) {
         MaaStatusCode.USER_PROFILE_NOT_FOUND -> httpStatus.toString()
         MaaStatusCode.INVALID_RECOMMENDATION_FILTER, MaaStatusCode.BACKUP_UNAVAILABLE -> "$httpStatus \"$message\""

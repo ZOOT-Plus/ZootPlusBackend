@@ -1,0 +1,240 @@
+package plus.maa.backend.http
+
+import com.nimbusds.jose.JOSEObjectType
+import com.nimbusds.jose.JWSAlgorithm
+import com.nimbusds.jose.JWSHeader
+import com.nimbusds.jose.JWSObject
+import com.nimbusds.jose.Payload
+import com.nimbusds.jose.crypto.MACSigner
+import io.mockk.every
+import io.mockk.mockk
+import io.mockk.verify
+import io.valkey.commands.JedisCommands
+import kotlinx.coroutines.async
+import kotlinx.coroutines.awaitAll
+import kotlinx.coroutines.coroutineScope
+import kotlinx.serialization.json.Json
+import kotlinx.serialization.json.JsonNull
+import kotlinx.serialization.json.JsonObject
+import kotlinx.serialization.json.JsonPrimitive
+import kotlinx.serialization.json.buildJsonObject
+import kotlinx.serialization.json.jsonArray
+import kotlinx.serialization.json.jsonObject
+import kotlinx.serialization.json.jsonPrimitive
+import kotlinx.serialization.json.long
+import kotlinx.serialization.json.put
+import org.junit.jupiter.api.Test
+import org.springframework.boot.info.BuildProperties
+import org.springframework.boot.info.GitProperties
+import org.springframework.security.core.authority.SimpleGrantedAuthority
+import plus.maa.backend.config.SerializationConfig
+import plus.maa.backend.config.external.Jwt
+import plus.maa.backend.config.external.MaaCopilotProperties
+import plus.maa.backend.controller.request.copilot.CopilotQueriesRequest
+import plus.maa.backend.controller.response.copilot.ArkLevelInfo
+import plus.maa.backend.repository.RedisCache
+import plus.maa.backend.repository.TestDbSupport
+import plus.maa.backend.repository.entity.CopilotEntity
+import plus.maa.backend.repository.ktorm.CommentsAreaRepository
+import plus.maa.backend.repository.ktorm.CopilotRepository
+import plus.maa.backend.repository.ktorm.UserRepository
+import plus.maa.backend.service.CopilotService
+import plus.maa.backend.service.jwt.JwtService
+import plus.maa.backend.service.level.ArkLevelService
+import plus.maa.backend.service.model.CopilotSetStatus
+import plus.maa.backend.service.model.CopilotType
+import java.util.Properties
+import kotlin.test.assertContains
+import kotlin.test.assertEquals
+import kotlin.test.assertNotNull
+import kotlin.test.assertTrue
+
+abstract class FirstRoutesContract : TestDbSupport() {
+    protected val properties = MaaCopilotProperties(jwt = Jwt(secret = "test-key"))
+    protected val jwt = JwtService(properties)
+    protected val build = BuildProperties(Properties().apply { setProperty("version", "2.1.1-local") })
+    protected val git = GitProperties(
+        Properties().apply {
+            setProperty("branch", "test")
+            setProperty("commit.id", "abc1234def")
+            setProperty("commit.id.abbrev", "abc1234")
+            setProperty("commit.time", "2025-01-01T18:00:00+0000")
+        },
+    )
+    private val expiredToken = JWSObject(
+        JWSHeader.Builder(JWSAlgorithm.HS256).type(JOSEObjectType.JWT).build(),
+        Payload("""{"typ":"auth","sub":"7","iat":1000,"nbf":1000,"exp":2000,"Authorities":"0,1"}"""),
+    ).apply { sign(MACSigner(properties.jwt.secret.toByteArray().copyOf(32))) }.serialize()
+    private val repo = CopilotRepository(jdbi)
+    private val levels = mockk<ArkLevelService> {
+        every { findByLevelIdFuzzy(any()) } returns null
+        every { queryLevelInfosByKeyword(any()) } returns emptyList()
+        every { queryLevelInfosByKeyword("match") } returns listOf(ArkLevelInfo("s1", "s1", "", "", "", ""))
+    }
+    private val cache = mutableMapOf<String, String>()
+    private val valkey = mockk<JedisCommands>(relaxed = true) {
+        every { this@mockk.get(any<String>()) } answers { cache[firstArg()] }
+        every { set(any<String>(), any<String>(), any()) } answers {
+            cache[firstArg()] = secondArg()
+            "OK"
+        }
+    }
+    protected val service = CopilotService(
+        repo, mockk(), SerializationConfig().kotlinJson(), levels, RedisCache(60, valkey),
+        mockk(), UserRepository(jdbi), CommentsAreaRepository(jdbi), properties,
+        mockk(relaxed = true) { every { json } returns SerializationConfig().kotlinJson() }, mockk(relaxed = true),
+    )
+
+    protected data class Response(val status: Int, val body: String, val etag: String?, val cacheControl: String?) {
+        fun check(http: Int = 200, code: Int = 200): JsonObject {
+            assertEquals(http, status, body)
+            val result = Json.parseToJsonElement(body).jsonObject
+            assertEquals(JsonPrimitive(code), result["status_code"], body)
+            if (code == 200) {
+                assertEquals(setOf("status_code", "data"), result.keys)
+            } else {
+                assertEquals(setOf("status_code", "message"), result.keys)
+            }
+            return result
+        }
+
+        fun ids() = check().getValue("data").jsonObject.getValue("data").jsonArray.map { it.jsonObject.getValue("id").jsonPrimitive.long }
+    }
+
+    protected fun interface Http {
+        suspend fun send(path: String, token: String?, body: String?, etag: String?): Response
+    }
+
+    protected abstract fun routes(test: suspend Http.() -> Unit)
+    private suspend fun Http.query(params: String, token: String? = null, etag: String? = null) =
+        send("/copilot/query?$params", token, null, etag)
+    private suspend fun Http.upload(body: String, token: String?) = send("/copilot/upload", token, body, null)
+    private fun token(id: Long, status: Int = 1) =
+        jwt.issueAuthToken(id.toString(), null, (0..status).map { SimpleGrantedAuthority(it.toString()) }).value
+
+    @Test
+    fun versionUsesBuildMetadataAndBeijingTime() = routes {
+        val response = send("/version", null, null, null)
+        assertEquals("no-cache, no-store, max-age=0, must-revalidate", response.cacheControl)
+        val data = response.check().getValue("data").jsonObject
+        assertEquals(JsonPrimitive(properties.info.title), data["title"])
+        assertEquals(JsonPrimitive(properties.info.description), data["description"])
+        assertEquals(JsonPrimitive(build.version), data["version"])
+        assertEquals(
+            Json.parseToJsonElement(
+                """{"branch":"test","commit_id":"abc1234def","short_commit_id":"abc1234","commit_time":"2025-01-02T02:00:00"}""",
+            ),
+            data["git"],
+        )
+    }
+
+    @Test
+    fun querySeparatesPrivateAndFollowingResultsByPrincipal() = routes {
+        for (id in 7L..8L) {
+            repo.save(CopilotEntity(uploaderId = id, content = "{}"))
+            repo.save(CopilotEntity(uploaderId = id, content = "{}", status = CopilotSetStatus.PRIVATE))
+        }
+        insertFollow(7, 8)
+        val mine = "uploaderId=me&status=PRIVATE"
+        assertEquals(listOf(3L, 1L), query(mine, "broken").ids())
+        assertEquals(listOf(3L, 1L), query(mine, expiredToken).ids())
+        assertEquals(listOf(1L), query("uploader_id=7&status=PRIVATE", token(8)).ids())
+        assertEquals(listOf(3L), query("onlyFollowing=true", token(7)).ids())
+        assertEquals(listOf(3L, 1L), query("only_following=true", token(7)).ids())
+        coroutineScope {
+            listOf(7L, 8L).map { id -> async { query(mine, token(id)).ids() } }.awaitAll().let {
+                assertEquals(listOf(listOf(2L), listOf(4L)), it)
+            }
+        }
+    }
+
+    @Test
+    fun queryBindsAliasesListsAndDefaultsBeforeCaching() = routes {
+        repeat(4) { repo.save(CopilotEntity(stageName = "s$it", content = "{}", hotScore = -it.toDouble())) }
+        assertEquals(listOf(1L, 3L), query("copilot_ids=1,3&desc=0").ids())
+        assertEquals(listOf(4L, 3L, 2L, 1L), query("LIMIT=1").ids())
+        assertEquals(listOf(4L, 3L), query("limit=0x2").ids())
+        assertEquals(listOf(1L), query("copilotIds=1,").ids())
+        assertEquals(emptyList(), query("copilotIds=,").ids())
+        assertEquals(listOf(3L, 1L), query("copilotIds=1&copilotIds=3&copilot_ids=2").ids())
+        assertEquals(listOf(2L), query("levelKeyword=match&level_keyword=other").ids())
+        assertEquals(listOf(2L), query("level_keyword=match").ids())
+        val first = query("order_by=hot&limit=1")
+        assertEquals(listOf(1L), first.ids())
+        val key = "home:hot:${CopilotQueriesRequest(limit = 1, orderBy = "hot").hashCode()}"
+        assertTrue(key in cache)
+        assertEquals("private, max-age=3, must-revalidate", first.cacheControl)
+        val tag = assertNotNull(first.etag)
+        assertTrue(tag.startsWith("W/\"0"))
+        repo.save(CopilotEntity(content = "{}", hotScore = 5.0))
+        val cached = query("order_by=id&orderBy=hot&limit=1", etag = tag)
+        assertEquals(304, cached.status)
+        assertEquals("", cached.body)
+        assertEquals(tag, cached.etag)
+        assertEquals(listOf(3L), query("order_by=hot&limit=1&page=4").ids())
+        verify(exactly = 2) { valkey.get(any<String>()) }
+    }
+
+    @Test
+    fun invalidQueryIsNotAServerError() = routes {
+        for (params in listOf("limit=", "page=bad", "type=prts", "status=bad", "desc=bad", "copilotIds=1&copilotIds=bad")) {
+            val response = query(params)
+            val error = response.check(200, 400)
+            assertContains(error.getValue("message").jsonPrimitive.content, "参数校验错误:")
+            assertEquals("private, no-cache, max-age=0, must-revalidate", response.cacheControl)
+        }
+    }
+
+    private val common = """"stage_name":"1-7","doc":{"title":"test","details":"test"}"""
+    private val prts = """{$common,"minimum_required":"v6.0.0","opers":[{"name":"能天使"}]}"""
+    private val video = """{$common,"video_url":"https://www.bilibili.com/video/test"}"""
+
+    @Test
+    fun uploadChecksAuthorityBeforeParsingAndNeverWritesRejectedRequests() = routes {
+        for (bad in listOf(null, "bad", expiredToken, jwt.issueRefreshToken("7", null).value)) {
+            val error = upload("{", bad).check(401, 401)
+            assertEquals(JsonPrimitive("Full authentication is required to access this resource"), error["message"])
+        }
+        assertEquals(JsonPrimitive("权限不足"), upload("{", token(7, 0)).check(403, 403)["message"])
+        assertEquals(JsonPrimitive("请求体格式错误"), upload("{", token(7)).check(200, 400)["message"])
+        // 空内容同时违反 NotBlank 和 JSON Schema，校验器不保证顺序。
+        val missing = upload("{}", token(7)).check(200, 400)
+        assertContains(
+            setOf("参数校验错误: 作业内容必填", "参数校验错误: unknown found, object expected"),
+            missing.getValue("message").jsonPrimitive.content,
+        )
+        val malformed = upload("""{"content":"{\n!"}""", token(7)).check(200, 400)
+        assertContains(malformed.getValue("message").jsonPrimitive.content, Regex("第 2 行 第 [0-9]+ 列"))
+        upload(
+            buildJsonObject {
+                put("type", "VIDEO")
+                put("content", prts)
+            }.toString(),
+            token(7),
+        ).check(200, 400)
+        upload(buildJsonObject { put("content", video) }.toString(), token(7)).check(200, 400)
+        assertEquals(0L, repo.countNotDeleted())
+        assertTrue(operators().isEmpty())
+    }
+
+    @Test
+    fun uploadPersistsBothTypesAndOperatorsWithGeneratedIds() = routes {
+        for ((i, type) in listOf(null, JsonNull, JsonPrimitive("VIDEO")).withIndex()) {
+            val body = buildJsonObject {
+                if (type != null) put("type", type)
+                put("content", if (i == 2) video else prts)
+                put("unknown", true)
+            }
+            val id = upload(body.toString(), token(7, 2)).check().getValue("data").jsonPrimitive.long
+            assertEquals(i + 1L, id)
+            val row = assertNotNull(repo.findByCopilotId(id))
+            assertEquals(7L, row.uploaderId)
+            assertEquals(if (i == 2) CopilotType.VIDEO else CopilotType.PRTS, row.type)
+        }
+        assertEquals(listOf(1L, 2L), operators())
+    }
+
+    private fun operators() = jdbi.withHandle<List<Long>, Exception> {
+        it.createQuery("SELECT copilot_id FROM copilot_operator WHERE name = '能天使' ORDER BY copilot_id").mapTo(Long::class.java).list()
+    }
+}

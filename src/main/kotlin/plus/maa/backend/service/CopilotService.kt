@@ -229,8 +229,6 @@ class CopilotService(
             inUserIds = listOf(it)
         }
 
-        var inCopilotIds: List<Long>? = request.copilotIds
-
         val requestStatus = if (request.uploaderId == ME && userId != null) {
             request.status
         } else {
@@ -268,7 +266,7 @@ class CopilotService(
                 stageNames = stageNames,
                 documentKeyword = keyword,
                 inUserIds = inUserIds,
-                inCopilotIds = inCopilotIds,
+                inCopilotIds = request.copilotIds,
                 onlyFollowingUserId = if (request.onlyFollowing) userId else null,
                 includeOps = includeOps,
                 notIncludeOps = notIncludeOps,

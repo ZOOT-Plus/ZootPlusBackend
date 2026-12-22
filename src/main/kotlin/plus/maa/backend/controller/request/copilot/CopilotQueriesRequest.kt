@@ -19,7 +19,7 @@ data class CopilotQueriesRequest(
     val desc: Boolean = true,
     @field:BindParam("order_by") var orderBy: String? = null,
     val language: String? = null,
-    @field:BindParam("copilot_ids") var copilotIds: List<Long>? = null,
+    @field:BindParam("copilot_ids") var copilotIds: List<Long?>? = null,
     val status: CopilotSetStatus? = null,
     val type: CopilotType? = null,
     val onlyFollowing: Boolean = false,

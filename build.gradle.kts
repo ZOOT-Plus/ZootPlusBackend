@@ -112,6 +112,38 @@ dependencies {
     testImplementation(kotlin("test"))
 }
 
+// 过渡期保持 Ktor 入口和依赖在 Spring 的发布包之外。
+val ktor = sourceSets.create("ktor") {
+    compileClasspath += sourceSets.main.get().output
+    runtimeClasspath += sourceSets.main.get().output
+}
+configurations[ktor.implementationConfigurationName].extendsFrom(configurations.implementation.get())
+configurations[ktor.runtimeOnlyConfigurationName].extendsFrom(configurations.runtimeOnly.get())
+configurations.testImplementation.get().extendsFrom(configurations[ktor.implementationConfigurationName])
+dependencies {
+    val ktorVersion = "3.6.3"
+    listOf(
+        "server-cio", "server-auth", "server-status-pages", "server-content-negotiation",
+        "serialization-kotlinx-json", "server-compression", "server-conditional-headers", "server-cors",
+        "server-routing-openapi",
+    ).forEach { add(ktor.implementationConfigurationName, "io.ktor:ktor-$it:$ktorVersion") }
+    testImplementation(ktor.output)
+    testImplementation("io.ktor:ktor-server-test-host:$ktorVersion")
+}
+
+tasks.register<JavaExec>("runKtor") {
+    classpath = ktor.runtimeClasspath
+    mainClass.set("plus.maa.backend.ktor.KtorApplicationKt")
+}
+
+tasks.register<JavaExec>("generateKtorSpec") {
+    val output = layout.buildDirectory.file("docs/ktor.json").get().asFile
+    classpath = ktor.runtimeClasspath
+    mainClass.set("plus.maa.backend.ktor.GenerateKtorSpecKt")
+    args(output.absolutePath)
+    outputs.file(output)
+}
+
 val openapi = sourceSets.create("openapi") {
     compileClasspath += sourceSets.main.get().output
     runtimeClasspath += sourceSets.main.get().output
