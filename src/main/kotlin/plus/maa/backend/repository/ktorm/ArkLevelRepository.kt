@@ -8,14 +8,12 @@ import org.jdbi.v3.sqlobject.kotlin.BindKotlin
 import org.jdbi.v3.sqlobject.statement.GetGeneratedKeys
 import org.jdbi.v3.sqlobject.statement.SqlBatch
 import org.jdbi.v3.sqlobject.statement.SqlUpdate
-import org.springframework.stereotype.Repository
 import plus.maa.backend.common.Page
 import plus.maa.backend.common.PageRequest
 import plus.maa.backend.repository.entity.ArkLevelEntity
 import java.time.LocalDateTime
 
 /** id 为 0 时生成并回填主键；显式 ID 不推进序列。 */
-@Repository
 class ArkLevelRepository(
     private val jdbi: Jdbi,
 ) {

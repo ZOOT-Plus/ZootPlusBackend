@@ -1,6 +1,5 @@
 package plus.maa.backend.service
 
-import org.springframework.stereotype.Service
 import plus.maa.backend.common.MaaResultException
 import plus.maa.backend.common.MaaStatusCode
 import plus.maa.backend.common.Page
@@ -24,7 +23,6 @@ import plus.maa.backend.service.sensitiveword.SensitiveWordService
 import java.time.LocalDateTime
 import plus.maa.backend.cache.InternalComposeCache as Cache
 
-@Service
 class CommentsAreaService(
     private val commentsAreaRepository: CommentsAreaRepository,
     private val ratingService: RatingService,

@@ -1,10 +1,5 @@
 package plus.maa.backend.config.external
 
-import org.springframework.boot.context.properties.ConfigurationProperties
-import org.springframework.stereotype.Component
-
-@Component
-@ConfigurationProperties("maa-copilot")
 data class MaaCopilotProperties(
     var jwt: Jwt = Jwt(),
     var github: Github = Github(),

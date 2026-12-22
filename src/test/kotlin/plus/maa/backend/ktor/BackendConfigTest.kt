@@ -158,6 +158,8 @@ class BackendConfigTest {
         )
         assertEquals("127.0.0.1", config.host)
         assertEquals("custom.log", config.logFile)
+        assertEquals(600L, config.properties.vcode.expire)
+        assertEquals(60L, config.properties.cache.defaultExpire)
         assertEquals(Duration.ofSeconds(1), config.valkey.timeout)
         assertEquals("key", config.properties.jwt.secret)
     }

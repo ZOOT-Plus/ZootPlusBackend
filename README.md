@@ -1,12 +1,12 @@
 # ZootPlusBackend
 
-ZOOT Plus 后端，使用 Kotlin 2.5、JDK 25、Spring Boot 4、PostgreSQL 18 和 Valkey（或 Redis）。
+ZOOT Plus 后端，使用 Kotlin 2.5、JDK 25、Ktor、PostgreSQL 18 和 Valkey（或 Redis）。
 
 ## 本地开发
 
 1. 准备 PostgreSQL 数据库和 Valkey 或 Redis，可参考 [开发环境配置](dev-docker/docker-compose.yml)。
-2. 将 [application-template.yml](src/main/resources/application-template.yml) 复制为同目录下的 `application-dev.yml`，填入连接信息。
-3. 运行 `./gradlew bootRun`，打开 [Scalar](http://127.0.0.1:8848/scalar) 调试接口。Windows 下用 `gradlew.bat` 替代 `./gradlew`。
+2. 将 [配置模板](src/main/resources/application-template.yml) 复制到项目根目录，命名为 `application-dev.yml`，填入本地连接信息和 JWT 密钥。
+3. 运行 `./gradlew run --args="--spring.profiles.active=dev"`，打开 [Scalar](http://127.0.0.1:8848/scalar) 调试接口。Windows 下用 `gradlew.bat` 替代 `./gradlew`。
 
 关卡同步默认停用。需要关卡数据时，配置 `maa-copilot.task-cron.ark-level`，同步后可将 cron 改回 `"-"`。默认匿名访问 GitHub，需要认证时将 `maa-copilot.github.token` 设为 `Bearer <token>`。
 
@@ -18,7 +18,7 @@ ZOOT Plus 后端，使用 Kotlin 2.5、JDK 25、Spring Boot 4、PostgreSQL 18 �
 
 `./gradlew generateSpec` 生成 `build/docs/swagger.json`。需要四种客户端时运行 `./gradlew generateClients`，输出到 `build/clients/`。两者都不需要启动服务或配置数据库。
 
-JAR、`/version`、OpenAPI 和客户端共用 [gradle.properties](gradle.properties) 中的 `baseVersion`：
+发布包、`/version`、OpenAPI 和客户端共用 [gradle.properties](gradle.properties) 中的 `baseVersion`：
 
 | 构建来源 | 版本 |
 | --- | --- |
@@ -32,11 +32,20 @@ JAR、`/version`、OpenAPI 和客户端共用 [gradle.properties](gradle.propert
 
 ## 部署
 
-运行 `./gradlew bootJar`，将 `build/libs/` 下生成的可执行 JAR 复制为 `app.jar`。在运行目录将配置模板复制为 `application-prod.yml`，填写生产配置后执行：
+运行 `./gradlew installDist`，将 `build/install/zoot-plus-backend` 整个目录复制到装有 Java 25 的服务器。按[配置模板](src/main/resources/application-template.yml) 准备工作目录下的 `./application-prod.yml` 或 `./config/application-prod.yml`。以下路径与 [systemd 示例](systemd/zoot.service) 一致：
 
 ```sh
-java -jar app.jar --spring.profiles.active=prod
+cd /opt/zoot
+./zoot-plus-backend/bin/zoot-plus-backend --spring.profiles.active=prod
 ```
+
+沿用 `spring.*` 配置键，无需 Spring 运行时。先加载工作目录和 `config/` 的 `application.yml`，再加载指定 profile 的配置（也支持 `.yaml`）。环境变量、JVM 系统属性、`--键=值` 依次覆盖文件。可用 `--spring.config.location=file:/绝对路径/application-prod.yml` 替换默认搜索路径。包内模板不参与运行时配置；缺少数据源或 JWT 密钥时启动失败。
+
+**Docker**：运行 `installDist` 后可用 `docker build -t zoot-plus-backend .` 构建镜像。镜像默认使用 prod，监听 `0.0.0.0:8848`。
+
+[Compose 示例](docker/docker-compose.yml) 使用已发布镜像，只读挂载 `docker/application-prod.yml`，数据库和 Redis 主机分别填 `db`、`redis`。首次部署请替换示例密码和 JWT 密钥，限制数据库与 Redis 端口的外部访问。运行 `docker compose -f docker/docker-compose.yml up -d`，宿主机沿用 8080，可用 `ZOOT_PORT` 修改。
+
+升级前保留旧发布包或镜像、配置和 JWT 密钥。切换或回滚时先停当前实例，再启动目标版本，避免两套后台任务同时运行。Compose 可用 `ZOOT_TAG` 指定镜像标签。
 
 Flyway 启动时自动执行[迁移脚本](src/main/resources/db/migration/)。空库无需初始化。
 

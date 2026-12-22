@@ -1,6 +1,5 @@
 package plus.maa.backend.config.validation
 
-import jakarta.validation.Validation
 import org.junit.jupiter.api.Test
 import plus.maa.backend.controller.request.copilot.PrtsCUDRequest
 import plus.maa.backend.controller.request.copilot.VideoCUDRequest
@@ -10,7 +9,7 @@ import kotlin.test.assertTrue
 class JsonSchemaMatchValidatorTest {
     @Test
     fun `both schemas validate required fields and report malformed JSON locations`() {
-        Validation.buildDefaultValidatorFactory().use { factory ->
+        validatorFactory().use { factory ->
             val validator = factory.validator
             val common = """"stage_name":"1-7","doc":{"title":"test","details":"test"}"""
             val prts = PrtsCUDRequest("""{$common,"minimum_required":"v6.0.0"}""")

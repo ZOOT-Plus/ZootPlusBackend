@@ -48,6 +48,12 @@ class FlywayWiringTest {
                 assertEquals(listOf("status_code"), required("MaaResultString"))
                 assertTrue(required("ArkLevelInfo").containsAll(listOf("width", "height")))
                 assertTrue(required("ArkLevelInfoV2").none { it == "width" || it == "height" })
+                val discriminator = schemas.getValue("CopilotCUDRequest").jsonObject.getValue("discriminator").jsonObject
+                assertEquals("type", discriminator.getValue("propertyName").jsonPrimitive.content)
+                assertEquals(
+                    mapOf("PRTS" to "#/components/schemas/PrtsCUDRequest", "VIDEO" to "#/components/schemas/VideoCUDRequest"),
+                    discriminator.getValue("mapping").jsonObject.mapValues { it.value.jsonPrimitive.content },
+                )
                 assertTrue(required("CopilotInfo").containsAll(listOf("like", "dislike", "rating_level", "rating_ratio", "status")))
                 assertTrue(client.get("/scalar").bodyAsText().contains("/v3/api-docs"))
                 assertEquals(200, client.get("/scalar/scalar.js").status.value)

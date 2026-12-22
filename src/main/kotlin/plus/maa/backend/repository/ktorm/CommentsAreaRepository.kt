@@ -9,7 +9,6 @@ import org.jdbi.v3.sqlobject.kotlin.BindKotlin
 import org.jdbi.v3.sqlobject.statement.GetGeneratedKeys
 import org.jdbi.v3.sqlobject.statement.SqlQuery
 import org.jdbi.v3.sqlobject.statement.SqlUpdate
-import org.springframework.stereotype.Repository
 import plus.maa.backend.common.Page
 import plus.maa.backend.common.PageRequest
 import plus.maa.backend.repository.entity.CommentsAreaEntity
@@ -106,7 +105,6 @@ interface CommentsAreaDao {
     fun countByCopilotId(@Bind("copilotId") copilotId: Long, @Bind("delete") delete: Boolean): Long
 }
 
-@Repository
 class CommentsAreaRepository(
     private val jdbi: Jdbi,
 ) {

@@ -5,16 +5,13 @@ import io.valkey.commands.JedisCommands
 import io.valkey.exceptions.JedisDataException
 import io.valkey.params.ScanParams
 import io.valkey.params.SetParams
-import org.springframework.beans.factory.annotation.Value
-import org.springframework.stereotype.Component
 import plus.maa.backend.common.serialization.defaultJson
 import java.util.concurrent.atomic.AtomicBoolean
 import kotlin.time.Duration
 import kotlin.time.Duration.Companion.seconds
 
-@Component
 class RedisCache(
-    @Value($$"${maa-copilot.cache.default-expire}") expire: Int,
+    expire: Int,
     private val redis: JedisCommands,
 ) {
     @PublishedApi

@@ -4,6 +4,7 @@ import io.mockk.coEvery
 import io.mockk.coVerify
 import io.mockk.mockk
 import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.async
 import kotlinx.coroutines.awaitAll
 import kotlinx.coroutines.test.runTest
@@ -11,7 +12,6 @@ import org.junit.jupiter.api.Assertions.assertEquals
 import org.junit.jupiter.api.Assertions.assertNotSame
 import org.junit.jupiter.api.Assertions.assertSame
 import org.junit.jupiter.api.Test
-import org.springframework.test.util.ReflectionTestUtils
 import plus.maa.backend.config.external.MaaCopilotProperties
 import plus.maa.backend.repository.GithubRepository
 import plus.maa.backend.service.recommendation.RecommendationOperator
@@ -35,12 +35,15 @@ internal fun GithubRepository.stubGameFiles() = mutableMapOf(
 
 class ArkGameDataHolderTest {
     private val github = mockk<GithubRepository>()
-    private val service = ArkLevelService(MaaCopilotProperties(), github, mockk(), mockk(), mockk(), mockk())
+    private val service = ArkLevelService(MaaCopilotProperties(), github, mockk(), mockk(), mockk(), Dispatchers.IO) { }
 
     private val files = github.stubGameFiles()
 
     private fun expireSnapshot() {
-        ReflectionTestUtils.setField(service, "dataHolderLoadedAt", System.nanoTime() - Duration.ofDays(2).toNanos())
+        service.javaClass.getDeclaredField("dataHolderLoadedAt").apply {
+            isAccessible = true
+            setLong(service, System.nanoTime() - Duration.ofDays(2).toNanos())
+        }
     }
 
     @Test

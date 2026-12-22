@@ -1,4 +1,4 @@
-name: Release jar and Docker image
+name: Release distribution and Docker image
 
 on:
   push:
@@ -35,14 +35,18 @@ jobs:
       - name: Setup Gradle
         uses: gradle/actions/setup-gradle@v6
 
-      - name: Build jar
-        run: ./gradlew bootJar -PbuildRef="$GITHUB_REF"
+      - name: Build distribution
+        run: |
+          ./gradlew installDist -PbuildRef="$GITHUB_REF"
+          test -x build/install/zoot-plus-backend/bin/zoot-plus-backend
+          tar -czf build/zoot-plus-backend.tar.gz -C build/install zoot-plus-backend
 
-      - name: Upload jar
+      - name: Upload distribution
         uses: actions/upload-artifact@v7
         with:
-          name: jar
-          path: ./build/libs/*
+          name: zoot-plus-backend
+          path: build/zoot-plus-backend.tar.gz
+          if-no-files-found: error
 
       - name: Set up QEMU
         uses: docker/setup-qemu-action@v4

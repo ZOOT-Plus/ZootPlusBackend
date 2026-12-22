@@ -4,13 +4,11 @@ import io.github.oshai.kotlinlogging.KotlinLogging
 import kotlinx.serialization.json.Json
 import org.jdbi.v3.core.Handle
 import org.jdbi.v3.core.Jdbi
-import org.springframework.stereotype.Repository
 import plus.maa.backend.service.recommendation.EvidenceStage
 import plus.maa.backend.service.recommendation.RecommendationEvidence
 import java.time.LocalDateTime
 import java.time.temporal.ChronoUnit
 
-@Repository
 class RecommendationSnapshotRepository(private val jdbi: Jdbi) {
     private val log = KotlinLogging.logger { }
     private val json = Json { ignoreUnknownKeys = true }

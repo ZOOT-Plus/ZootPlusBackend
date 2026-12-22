@@ -1,6 +1,5 @@
 package plus.maa.backend.service.follow
 
-import org.springframework.stereotype.Service
 import plus.maa.backend.common.MaaResultException
 import plus.maa.backend.common.MaaStatusCode
 import plus.maa.backend.common.Page
@@ -13,7 +12,6 @@ import plus.maa.backend.repository.ktorm.UserRepository
 import java.time.LocalDateTime
 import java.time.ZoneId
 
-@Service
 class UserFollowService(
     private val userRepository: UserRepository,
 ) {

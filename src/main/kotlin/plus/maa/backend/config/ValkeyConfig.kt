@@ -5,15 +5,10 @@ import io.valkey.DefaultJedisClientConfig
 import io.valkey.HostAndPort
 import io.valkey.JedisPooled
 import io.valkey.util.JedisURIHelper
-import org.springframework.boot.context.properties.ConfigurationProperties
-import org.springframework.context.annotation.Bean
-import org.springframework.context.annotation.Configuration
 import java.net.URI
 import java.time.Duration
 import javax.net.ssl.SSLParameters
 
-@Configuration(proxyBeanMethods = false)
-@ConfigurationProperties("spring.data.redis")
 class ValkeyConfig {
     var host = "localhost"
     var port = 6379
@@ -29,7 +24,6 @@ class ValkeyConfig {
         var enabled = false
     }
 
-    @Bean
     fun valkey(): JedisPooled {
         val uri = url
         val client = DefaultJedisClientConfig.builder()

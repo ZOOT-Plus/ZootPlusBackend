@@ -1,7 +1,6 @@
 package plus.maa.backend.service
 
 import io.github.oshai.kotlinlogging.KotlinLogging
-import org.springframework.stereotype.Service
 import plus.maa.backend.common.Constants.COPILOT_SET_VIEW_KEY
 import plus.maa.backend.common.Constants.ME
 import plus.maa.backend.common.Constants.VISITED_FLAG
@@ -21,13 +20,14 @@ import plus.maa.backend.repository.entity.CopilotSetEntity
 import plus.maa.backend.repository.entity.setCopilotIdsWithCheck
 import plus.maa.backend.repository.ktorm.CopilotSetRepository
 import java.time.LocalDateTime
+import java.util.concurrent.Executor
 import kotlin.time.Duration.Companion.hours
 
-@Service
 class CopilotSetService(
     private val copilotSetRepository: CopilotSetRepository,
     private val redisCache: RedisCache,
     private val userService: UserService,
+    private val background: Executor,
 ) {
     private val log = KotlinLogging.logger { }
 
@@ -149,7 +149,7 @@ class CopilotSetService(
         )
 
         if (visitResult) {
-            Thread.startVirtualThread {
+            background.execute {
                 copilotSetRepository.incrViews(id)
             }
         }

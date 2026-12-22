@@ -1,7 +1,7 @@
 package plus.maa.backend.task
 
-import org.springframework.scheduling.annotation.Scheduled
-import org.springframework.stereotype.Component
+import kotlinx.coroutines.currentCoroutineContext
+import kotlinx.coroutines.ensureActive
 import plus.maa.backend.repository.RedisCache
 import plus.maa.backend.repository.entity.CopilotEntity
 import plus.maa.backend.repository.entity.Rating
@@ -13,21 +13,20 @@ import plus.maa.backend.service.model.RatingCount
 import plus.maa.backend.service.model.RatingType
 import java.time.LocalDateTime
 
-@Component
 class CopilotScoreRefreshTask(
     private val copilotRepo: CopilotRepository,
     private val ratingRepo: RatingRepository,
     private val arkLevelService: ArkLevelService,
     private val redisCache: RedisCache,
 ) {
-    @Scheduled(cron = "0 30 4 * * ?", zone = "Asia/Shanghai")
-    fun refreshHotScores() {
+    suspend fun refreshHotScores() {
         var offset = 0
         val pageSize = 1000
         val count = copilotRepo.countNotDeleted()
         var copilots = copilotRepo.findNotDeletedPage(offset, pageSize)
 
         while (copilots.isNotEmpty()) {
+            currentCoroutineContext().ensureActive()
             val copilotIds = copilots.map { copilot ->
                 copilot.copilotId
             }.toList()
@@ -43,8 +42,7 @@ class CopilotScoreRefreshTask(
     }
 
     /** 按近期评分变动次数选取前 100 份作业，不按总评分排序。 */
-    @Scheduled(cron = "0 0 8-20/3 * * ?", zone = "Asia/Shanghai")
-    fun refreshTop100HotScores() {
+    suspend fun refreshTop100HotScores() {
         val copilotIds = redisCache.getZSetReverse("rate:hot:copilotIds", 0, 99).map(String::toLong)
         if (copilotIds.isEmpty()) {
             return
@@ -61,7 +59,7 @@ class CopilotScoreRefreshTask(
         redisCache.removeCacheByPattern("home:hot:*")
     }
 
-    private fun refresh(copilotIds: Collection<Long>, copilots: Iterable<CopilotEntity>) {
+    private suspend fun refresh(copilotIds: Collection<Long>, copilots: Iterable<CopilotEntity>) {
         val now = LocalDateTime.now()
         val ids = copilotIds.map { it.toString() }
         val likeCounts = counts(ids, RatingType.LIKE, now.minusDays(7))
@@ -69,6 +67,7 @@ class CopilotScoreRefreshTask(
         val likeCountMap = likeCounts.associate { it.key to it.count }
         val dislikeCountMap = dislikeCounts.associate { it.key to it.count }
         for (copilot in copilots) {
+            currentCoroutineContext().ensureActive()
             val likeCount = likeCountMap.getOrDefault(copilot.copilotId.toString(), 1L)
             val dislikeCount = dislikeCountMap.getOrDefault(copilot.copilotId.toString(), 0L)
             var hotScore = getHotScore(copilot, likeCount, dislikeCount)

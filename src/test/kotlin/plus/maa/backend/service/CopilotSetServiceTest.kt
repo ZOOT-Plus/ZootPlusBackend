@@ -20,7 +20,7 @@ class CopilotSetServiceTest {
         every { findById(1L) } returns set
         every { updateEntity(any()) } answers { firstArg() }
     }
-    private val service = CopilotSetService(repository, mockk(), mockk())
+    private val service = CopilotSetService(repository, mockk(), mockk(), Runnable::run)
 
     @Test
     fun onlyTheCreatorCanChangeOrDeleteASet() {

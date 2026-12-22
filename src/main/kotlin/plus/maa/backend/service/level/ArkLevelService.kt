@@ -3,7 +3,7 @@ package plus.maa.backend.service.level
 import com.github.benmanes.caffeine.cache.Caffeine
 import io.github.oshai.kotlinlogging.KotlinLogging
 import kotlinx.coroutines.CancellationException
-import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.CoroutineDispatcher
 import kotlinx.coroutines.async
 import kotlinx.coroutines.awaitAll
 import kotlinx.coroutines.coroutineScope
@@ -12,8 +12,6 @@ import kotlinx.coroutines.sync.Semaphore
 import kotlinx.coroutines.sync.withLock
 import kotlinx.coroutines.sync.withPermit
 import kotlinx.coroutines.withContext
-import org.springframework.context.ApplicationEventPublisher
-import org.springframework.stereotype.Service
 import plus.maa.backend.common.PageRequest
 import plus.maa.backend.common.extensions.meetAll
 import plus.maa.backend.common.extensions.traceRun
@@ -37,14 +35,14 @@ import java.util.Optional
 import java.util.concurrent.atomic.AtomicInteger
 import kotlin.time.Duration.Companion.hours
 
-@Service
 class ArkLevelService(
     properties: MaaCopilotProperties,
     private val githubRepo: GithubRepository,
     private val redisCache: RedisCache,
     private val arkLevelRepo: ArkLevelRepository,
     private val arkLevelEntityConverter: ArkLevelEntityConverter,
-    private val eventPublisher: ApplicationEventPublisher,
+    private val blockingIo: CoroutineDispatcher,
+    private val onLevelsSynced: (ArkLevelsSyncedEvent) -> Unit,
 ) {
     private val log = KotlinLogging.logger { }
     private val github = properties.github
@@ -110,7 +108,7 @@ class ArkLevelService(
                 val trees = fetchTilePosGithubTreesToUpdate(commit)
                 logI { "已发现 ${trees.size} 份地图数据" }
 
-                val shaSet = withContext(Dispatchers.IO) { arkLevelRepo.findAllShaBy() }.map { it.sha }.toSet()
+                val shaSet = withContext(blockingIo) { arkLevelRepo.findAllShaBy() }.map { it.sha }.toSet()
                 val filtered = trees.filter { !shaSet.contains(it.sha) }
 
                 if (filtered.isEmpty()) {
@@ -127,13 +125,15 @@ class ArkLevelService(
             }
             if (!stale) logI { "地图数据已是最新" }
             // 部分失败时也要让已落库的地图可见。
-            if (stale) eventPublisher.publishEvent(ArkLevelsSyncedEvent)
+            if (stale) notifyLevelsSynced()
         } catch (e: CancellationException) {
             throw e
         } catch (e: Exception) {
             logE(e) { "同步地图数据失败" }
         }
     }
+
+    private suspend fun notifyLevelsSynced() = withContext(blockingIo) { onLevelsSynced(ArkLevelsSyncedEvent) }
 
     private suspend fun fetchTilePosGithubTreesToUpdate(commit: GithubCommit): List<GithubTree> {
         val segments = github.tilePosPath.split("/").filter(String::isNotEmpty)
@@ -183,7 +183,7 @@ class ArkLevelService(
                 logI { entryInfo(tree.path, "未知类型，跳过") }
             } else {
                 val entity = arkLevelEntityConverter.convertToEntityWithAutoId(level)
-                withContext(Dispatchers.IO) { arkLevelRepo.save(entity) }
+                withContext(blockingIo) { arkLevelRepo.save(entity) }
                 success.incrementAndGet()
                 logI { entryInfo(tree.path, "成功") }
             }
@@ -207,7 +207,7 @@ class ArkLevelService(
 
             // 地图与开放状态独立同步，stages.json 未变时也可能有新入库的活动关卡。
             val stale = workIfStale("level:stages:sha", content.sha, hasPendingRows = {
-                withContext(Dispatchers.IO) { arkLevelRepo.hasUnknownOpenStatus(ArkLevelType.ACTIVITIES.display) }
+                withContext(blockingIo) { arkLevelRepo.hasUnknownOpenStatus(ArkLevelType.ACTIVITIES.display) }
             }) {
                 logI { "开始下载数据" }
                 val openStages = githubRepo.getRawJson<List<MaaArkStage>>(downloadUrl, MAX_LEVEL_BYTES)
@@ -251,7 +251,7 @@ class ArkLevelService(
                 logI { "近期已执行过活动名回填，跳过本次启动触发" }
                 return@traceRun LevelNameRepairStat(0, 0, 0, 0)
             }
-            val blank = withContext(Dispatchers.IO) {
+            val blank = withContext(blockingIo) {
                 arkLevelRepo.countBlankCatTwoByCatOne(ArkLevelType.ACTIVITIES.display)
             }
             if (blank == 0L) {
@@ -274,15 +274,17 @@ class ArkLevelService(
         }
     }
 
-    private fun acquireStartupRepairSlot(): Boolean = try {
-        redisCache.setCacheIfAbsent(REPAIR_LAST_RUN_KEY, REPAIR_LAST_RUN_FLAG, 24.hours)
+    private suspend fun acquireStartupRepairSlot(): Boolean = try {
+        withContext(blockingIo) { redisCache.setCacheIfAbsent(REPAIR_LAST_RUN_KEY, REPAIR_LAST_RUN_FLAG, 24.hours) }
+    } catch (e: CancellationException) {
+        throw e
     } catch (e: Exception) {
         log.warn(e) { "活动名回填的节流检查失败，本轮照常执行" }
         true
     }
 
     internal suspend fun repairMissingActivityNames(holder: ArkGameDataHolder): LevelNameRepairStat = log.traceRun("LEVEL-NAME-REPAIR") {
-        val blanks = withContext(Dispatchers.IO) {
+        val blanks = withContext(blockingIo) {
             arkLevelRepo.findAllBlankCatTwoByCatOne(ArkLevelType.ACTIVITIES.display)
         }
         if (blanks.isEmpty()) return@traceRun LevelNameRepairStat(0, 0, 0, 0)
@@ -295,14 +297,14 @@ class ArkLevelService(
         }
         val stillEmpty = blanks.size - resolved.size
 
-        val repaired = withContext(Dispatchers.IO) { arkLevelRepo.updateCatTwoByIds(resolved) }
+        val repaired = withContext(blockingIo) { arkLevelRepo.updateCatTwoByIds(resolved) }
         val skipped = resolved.size - repaired
 
         logI { "活动名回填完成：扫描 ${blanks.size}，修复 $repaired，竞争跳过 $skipped，仍缺失 $stillEmpty" }
         LevelNameRepairStat(blanks.size, repaired, skipped, stillEmpty)
     }.also { stat ->
         // 活动名参与快照摘要，只有实际写入后才需要刷新。
-        if (stat.repaired > 0) eventPublisher.publishEvent(ArkLevelsSyncedEvent)
+        if (stat.repaired > 0) notifyLevelsSynced()
     }
 
     /** 仅活动关卡的 cat_three 保留原始地图编号，可用库中字段重建解析输入而不下载地图。 */
@@ -330,7 +332,7 @@ class ArkLevelService(
      */
     suspend fun backfillUpdatedAt(source: UpdatedAtBackfillSource): UpdatedAtBackfillStat = log.traceRun("LEVEL-UPDATED-AT-BACKFILL") {
         val pending = try {
-            withContext(Dispatchers.IO) { arkLevelRepo.countNullUpdatedAt() }
+            withContext(blockingIo) { arkLevelRepo.countNullUpdatedAt() }
         } catch (e: CancellationException) {
             throw e
         } catch (e: Exception) {
@@ -353,7 +355,7 @@ class ArkLevelService(
             }
             val oldPaths = fetchTilePosGithubTreesToUpdate(boundaryCommit).mapTo(HashSet()) { it.path }
 
-            val blanks = withContext(Dispatchers.IO) { arkLevelRepo.findAllNullUpdatedAt() }
+            val blanks = withContext(blockingIo) { arkLevelRepo.findAllNullUpdatedAt() }
             val (inWindow, outOfWindow) = blanks.partition { row ->
                 // 缺少标识时无法判断，按窗口外处理。
                 val fileName = row.upstreamFileName()
@@ -362,7 +364,7 @@ class ArkLevelService(
             val now = LocalDateTime.now()
             val updates = inWindow.map { it.id to now } +
                 outOfWindow.map { it.id to windowStart.minusDays(1) }
-            val written = withContext(Dispatchers.IO) { arkLevelRepo.updateUpdatedAtByIds(updates) }
+            val written = withContext(blockingIo) { arkLevelRepo.updateUpdatedAtByIds(updates) }
 
             logI { "updated_at 回填完成：扫描 ${blanks.size}，窗口内 ${inWindow.size}，窗口外 ${outOfWindow.size}，实际写入 $written" }
             UpdatedAtBackfillStat(blanks.size, inWindow.size, outOfWindow.size, written)
@@ -373,7 +375,7 @@ class ArkLevelService(
             UpdatedAtBackfillStat(scanned = pending.toInt())
         }
     }.also { stat ->
-        if (stat.written > 0) eventPublisher.publishEvent(ArkLevelsSyncedEvent)
+        if (stat.written > 0) notifyLevelsSynced()
     }
 
     private fun ArkLevelEntity.upstreamFileName(): String? {
@@ -390,9 +392,9 @@ class ArkLevelService(
         var index = 0
         do {
             val request = PageRequest(index++, batchSize)
-            val page = withContext(Dispatchers.IO) { arkLevelRepo.findAllByCatOne(catOne.display, request) }
+            val page = withContext(blockingIo) { arkLevelRepo.findAllByCatOne(catOne.display, request) }
             page.forEach(block)
-            withContext(Dispatchers.IO) { arkLevelRepo.saveAll(page.items) }
+            withContext(blockingIo) { arkLevelRepo.saveAll(page.items) }
         } while (page.hasNext)
     }
 
@@ -403,8 +405,9 @@ class ArkLevelService(
         hasPendingRows: suspend () -> Boolean = { false },
         block: suspend () -> Boolean,
     ): Boolean {
-        if (redisCache.getCache<String>(key) == requiredValue && !hasPendingRows()) return false
-        if (block()) redisCache.setData(key, requiredValue)
+        val current = withContext(blockingIo) { redisCache.getCache<String>(key) }
+        if (current == requiredValue && !hasPendingRows()) return false
+        if (block()) withContext(blockingIo) { redisCache.setData(key, requiredValue) }
         return true
     }
 

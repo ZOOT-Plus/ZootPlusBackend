@@ -2,6 +2,7 @@ package plus.maa.backend.task
 
 import io.mockk.every
 import io.mockk.mockk
+import kotlinx.coroutines.test.runTest
 import org.junit.jupiter.api.Assertions.assertEquals
 import org.junit.jupiter.api.Test
 import plus.maa.backend.repository.RedisCache
@@ -22,7 +23,7 @@ class CopilotScoreRefreshTaskTest : TestDbSupport() {
     private val task = CopilotScoreRefreshTask(copilotRepo, ratingRepo, arkLevelService, redisCache)
 
     @Test
-    fun `refreshHotScores updates all pages without skipping`() {
+    fun `refreshHotScores updates all pages without skipping`() = runTest {
         val total = 2500
         jdbi.useHandle<Exception> {
             it.execute(

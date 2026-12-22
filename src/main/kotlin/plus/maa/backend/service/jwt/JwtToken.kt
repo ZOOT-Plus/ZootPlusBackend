@@ -4,7 +4,7 @@ import kotlinx.serialization.SerialName
 import kotlinx.serialization.Serializable
 import java.time.Instant
 
-class JwtIdentity internal constructor(val subject: String, val jwtId: String?, val authorities: Set<String>)
+class JwtIdentity internal constructor(val subject: String, val jwtId: String?, val authorities: Collection<String>)
 
 @Serializable
 internal class JwtClaims(

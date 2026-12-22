@@ -5,7 +5,6 @@ import jakarta.validation.constraints.Max
 import jakarta.validation.constraints.Positive
 import jakarta.validation.constraints.PositiveOrZero
 import kotlinx.serialization.Serializable
-import org.springframework.web.bind.annotation.BindParam
 
 @Schema(title = "作业集列表查询接口参数")
 @Serializable
@@ -28,5 +27,5 @@ data class CopilotSetQuery(
     @field:Schema(title = "降序排列")
     val desc: Boolean = true,
     @field:Schema(title = "排序字段")
-    @field:BindParam("order_by") var orderBy: String? = null,
+    var orderBy: String? = null,
 )

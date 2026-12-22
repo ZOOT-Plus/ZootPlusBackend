@@ -19,7 +19,14 @@ import java.time.LocalDateTime
 class CopilotSetRepositoryTest : TestDbSupport() {
     private val repository = CopilotSetRepository(jdbi)
     private val service by lazy {
-        CopilotSetService(repository, mockk(), mockk { every { findByUserIdOrDefaultInCache(any()) } returns UserEntity.UNKNOWN })
+        CopilotSetService(
+            repository,
+            mockk(),
+            mockk {
+                every { findByUserIdOrDefaultInCache(any()) } returns UserEntity.UNKNOWN
+            },
+            Runnable::run,
+        )
     }
     private val time = LocalDateTime.of(2025, 1, 1, 12, 0)
     private val collection = CopilotSetEntity(

@@ -68,13 +68,6 @@ maa-copilot:
   sensitive-word:
     path: "classpath:sensitive-word.txt"
 
-springdoc:
-  swagger-ui:
-    enabled: true
-  api-docs:
-    enabled: true
-  packages-to-scan: plus.maa.backend
-
 # 仅限本地调试：验证码写入日志，不发送验证码邮件。
 # debug:
 #  email:

@@ -3,13 +3,21 @@ package plus.maa.backend.task
 import com.sun.net.httpserver.HttpServer
 import io.mockk.every
 import io.mockk.mockk
+import io.mockk.verify
+import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.SupervisorJob
+import kotlinx.coroutines.asCoroutineDispatcher
+import kotlinx.coroutines.cancelAndJoin
+import kotlinx.coroutines.job
+import kotlinx.coroutines.joinAll
 import kotlinx.coroutines.runBlocking
 import kotlinx.serialization.json.Json
 import kotlinx.serialization.json.jsonArray
 import kotlinx.serialization.json.jsonObject
 import org.junit.jupiter.api.AfterEach
 import org.junit.jupiter.api.Test
-import plus.maa.backend.config.SerializationConfig
+import plus.maa.backend.common.serialization.httpJson
 import plus.maa.backend.config.external.MaaCopilotProperties
 import plus.maa.backend.repository.GithubRepository
 import plus.maa.backend.repository.entity.ArkLevel
@@ -20,17 +28,23 @@ import plus.maa.backend.service.model.CopilotSetStatus
 import java.io.IOException
 import java.net.InetSocketAddress
 import java.util.concurrent.ConcurrentLinkedQueue
+import java.util.concurrent.CountDownLatch
+import java.util.concurrent.Executors
+import java.util.concurrent.TimeUnit.SECONDS
 import kotlin.test.assertEquals
 import kotlin.test.assertFailsWith
+import kotlin.test.assertFalse
 import kotlin.test.assertTrue
 
 class CopilotBackupTaskTest {
     private val server = HttpServer.create(InetSocketAddress("127.0.0.1", 0), 0)
-    private val github = GithubRepository(SerializationConfig().kotlinJson(), "http://127.0.0.1:${server.address.port}")
+    private val github = GithubRepository(httpJson, "http://127.0.0.1:${server.address.port}")
     private val config = MaaCopilotProperties().apply { backup.token = "backup-only" }
     private val repository = mockk<CopilotRepository>()
     private val levels = mockk<ArkLevelService>()
-    private val task = CopilotBackupTask(config, repository, levels, github)
+    private val scope = CoroutineScope(SupervisorJob() + Dispatchers.Default)
+    private val blockingIo = Executors.newVirtualThreadPerTaskExecutor().asCoroutineDispatcher()
+    private val task = CopilotBackupTask(config, repository, levels, github, scope, blockingIo)
     private val requests = ConcurrentLinkedQueue<Pair<String, String>>()
 
     private fun serve(tree: String, patchStatus: Int = 200, newHead: String = "next", truncated: Boolean = false, treeStatus: Int = 200) {
@@ -80,6 +94,8 @@ class CopilotBackupTaskTest {
 
     @AfterEach
     fun stop() {
+        runBlocking { scope.coroutineContext.job.cancelAndJoin() }
+        blockingIo.close()
         server.stop(0)
         github.close()
     }
@@ -91,6 +107,35 @@ class CopilotBackupTaskTest {
     }
 
     private fun body(key: String) = Json.parseToJsonElement(requests.single { it.first == key }.second).jsonObject
+
+    @Test
+    fun concurrentTriggersShareOneSlotAndFailureAllowsRetry() = runBlocking {
+        config.backup.disabled = true
+        assertFalse(task.backupCopilots())
+        config.backup.disabled = false
+        val entered = CountDownLatch(1)
+        val release = CountDownLatch(1)
+        every { repository.findAllByUploadTimeAfterOrDeleteTimeAfter(any(), any()) } answers {
+            check(Thread.currentThread().isVirtual)
+            entered.countDown()
+            check(release.await(5, SECONDS))
+            error("simulated query failure")
+        }
+        assertTrue(task.backupCopilots())
+        try {
+            assertTrue(entered.await(5, SECONDS))
+            assertFalse(task.backupCopilots())
+        } finally {
+            release.countDown()
+        }
+        scope.coroutineContext.job.children.toList().joinAll()
+        given()
+        assertTrue(task.backupCopilots())
+        scope.coroutineContext.job.children.toList().joinAll()
+        verify(exactly = 2) { repository.findAllByUploadTimeAfterOrDeleteTimeAfter(any(), any()) }
+        scope.coroutineContext.job.cancelAndJoin()
+        assertFalse(task.backupCopilots())
+    }
 
     @Test
     fun rateLimitStopsBeforeCommit() = runBlocking {

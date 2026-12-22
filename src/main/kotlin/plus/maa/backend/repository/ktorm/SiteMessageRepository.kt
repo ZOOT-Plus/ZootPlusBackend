@@ -7,7 +7,6 @@ import org.jdbi.v3.sqlobject.kotlin.BindKotlin
 import org.jdbi.v3.sqlobject.statement.GetGeneratedKeys
 import org.jdbi.v3.sqlobject.statement.SqlQuery
 import org.jdbi.v3.sqlobject.statement.SqlUpdate
-import org.springframework.stereotype.Repository
 import plus.maa.backend.common.Page
 import plus.maa.backend.common.PageRequest
 import plus.maa.backend.repository.entity.SiteMessageEntity
@@ -114,7 +113,6 @@ interface SiteMessageDao {
     fun update(@BindKotlin entity: SiteMessageEntity): Int
 }
 
-@Repository
 class SiteMessageRepository(
     private val jdbi: Jdbi,
 ) {

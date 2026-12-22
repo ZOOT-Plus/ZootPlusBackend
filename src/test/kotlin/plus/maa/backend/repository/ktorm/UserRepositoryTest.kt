@@ -1,6 +1,5 @@
 package plus.maa.backend.repository.ktorm
 
-import io.mockk.every
 import io.mockk.mockk
 import org.jdbi.v3.core.statement.UnableToExecuteStatementException
 import org.junit.jupiter.api.Assertions.assertEquals
@@ -25,7 +24,7 @@ import java.time.LocalDateTime
 class UserRepositoryTest : TestDbSupport() {
     private val repository = UserRepository(jdbi)
 
-    private val userService by lazy { UserService(repository, mockk(), mockk(), mockk(), mockk()) }
+    private val userService by lazy { UserService(repository, mockk(relaxUnitFun = true), mockk()) }
     private val time = Instant.parse("2024-04-04T04:04:04.456Z")
 
     private fun addUser(name: String, status: Int = 1, followingCount: Int = 0, fansCount: Int = 0) = repository.insertEntity(
@@ -73,10 +72,8 @@ class UserRepositoryTest : TestDbSupport() {
     @Test
     fun duplicateEmailAtRegistrationReturnsUserExists() {
         val existing = addUser("alice")
-        val service =
-            UserService(repository, mockk(relaxUnitFun = true), mockk { every { encode(any()) } returns "encoded" }, mockk(), mockk())
         val error = assertThrows(MaaResultException::class.java) {
-            service.register(RegisterDTO(existing.email, "another", "password", "ABC123"))
+            userService.register(RegisterDTO(existing.email, "another", "password", "ABC123"))
         }
         assertEquals(MaaStatusCode.MAA_USER_EXISTS, error.status)
         assertEquals(existing, repository.findById(existing.userId))

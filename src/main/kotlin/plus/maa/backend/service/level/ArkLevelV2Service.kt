@@ -1,8 +1,6 @@
 package plus.maa.backend.service.level
 
 import com.github.benmanes.caffeine.cache.Caffeine
-import org.springframework.context.event.EventListener
-import org.springframework.stereotype.Service
 import plus.maa.backend.controller.response.copilot.ArkLevelInfoV2
 import plus.maa.backend.controller.response.copilot.LevelPayload
 import plus.maa.backend.repository.entity.ArkLevelEntity
@@ -18,7 +16,6 @@ internal const val LITE_WINDOW_MONTHS = 3
  * 版本号必须由返回的同一批数据计算，否则客户端可能长期缓存错误内容。
  * 仅按 lite 区分快照；withSize 在缓存外投影，避免不同尺寸的缓存独立过期、版本不一致。
  */
-@Service
 class ArkLevelV2Service(private val arkLevelRepo: ArkLevelRepository) {
     @Volatile
     private var snapshots = newSnapshotCache()
@@ -34,7 +31,6 @@ class ArkLevelV2Service(private val arkLevelRepo: ArkLevelRepository) {
         LevelSnapshot(version = digest(rows), rows = rows)
     }
 
-    @EventListener
     fun onArkLevelsChanged(event: ArkLevelsSyncedEvent) {
         // 切换缓存实例，仍在计算的旧快照只能写回旧实例。
         snapshots = newSnapshotCache()

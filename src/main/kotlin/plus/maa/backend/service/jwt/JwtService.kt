@@ -8,12 +8,9 @@ import com.nimbusds.jose.Payload
 import com.nimbusds.jose.crypto.MACSigner
 import com.nimbusds.jose.crypto.MACVerifier
 import kotlinx.serialization.json.Json
-import org.springframework.security.core.GrantedAuthority
-import org.springframework.stereotype.Service
 import plus.maa.backend.config.external.MaaCopilotProperties
 import java.time.Instant
 
-@Service
 class JwtService(properties: MaaCopilotProperties) {
     private val config = properties.jwt
     private val header = JWSHeader.Builder(JWSAlgorithm.HS256).type(JOSEObjectType.JWT).build()
@@ -29,8 +26,8 @@ class JwtService(properties: MaaCopilotProperties) {
         verifier = MACVerifier(key)
     }
 
-    fun issueAuthToken(subject: String, jwtId: String?, authorities: Collection<GrantedAuthority>): JwtToken =
-        issue(subject, jwtId, "auth", config.expire, authorities.joinToString(",") { requireNotNull(it.authority) })
+    fun issueAuthToken(subject: String, jwtId: String?, authorities: Collection<String>): JwtToken =
+        issue(subject, jwtId, "auth", config.expire, authorities.joinToString(","))
 
     fun issueRefreshToken(subject: String, jwtId: String?): JwtToken = issue(subject, jwtId, "refresh", config.refreshExpire)
 
@@ -54,8 +51,6 @@ class JwtService(properties: MaaCopilotProperties) {
         jws.sign(signer)
         return JwtToken(jws.serialize(), claims)
     }
-
-    fun verifyAndParseAuthToken(authToken: String): JwtAuthToken = JwtAuthToken(verifyIdentity(authToken))
 
     fun verifyIdentity(authToken: String): JwtIdentity {
         val claims = verify(authToken, "auth", config.expire).claims

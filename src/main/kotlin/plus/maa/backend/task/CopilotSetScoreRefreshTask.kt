@@ -1,8 +1,9 @@
 package plus.maa.backend.task
 
 import io.github.oshai.kotlinlogging.KotlinLogging
-import org.springframework.scheduling.annotation.Scheduled
-import org.springframework.stereotype.Component
+import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.currentCoroutineContext
+import kotlinx.coroutines.ensureActive
 import plus.maa.backend.repository.entity.CopilotEntity
 import plus.maa.backend.repository.entity.CopilotSetEntity
 import plus.maa.backend.repository.ktorm.CopilotRepository
@@ -13,57 +14,57 @@ import kotlin.math.ln
 import kotlin.math.max
 import kotlin.math.min
 
-@Component
 class CopilotSetScoreRefreshTask(
     private val copilotSetRepository: CopilotSetRepository,
     private val copilotRepository: CopilotRepository,
 ) {
     private val log = KotlinLogging.logger {}
 
-    @Scheduled(cron = "0 0 5 * * ?", zone = "Asia/Shanghai")
-    fun refresh() {
-        try {
-            val total = copilotSetRepository.countNotDeleted()
-            if (total == 0L) {
-                log.info { "没有需要更新的作业集" }
-                return
-            }
+    suspend fun refresh() {
+        val total = copilotSetRepository.countNotDeleted()
+        if (total == 0L) {
+            log.info { "没有需要更新的作业集" }
+            return
+        }
 
-            val pageSize = 1000
-            var offset = 0
+        val pageSize = 1000
+        var offset = 0
 
-            while (offset.toLong() < total) {
-                try {
-                    val copilotSets = copilotSetRepository.findNotDeletedPage(offset, pageSize)
+        while (offset.toLong() < total) {
+            currentCoroutineContext().ensureActive()
+            try {
+                val copilotSets = copilotSetRepository.findNotDeletedPage(offset, pageSize)
 
-                    if (copilotSets.isEmpty()) break
+                if (copilotSets.isEmpty()) break
 
-                    val scoreMap = mutableMapOf<Long, Double>()
-                    copilotSets.forEach { s ->
-                        try {
-                            val copilots = if (s.copilotIds.isEmpty()) {
-                                emptyList()
-                            } else {
-                                copilotRepository.findByIdsAndNotDeleted(s.copilotIds)
-                            }
-
-                            scoreMap[s.id] = score(s, copilots)
-                        } catch (e: Exception) {
-                            log.error(e) { "计算作业集 ${s.id} 热度分数失败" }
+                val scoreMap = mutableMapOf<Long, Double>()
+                copilotSets.forEach { s ->
+                    currentCoroutineContext().ensureActive()
+                    try {
+                        val copilots = if (s.copilotIds.isEmpty()) {
+                            emptyList()
+                        } else {
+                            copilotRepository.findByIdsAndNotDeleted(s.copilotIds)
                         }
-                    }
 
-                    if (scoreMap.isNotEmpty()) {
-                        copilotSetRepository.batchUpdateHotScores(scoreMap)
+                        scoreMap[s.id] = score(s, copilots)
+                    } catch (e: CancellationException) {
+                        throw e
+                    } catch (e: Exception) {
+                        log.error(e) { "计算作业集 ${s.id} 热度分数失败" }
                     }
-                } catch (e: Exception) {
-                    log.error(e) { "处理第 ${offset / pageSize + 1} 页时出错" }
-                } finally {
-                    offset += pageSize
                 }
+
+                if (scoreMap.isNotEmpty()) {
+                    copilotSetRepository.batchUpdateHotScores(scoreMap)
+                }
+            } catch (e: CancellationException) {
+                throw e
+            } catch (e: Exception) {
+                log.error(e) { "处理第 ${offset / pageSize + 1} 页时出错" }
+            } finally {
+                offset += pageSize
             }
-        } catch (e: Exception) {
-            log.error(e) { "刷新作业集热度分数失败" }
         }
     }
 

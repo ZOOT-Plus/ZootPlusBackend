@@ -3,7 +3,6 @@ package plus.maa.backend.repository.ktorm
 import org.jdbi.v3.core.Jdbi
 import org.jdbi.v3.core.statement.UnableToExecuteStatementException
 import org.postgresql.util.PSQLException
-import org.springframework.stereotype.Repository
 import plus.maa.backend.common.MaaResultException
 import plus.maa.backend.common.MaaStatusCode
 import plus.maa.backend.common.Page
@@ -13,7 +12,6 @@ import plus.maa.backend.repository.entity.UserEntity
 import plus.maa.backend.repository.entity.UserFollowEntity
 import java.time.LocalDateTime
 
-@Repository
 class UserRepository(
     private val jdbi: Jdbi,
 ) {

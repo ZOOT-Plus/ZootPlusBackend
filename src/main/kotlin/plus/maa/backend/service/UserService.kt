@@ -1,7 +1,7 @@
 package plus.maa.backend.service
 
-import org.springframework.security.crypto.password.PasswordEncoder
-import org.springframework.stereotype.Service
+import at.favre.lib.crypto.bcrypt.BCrypt
+import at.favre.lib.crypto.bcrypt.LongPasswordStrategies
 import plus.maa.backend.common.MaaResultException
 import plus.maa.backend.common.MaaStatusCode
 import plus.maa.backend.controller.request.user.LoginDTO
@@ -19,31 +19,32 @@ import plus.maa.backend.repository.ktorm.UserRepository
 import plus.maa.backend.service.jwt.JwtExpiredException
 import plus.maa.backend.service.jwt.JwtInvalidException
 import plus.maa.backend.service.jwt.JwtService
+import plus.maa.backend.service.jwt.JwtToken
 import java.time.Instant
 import java.time.temporal.ChronoUnit
+import java.util.concurrent.Semaphore
 import plus.maa.backend.cache.InternalComposeCache as Cache
 
-@Service
 class UserService(
     private val userRepository: UserRepository,
     private val emailService: EmailService,
-    private val passwordEncoder: PasswordEncoder,
-    private val userDetailService: UserDetailServiceImpl,
     private val jwtService: JwtService,
 ) {
     fun login(loginDTO: LoginDTO): MaaLoginRsp {
         val user = userRepository.findByEmail(loginDTO.email)
-        if (user == null || !passwordEncoder.matches(loginDTO.password, user.password)) {
+        if (user == null || !Passwords.matches(loginDTO.password, user.password)) {
             throw MaaResultException(MaaStatusCode.INVALID_CREDENTIALS)
         }
         if (user.status == 0) {
             throw MaaResultException(MaaStatusCode.MAA_USER_NOT_ENABLED)
         }
+        return loginResponse(user)
+    }
 
-        val maaUser = user.toMaaUser()
-        val authorities = userDetailService.collectAuthoritiesFor(maaUser)
-        val authToken = jwtService.issueAuthToken(user.userId.toString(), null, authorities)
-        val refreshToken = jwtService.issueRefreshToken(user.userId.toString(), null)
+    private fun loginResponse(user: UserEntity, recentRefreshToken: JwtToken? = null): MaaLoginRsp {
+        val subject = user.userId.toString()
+        val authToken = jwtService.issueAuthToken(subject, null, (0..user.status).map(Int::toString))
+        val refreshToken = recentRefreshToken ?: jwtService.issueRefreshToken(subject, null)
 
         return MaaLoginRsp(
             authToken.value,
@@ -52,7 +53,7 @@ class UserService(
             refreshToken.value,
             refreshToken.expiresAt,
             refreshToken.notBefore,
-            MaaUserInfo(maaUser),
+            MaaUserInfo(user),
         )
     }
 
@@ -64,7 +65,7 @@ class UserService(
     fun modifyPassword(userId: Long, rawPassword: String, originPassword: String?) {
         val userEntity = userRepository.findById(userId) ?: return
         if (originPassword.isNullOrEmpty()) throw MaaResultException(MaaStatusCode.ORIGINAL_PASSWORD_REQUIRED)
-        if (!passwordEncoder.matches(originPassword, userEntity.password)) {
+        if (!Passwords.matches(originPassword, userEntity.password)) {
             throw MaaResultException(MaaStatusCode.ORIGINAL_PASSWORD_INCORRECT)
         }
         if (ChronoUnit.MINUTES.between(userEntity.pwdUpdateTime, Instant.now()) < 10L) {
@@ -75,7 +76,7 @@ class UserService(
     }
 
     private fun savePassword(userEntity: UserEntity, rawPassword: String) {
-        userEntity.password = passwordEncoder.encode(rawPassword)!!
+        userEntity.password = Passwords.encode(rawPassword)
         userEntity.pwdUpdateTime = Instant.now()
         userRepository.save(userEntity)
         Cache.invalidateMaaUserById(userEntity.userId.toString())
@@ -93,12 +94,10 @@ class UserService(
 
         emailService.verifyVCode(registerDTO.email, registerDTO.registrationToken)
 
-        val encoded = passwordEncoder.encode(registerDTO.password)!!
-
         val maaUser = MaaUser(
             userName = userName,
             email = registerDTO.email,
-            password = encoded,
+            password = Passwords.encode(registerDTO.password),
             status = 1,
             pwdUpdateTime = Instant.now(),
         )
@@ -124,29 +123,12 @@ class UserService(
             val old = jwtService.verifyAndParseRefreshToken(token)
 
             val userId = old.subject.toLongOrNull() ?: throw MaaResultException(MaaStatusCode.INVALID_REFRESH_TOKEN)
-            val userEntity = userRepository.findById(userId) ?: throw MaaResultException(MaaStatusCode.INVALID_REFRESH_TOKEN)
-            val user = userEntity.toMaaUser()
+            val user = userRepository.findById(userId) ?: throw MaaResultException(MaaStatusCode.INVALID_REFRESH_TOKEN)
             if (old.issuedAt.isBefore(user.pwdUpdateTime)) {
                 throw MaaResultException(MaaStatusCode.INVALID_REFRESH_TOKEN, "invalid token")
             }
 
-            val refreshToken = if (ChronoUnit.MINUTES.between(old.issuedAt, Instant.now()) < 5) {
-                old
-            } else {
-                jwtService.issueRefreshToken(userId.toString(), null)
-            }
-            val authorities = userDetailService.collectAuthoritiesFor(user)
-            val authToken = jwtService.issueAuthToken(userId.toString(), null, authorities)
-
-            return MaaLoginRsp(
-                authToken.value,
-                authToken.expiresAt,
-                authToken.notBefore,
-                refreshToken.value,
-                refreshToken.expiresAt,
-                refreshToken.notBefore,
-                MaaUserInfo(user),
-            )
+            return loginResponse(user, old.takeIf { ChronoUnit.MINUTES.between(it.issuedAt, Instant.now()) < 5 })
         } catch (e: JwtInvalidException) {
             throw MaaResultException(MaaStatusCode.INVALID_REFRESH_TOKEN, cause = e)
         } catch (e: JwtExpiredException) {
@@ -256,5 +238,39 @@ class UserService(
     @Suppress("unused")
     private fun isAllChinese(input: String): Boolean {
         return input.all { it in '\u4e00'..'\u9fa5' }
+    }
+}
+
+private object Passwords {
+    private val permits = Semaphore(2, true)
+    private val hasher = BCrypt.withDefaults()
+    private val format = Regex("""[$]2[aby]?[$](0[4-9]|[12]\d|3[01])[$][./0-9A-Za-z]{53}""")
+
+    // 旧版只在设置新密码时拒绝超长输入，校验已有密码仍按前 72 字节匹配。
+    private val truncate = LongPasswordStrategies.truncate(BCrypt.Version.VERSION_2A)
+    private val verifier = BCrypt.verifyer(null, truncate)
+    private val legacyVerifier = BCrypt.verifyer(BCrypt.Version.VERSION_2Y_NO_NULL_TERMINATOR, truncate)
+
+    fun encode(password: String): String = bounded { hasher.hashToString(10, password.toCharArray()) }
+
+    fun matches(password: String, hash: String): Boolean {
+        if (password.isEmpty() || !format.matches(hash)) return false
+        return bounded {
+            // Spring 也接受不追加 NUL 的 $2$；Favre 解析时要求带修订字母。
+            if (hash.startsWith("\$2\$")) {
+                legacyVerifier.verify(password.toCharArray(), hash.replaceFirst("\$2\$", "\$2y\$")).verified
+            } else {
+                verifier.verify(password.toCharArray(), hash).verified
+            }
+        }
+    }
+
+    private inline fun <T> bounded(action: () -> T): T {
+        permits.acquire()
+        try {
+            return action()
+        } finally {
+            permits.release()
+        }
     }
 }

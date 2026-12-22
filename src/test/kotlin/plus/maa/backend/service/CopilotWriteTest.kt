@@ -7,7 +7,7 @@ import io.mockk.verify
 import org.junit.jupiter.api.Test
 import plus.maa.backend.common.MaaResultException
 import plus.maa.backend.common.MaaStatusCode
-import plus.maa.backend.config.SerializationConfig
+import plus.maa.backend.common.serialization.httpJson
 import plus.maa.backend.controller.request.copilot.CopilotRatingReq
 import plus.maa.backend.controller.request.copilot.PrtsCUDRequest
 import plus.maa.backend.repository.RedisCache
@@ -30,8 +30,9 @@ class CopilotWriteTest : TestDbSupport() {
     }
     private val redis = mockk<RedisCache>(relaxed = true)
     private val service = CopilotService(
-        repo, ratings, SerializationConfig().kotlinJson(), levels, redis, mockk(relaxed = true),
+        repo, ratings, httpJson, levels, redis, mockk(relaxed = true),
         mockk(relaxed = true), mockk(relaxed = true), mockk(), mockk(relaxed = true), mockk(relaxed = true),
+        Runnable::run,
     )
 
     private val content = """{"stage_name":"s1","minimum_required":"v4.0.0","opers":[],"actions":[]}"""

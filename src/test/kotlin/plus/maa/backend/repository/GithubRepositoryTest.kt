@@ -5,7 +5,7 @@ import com.sun.net.httpserver.HttpServer
 import kotlinx.coroutines.runBlocking
 import org.junit.jupiter.api.AfterEach
 import org.junit.jupiter.api.Test
-import plus.maa.backend.config.SerializationConfig
+import plus.maa.backend.common.serialization.httpJson
 import plus.maa.backend.config.external.Github
 import java.io.IOException
 import java.net.InetSocketAddress
@@ -21,7 +21,7 @@ import kotlin.test.assertNull
 class GithubRepositoryTest {
     private val server = HttpServer.create(InetSocketAddress("127.0.0.1", 0), 0)
     private val base = "http://127.0.0.1:${server.address.port}"
-    private val json = SerializationConfig().kotlinJson()
+    private val json = httpJson
     private val repo = GithubRepository(json, base)
 
     @Volatile

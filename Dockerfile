@@ -1,5 +1,6 @@
-FROM docker.io/bellsoft/liberica-openjre-alpine-musl:25 AS runner
+FROM docker.io/bellsoft/liberica-openjre-alpine-musl:25
 WORKDIR /app
-COPY ./build/libs/ZootPlusBackend*.jar /app/app.jar
-EXPOSE 7000-9000
-ENTRYPOINT ["java", "-jar", "app.jar"]
+COPY build/install/zoot-plus-backend/ ./
+EXPOSE 8848
+ENTRYPOINT ["/app/bin/zoot-plus-backend", "--server.address=0.0.0.0"]
+CMD ["--spring.profiles.active=prod"]

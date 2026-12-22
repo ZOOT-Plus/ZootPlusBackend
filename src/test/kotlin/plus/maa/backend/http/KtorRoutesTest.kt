@@ -1,8 +1,10 @@
 package plus.maa.backend.http
 
 import io.ktor.client.request.get
+import io.ktor.client.request.head
 import io.ktor.client.request.header
 import io.ktor.client.request.options
+import io.ktor.client.request.post
 import io.ktor.client.request.request
 import io.ktor.client.request.setBody
 import io.ktor.client.statement.bodyAsText
@@ -14,7 +16,7 @@ import io.ktor.server.testing.ApplicationTestBuilder
 import io.ktor.server.testing.testApplication
 import kotlinx.coroutines.asCoroutineDispatcher
 import org.junit.jupiter.api.Test
-import plus.maa.backend.controller.SystemController.MaaSystemInfo
+import plus.maa.backend.controller.response.MaaSystemInfo
 import plus.maa.backend.ktor.Services
 import plus.maa.backend.ktor.installApi
 import java.util.concurrent.Executors
@@ -23,13 +25,13 @@ import kotlin.test.assertTrue
 import kotlin.time.Duration.Companion.seconds
 import kotlin.time.TimeSource
 
-class KtorRoutesTest : FirstRoutesContract() {
+class KtorRoutesTest : RoutesContract() {
     private fun withApi(test: suspend ApplicationTestBuilder.() -> Unit) {
         Executors.newVirtualThreadPerTaskExecutor().asCoroutineDispatcher().use { blockingIo ->
             testApplication {
                 application {
                     val info = properties.info
-                    val system = MaaSystemInfo(info.title, info.description, checkNotNull(build.version), git)
+                    val system = MaaSystemInfo(info.title, info.description, version, git)
                     installApi(
                         properties.jwt.header,
                         Services(
@@ -51,6 +53,28 @@ class KtorRoutesTest : FirstRoutesContract() {
         assertTrue(start.elapsedNow() >= 1.seconds)
         assertEquals(200, response.status.value)
         assertEquals("""{"statusCode":200,"message":"Maa Copilot Server is Running","data":null}""", response.bodyAsText())
+    }
+
+    @Test
+    fun metadataRequestsRespectAuthenticationAndSkipBodyEtags() = withApi {
+        val head = client.head("/arknights/level")
+        assertEquals(200, head.status.value)
+        assertEquals("", head.bodyAsText())
+        assertEquals(null, head.headers[HttpHeaders.ETag])
+        assertEquals("DENY", head.headers["X-Frame-Options"])
+        assertEquals("nosniff", head.headers["X-Content-Type-Options"])
+        assertEquals("GET,HEAD,OPTIONS", client.options("/version").headers[HttpHeaders.Allow])
+        assertEquals(401, client.options("/copilot/upload").status.value)
+    }
+
+    @Test
+    fun vendorJsonUsesTheSameDecoderAndMultipartIsRejected() = withApi {
+        suspend fun send(type: String) = client.post("/user/refresh") {
+            contentType(ContentType.parse(type))
+            setBody("""{"refresh_token":"bad"}""")
+        }.bodyAsText()
+        assertEquals("""{"status_code":401}""", send("application/vnd.test+json"))
+        assertTrue(send("multipart/form-data").contains(""""status_code":413"""))
     }
 
     @Test

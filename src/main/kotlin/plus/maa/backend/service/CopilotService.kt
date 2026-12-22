@@ -5,7 +5,6 @@ import kotlinx.serialization.json.Json
 import kotlinx.serialization.json.buildJsonObject
 import kotlinx.serialization.json.jsonObject
 import kotlinx.serialization.json.jsonPrimitive
-import org.springframework.stereotype.Service
 import plus.maa.backend.cache.transfer.CopilotInnerCacheInfo
 import plus.maa.backend.common.Constants.COPILOT_VIEW_KEY
 import plus.maa.backend.common.Constants.ME
@@ -43,6 +42,7 @@ import plus.maa.backend.service.model.RatingType
 import plus.maa.backend.service.sensitiveword.SensitiveWordService
 import java.time.LocalDateTime
 import java.time.temporal.ChronoUnit
+import java.util.concurrent.Executor
 import java.util.concurrent.atomic.AtomicLong
 import java.util.concurrent.atomic.AtomicReference
 import kotlin.math.ln
@@ -51,7 +51,6 @@ import kotlin.time.Duration.Companion.hours
 import kotlin.time.Duration.Companion.seconds
 import plus.maa.backend.cache.InternalComposeCache as Cache
 
-@Service
 class CopilotService(
     private val copilotRepository: CopilotRepository,
     private val ratingService: RatingService,
@@ -64,6 +63,7 @@ class CopilotService(
     private val properties: MaaCopilotProperties,
     private val sensitiveWordService: SensitiveWordService,
     private val siteMessageService: SiteMessageService,
+    private val background: Executor,
 ) {
     private val log = KotlinLogging.logger { }
 
@@ -181,7 +181,7 @@ class CopilotService(
             if (visitResult) {
                 second.incrementAndGet()
                 // 先更新本机计数，浏览量允许延迟落库。
-                Thread.startVirtualThread {
+                background.execute {
                     copilotRepository.incrViews(id)
                 }
             }

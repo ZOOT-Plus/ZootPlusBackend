@@ -20,15 +20,20 @@ services:
     environment:
       POSTGRES_PASSWORD: 1234
   zootplusbackend:
-    image: ghcr.io/zoot-plus/zootplusbackend:latest
+    image: ghcr.io/zoot-plus/zootplusbackend:${ZOOT_TAG:-latest}
     container_name: ZootPlusBackend
-    command: --spring.profiles.active=prod
+    command: ["--spring.profiles.active=prod", "--server.port=8848"]
     environment:
       - JAVA_TOOL_OPTIONS
     ports:
-      - "8080:8080"
+      - "${ZOOT_PORT:-8080}:8848"
     volumes:
-      - ./application-prod.yml:/app/application-prod.yml:ro
+      - type: bind
+        source: ./application-prod.yml
+        target: /app/application-prod.yml
+        read_only: true
+        bind:
+          create_host_path: false
     links:
       - redis
       - db

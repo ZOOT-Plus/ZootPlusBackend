@@ -18,7 +18,6 @@ import org.jdbi.v3.sqlobject.statement.GetGeneratedKeys
 import org.jdbi.v3.sqlobject.statement.SqlQuery
 import org.jdbi.v3.sqlobject.statement.SqlUpdate
 import org.postgresql.util.PGobject
-import org.springframework.stereotype.Repository
 import plus.maa.backend.common.serialization.defaultJson
 import plus.maa.backend.repository.entity.CopilotSetEntity
 import java.lang.reflect.ParameterizedType
@@ -208,7 +207,6 @@ interface CopilotSetDao {
     ): Long
 }
 
-@Repository
 class CopilotSetRepository(
     private val jdbi: Jdbi,
 ) {

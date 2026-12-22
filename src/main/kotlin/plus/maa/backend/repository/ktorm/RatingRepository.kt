@@ -9,14 +9,12 @@ import org.jdbi.v3.sqlobject.kotlin.RegisterKotlinMapper
 import org.jdbi.v3.sqlobject.statement.GetGeneratedKeys
 import org.jdbi.v3.sqlobject.statement.SqlQuery
 import org.jdbi.v3.sqlobject.statement.SqlUpdate
-import org.springframework.stereotype.Repository
 import plus.maa.backend.repository.entity.Rating
 import plus.maa.backend.repository.entity.RatingEntity
 import plus.maa.backend.service.model.RatingCount
 import plus.maa.backend.service.model.RatingType
 import java.time.LocalDateTime
 
-@Repository
 class RatingRepository(
     private val jdbi: Jdbi,
 ) {

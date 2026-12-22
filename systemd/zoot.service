@@ -6,7 +6,7 @@ After=network.target
 Type=simple
 DynamicUser=yes
 WorkingDirectory=/opt/zoot
-ExecStart=/usr/bin/java -jar ZootPlusBackend.jar --spring.profiles.active=prod
+ExecStart=/opt/zoot/zoot-plus-backend/bin/zoot-plus-backend --spring.profiles.active=prod
 RuntimeDirectory=zoot
 SuccessExitStatus=143
 

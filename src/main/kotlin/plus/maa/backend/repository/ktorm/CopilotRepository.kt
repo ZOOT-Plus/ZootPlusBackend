@@ -13,7 +13,6 @@ import org.jdbi.v3.sqlobject.statement.GetGeneratedKeys
 import org.jdbi.v3.sqlobject.statement.SqlBatch
 import org.jdbi.v3.sqlobject.statement.SqlQuery
 import org.jdbi.v3.sqlobject.statement.SqlUpdate
-import org.springframework.stereotype.Repository
 import plus.maa.backend.repository.entity.CopilotEntity
 import plus.maa.backend.repository.entity.OperatorEntity
 import plus.maa.backend.service.model.CommentStatus
@@ -21,7 +20,6 @@ import plus.maa.backend.service.model.CopilotSetStatus
 import plus.maa.backend.service.model.CopilotType
 import java.time.LocalDateTime
 
-@Repository
 class CopilotRepository(private val jdbi: Jdbi) {
     private val log = KotlinLogging.logger { }
 

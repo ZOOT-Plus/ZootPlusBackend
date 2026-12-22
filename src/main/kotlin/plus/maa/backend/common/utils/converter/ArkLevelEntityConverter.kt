@@ -1,10 +1,8 @@
 package plus.maa.backend.common.utils.converter
 
-import org.springframework.stereotype.Component
 import plus.maa.backend.repository.entity.ArkLevel
 import plus.maa.backend.repository.entity.ArkLevelEntity
 
-@Component
 class ArkLevelEntityConverter {
     fun convertToEntityWithAutoId(arkLevel: ArkLevel): ArkLevelEntity {
         return ArkLevelEntity(

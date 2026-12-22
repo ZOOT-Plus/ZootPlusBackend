@@ -1,6 +1,5 @@
 package plus.maa.backend.service
 
-import org.springframework.stereotype.Service
 import plus.maa.backend.common.PageRequest
 import plus.maa.backend.common.controller.PagedDTO
 import plus.maa.backend.common.controller.toDto
@@ -11,7 +10,6 @@ import plus.maa.backend.repository.ktorm.SiteMessageRepository
 import plus.maa.backend.repository.ktorm.UserRepository
 import java.time.LocalDateTime
 
-@Service
 class SiteMessageService(
     private val siteMessageRepository: SiteMessageRepository,
     private val userRepository: UserRepository,

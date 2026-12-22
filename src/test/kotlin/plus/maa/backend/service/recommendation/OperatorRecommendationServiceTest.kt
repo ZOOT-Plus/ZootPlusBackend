@@ -5,6 +5,13 @@ import io.mockk.coVerify
 import io.mockk.every
 import io.mockk.mockk
 import io.mockk.verify
+import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.SupervisorJob
+import kotlinx.coroutines.awaitCancellation
+import kotlinx.coroutines.cancel
+import org.junit.jupiter.api.AfterEach
 import org.junit.jupiter.api.Assertions.assertEquals
 import org.junit.jupiter.api.Assertions.assertSame
 import org.junit.jupiter.api.Assertions.assertThrows
@@ -34,7 +41,10 @@ class OperatorRecommendationServiceTest {
     private val copilot = mockk<CopilotRepository>()
     private val ratings = mockk<RatingRepository>()
     private val levels = mockk<ArkLevelRepository>()
-    private val levelService = mockk<ArkLevelService>()
+    private val scope = CoroutineScope(SupervisorJob() + Dispatchers.Default)
+    private val levelService = mockk<ArkLevelService> {
+        coEvery { gameData() } returns mockk()
+    }
     private val snapshots = mockk<RecommendationSnapshotRepository>()
     private val operator = RecommendationOperator("char_103_angel", "能天使", "Sniper", 6)
     private val time = LocalDateTime.now(ZoneId.of("Asia/Shanghai")).withNano(0)
@@ -50,7 +60,10 @@ class OperatorRecommendationServiceTest {
     private val evidence = RecommendationEngine(listOf(operator)).prepare(listOf(RecommendationInput(row)), catalog)
     private val query = RecommendationQuery(stageId = "s1")
 
-    private fun service(): OperatorRecommendationService = OperatorRecommendationService(copilot, ratings, levels, levelService, snapshots)
+    @AfterEach
+    fun stop() = scope.cancel()
+
+    private fun service() = OperatorRecommendationService(copilot, ratings, levels, levelService, snapshots, scope, Dispatchers.IO)
 
     private fun persisted(at: LocalDateTime = time) {
         every { snapshots.generatedAt() } returns at
@@ -193,6 +206,20 @@ class OperatorRecommendationServiceTest {
         assertEquals(1, service.recommend(query).recommendations.size)
         assertEquals(1, persisted.get()!!.families.single().operationCount)
         verify(exactly = 1) { copilot.findPublicRecommendationPage(0, 1000) }
+    }
+
+    @Test
+    fun `stopping the application cancels a rebuild before it takes the database lock`() {
+        val entered = CountDownLatch(1)
+        coEvery { levelService.gameData() } coAnswers {
+            entered.countDown()
+            awaitCancellation()
+        }
+        val pending = service().rebuild()
+        assertTrue(entered.await(5, SECONDS))
+        scope.cancel()
+        assertThrows(CancellationException::class.java) { pending.get(5, SECONDS) }
+        verify(exactly = 0) { snapshots.rebuildIfNeeded(any(), any()) }
     }
 
     @Test
