@@ -101,7 +101,9 @@ fun Application.configureBackend(config: BackendConfig) {
     val levels = ArkLevelService(properties, github, cache, levelRepo, ArkLevelEntityConverter(), blockingIo, v2::onArkLevelsChanged)
     val users = UserRepository(db)
     val executor = Executor { action -> background.launch(blockingIo) { action.run() } }
-    val email = EmailService(properties, config.noSend, cache, executor)
+    // 沿用原邮件线程池的并发上限，慢 SMTP 不阻塞浏览量落库。
+    val notifications = blockingIo.limitedParallelism(Runtime.getRuntime().availableProcessors() * 2)
+    val email = EmailService(properties, config.noSend, cache) { action -> background.launch(notifications) { action.run() } }
     val userService = UserService(users, email, jwt)
     val copilotRepo = CopilotRepository(db)
     val ratingRepo = RatingRepository(db)
