@@ -25,12 +25,14 @@ import javax.crypto.spec.SecretKeySpec
 import kotlin.test.assertEquals
 import kotlin.test.assertFalse
 import kotlin.test.assertNotEquals
+import kotlin.time.toKotlinInstant
 
 class JwtServiceTest {
     private val key = "0123456789abcdef".repeat(4)
     private val service = serviceFrom(null)
 
-    private fun serviceFrom(cutover: Instant?) = JwtService(MaaCopilotProperties(jwt = Jwt(secret = key, standardTokensFrom = cutover)))
+    private fun serviceFrom(cutover: Instant?) =
+        JwtService(MaaCopilotProperties(jwt = Jwt(secret = key, standardTokensFrom = cutover?.toKotlinInstant())))
 
     private fun signed(json: String, algorithm: JWSAlgorithm = JWSAlgorithm.HS256): String {
         val jws = JWSObject(JWSHeader.Builder(algorithm).type(JOSEObjectType.JWT).build(), Payload(json))

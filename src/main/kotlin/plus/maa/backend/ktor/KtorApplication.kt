@@ -53,14 +53,15 @@ import java.util.concurrent.Executor
 import java.util.concurrent.Executors
 
 fun main(args: Array<String>) {
-    val config = BackendConfig.load(args)
-    System.setProperty("zoot.log.file", config.logFile)
-    System.setProperty("zoot.log.history", config.logMaxHistory.toString())
-    System.setProperty("zoot.log.clean", config.logCleanHistoryOnStart.toString())
-    embeddedServer(CIO, host = config.host, port = config.port) { configureBackend(config) }.start(wait = true)
+    System.setProperty("zoot.log.file", System.getenv("LOGGING_FILE_NAME") ?: "./logs/latest.log")
+    val cli = commandLineConfig(args)
+    embeddedServer(CIO, cli.environment, configure = { takeFrom(cli.engineConfig) }) {
+        configureBackend()
+    }.start(wait = true)
 }
 
-fun Application.configureBackend(config: BackendConfig) {
+fun Application.configureBackend() {
+    val config = BackendConfig(environment.config)
     val properties = config.properties
     val jwt = JwtService(properties)
     val info = properties.info
@@ -79,6 +80,7 @@ fun Application.configureBackend(config: BackendConfig) {
         }
     }
     val blockingIo = Executors.newVirtualThreadPerTaskExecutor().asCoroutineDispatcher().managed()
+    val valkey = config.valkey.valkey().managed()
     val pool = HikariDataSource(config.hikari).managed()
     if (config.flywayEnabled) {
         Flyway.configure().dataSource(pool)
@@ -87,7 +89,7 @@ fun Application.configureBackend(config: BackendConfig) {
             .load().migrate()
     }
     val db = JdbiConfig(pool).jdbi()
-    val cache = RedisCache(Math.toIntExact(properties.cache.defaultExpire), config.valkey.valkey().managed())
+    val cache = RedisCache(Math.toIntExact(properties.cache.defaultExpire), valkey)
     val github = GithubRepository(httpJson).managed()
     val jobs = SupervisorJob()
     val background = CoroutineScope(jobs + CoroutineExceptionHandler { _, e -> log.error("后台任务失败: ${e.javaClass.name}") })

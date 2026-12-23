@@ -18,16 +18,15 @@ services:
   zootplusbackend:
     image: ghcr.io/zoot-plus/zootplusbackend:latest
     container_name: maa-backend
-    command: ["--spring.profiles.active=prod", "--server.port=8848"]
     environment:
       - JAVA_TOOL_OPTIONS
-      - SPRING_DATA_REDIS_URL=redis://redis/1
     ports:
       - "8848:8848"
     volumes:
       - type: bind
-        source: ./application-prod.yml
-        target: /app/application-prod.yml
+        # 测试配置使用数据库主机 postgres 和 valkey.url = "redis://redis/1"。
+        source: ./application-prod.conf
+        target: /app/application-prod.conf
         read_only: true
         bind:
           create_host_path: false

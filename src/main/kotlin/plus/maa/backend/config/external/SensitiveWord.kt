@@ -1,5 +1,8 @@
 package plus.maa.backend.config.external
 
+import kotlinx.serialization.Serializable
+
+@Serializable
 data class SensitiveWord(
     var path: String = "classpath:sensitive-word.txt",
 

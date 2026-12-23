@@ -1,7 +1,9 @@
 package plus.maa.backend.config.external
 
-import java.time.Instant
+import kotlinx.serialization.Serializable
+import kotlin.time.Instant
 
+@Serializable
 data class Jwt(
     var header: String = "Authorization",
     /** 访问令牌有效期（秒）。 */

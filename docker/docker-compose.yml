@@ -18,19 +18,18 @@ services:
       - ../data/:/var/lib/postgresql/
       - ../src/main/resources/arknights.txt:/usr/local/share/postgresql/tsearch_data/arknights.txt:ro
     environment:
-      POSTGRES_PASSWORD: 1234
+      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:?请设置 POSTGRES_PASSWORD}
   zootplusbackend:
     image: ghcr.io/zoot-plus/zootplusbackend:${ZOOT_TAG:-latest}
     container_name: ZootPlusBackend
-    command: ["--spring.profiles.active=prod", "--server.port=8848"]
     environment:
       - JAVA_TOOL_OPTIONS
     ports:
       - "${ZOOT_PORT:-8080}:8848"
     volumes:
       - type: bind
-        source: ./application-prod.yml
-        target: /app/application-prod.yml
+        source: ${ZOOT_CONFIG:-./application-prod.conf}
+        target: /app/application-prod.conf
         read_only: true
         bind:
           create_host_path: false

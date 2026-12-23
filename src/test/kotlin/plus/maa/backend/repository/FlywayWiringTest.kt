@@ -4,6 +4,7 @@ import io.ktor.client.request.get
 import io.ktor.client.request.header
 import io.ktor.client.statement.bodyAsText
 import io.ktor.http.HttpHeaders
+import io.ktor.server.config.ConfigLoader
 import io.ktor.server.testing.testApplication
 import io.zonky.test.db.postgres.embedded.EmbeddedPostgres
 import kotlinx.serialization.json.Json
@@ -15,31 +16,34 @@ import org.junit.jupiter.api.Assertions.assertTrue
 import org.junit.jupiter.api.Test
 import org.junit.jupiter.api.io.TempDir
 import plus.maa.backend.config.JdbiConfig
-import plus.maa.backend.ktor.BackendConfig
 import plus.maa.backend.ktor.configureBackend
 import plus.maa.backend.repository.entity.CopilotEntity
 import plus.maa.backend.repository.ktorm.CopilotRepository
 import java.nio.file.Files
 import java.nio.file.Path
+import kotlin.io.path.writeText
 import kotlin.test.assertNotNull
 
 class FlywayWiringTest {
     @Test
     fun ktorMigratesEmptyDatabaseAndServesExistingRowsAfterRestart(@TempDir directory: Path) {
         EmbeddedPostgres.builder().start().use { postgres ->
-            val env = BackendConfig.load(
-                arrayOf(
-                    "--spring.datasource.url=${postgres.getJdbcUrl("postgres", "postgres")}",
-                    "--spring.datasource.username=postgres",
-                    "--spring.datasource.password=",
-                    "--spring.data.redis.port=1",
-                    "--maa-copilot.jwt.secret=test-key",
-                ),
-                emptyMap(),
-                directory,
+            val file = directory.resolve("test.conf")
+            file.writeText(
+                """
+                database {
+                    jdbcUrl = "${postgres.getJdbcUrl("postgres", "postgres")}"
+                    username = postgres
+                    password = ""
+                }
+                valkey.port = 1
+                zoot.jwt.secret = test-key
+                """.trimIndent(),
             )
+            val settings = ConfigLoader.load(file.toString())
             testApplication {
-                application { configureBackend(env) }
+                environment { config = settings }
+                application { configureBackend() }
                 val spec = Json.parseToJsonElement(client.get("/v3/api-docs").bodyAsText()).jsonObject
                 val schemas = spec.getValue("components").jsonObject.getValue("schemas").jsonObject
                 fun required(name: String) =
@@ -61,7 +65,8 @@ class FlywayWiringTest {
             val repo = CopilotRepository(JdbiConfig(postgres.postgresDatabase).jdbi())
             repo.save(CopilotEntity(content = """{"text":"${"x".repeat(3000)}"}"""))
             testApplication {
-                application { configureBackend(env) }
+                environment { config = settings }
+                application { configureBackend() }
                 val plain = client.get("/copilot/query")
                 assertTrue(plain.bodyAsText().contains("x".repeat(3000)))
                 val tag = assertNotNull(plain.headers[HttpHeaders.ETag])

@@ -38,8 +38,8 @@ application {
 }
 
 tasks.processResources {
-    exclude("application.yml", "application.yaml", "application-*.yaml")
-    exclude { it.name.startsWith("application-") && it.name.endsWith(".yml") && it.name != "application-template.yml" }
+    exclude("**/*.yml", "**/*.yaml")
+    exclude { it.name.endsWith(".conf") && it.path != "application.conf" }
     val buildInfo = mapOf("version" to project.version)
     inputs.properties(buildInfo)
     filesMatching("META-INF/build-info.properties") { expand(buildInfo) }
@@ -95,7 +95,7 @@ dependencies {
 
     implementation("io.github.oshai:kotlin-logging-jvm:8.0.7")
     runtimeOnly("ch.qos.logback:logback-classic:1.6.6")
-    implementation("tools.jackson.dataformat:jackson-dataformat-yaml:3.1.9")
+    implementation("tools.jackson.core:jackson-core:3.1.9")
     implementation("io.swagger.core.v3:swagger-annotations:3.0.0")
     runtimeOnly("com.scalar.maven:scalar-core:0.8.0")
     implementation("org.hibernate.validator:hibernate-validator:9.1.6.Final")

@@ -1,5 +1,8 @@
 package plus.maa.backend.config.external
 
+import kotlinx.serialization.Serializable
+
+@Serializable
 data class Github(
     /** 完整的 Authorization 请求头值，留空时匿名访问。 */
     var token: String = "",

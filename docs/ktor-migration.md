@@ -1,6 +1,6 @@
 # Spring Boot → Ktor 迁移与兼容性验收
 
-运行入口是 [KtorApplication.kt](../src/main/kotlin/plus/maa/backend/ktor/KtorApplication.kt)（JDK 25、CIO）。构建、启动与配置见 [README](../README.md#部署)。`spring.*` 仅为兼容已有外置配置，不再加载 Spring 或 classpath 下的 `application.yml`。
+运行入口是 [KtorApplication.kt](../src/main/kotlin/plus/maa/backend/ktor/KtorApplication.kt)（JDK 25、CIO）。Ktor 在包内默认配置上叠加本地文件或 `-config=` 指定的外置 HOCON 文件，Spring 基线仍用 YAML。构建、启动与配置迁移见 [README](../README.md#部署)。
 
 以 `a0bb25a`（2.1.1，Spring Boot 4.2.0）为迁移前基线。`research/ktor` 只实现了部分匿名列表查询，不用于验收。文档与旧行为冲突时先在隔离环境复现，把需要单独决策的差异记入[待确认事项](pending-decisions.md)，不要顺带改变协议。
 
@@ -82,8 +82,8 @@ diff -ru -I '^inputSpec: /.*/build/docs/swagger\.json$' --exclude=openapi.yaml "
 ## 上线前核对与回滚
 
 - HTTP：核对跨域预检、凭据、代理头、压缩及上传。作业列表和关卡 V1 在压缩前生成弱 ETag，`If-None-Match` 命中返回 304 空体。列表成功时用 `private, max-age=3, must-revalidate`，推荐用 `no-store`。关卡 V2 用快照版本作弱 ETag，`LevelCachePolicy` 读取**原始查询串**，版本、参数顺序和拼写都匹配才缓存一年，否则 60 秒。
-- 配置与资源：对照 `application-template.yml` 和外置配置，验证覆盖优先级、环境变量、端口、Valkey URL/TLS/超时、日志滚动和密钥缺失时的行为。打包后检查 Flyway SQL、Lua、词表、邮件模板及 JSON Schema。不得把本地配置或真实令牌打入产物。
-- 发布：[发布工作流](../.github/workflows/release.yaml) 使用 `installDist` 目录，而非单独的 JAR。用实际启动脚本和容器核对 `--spring.profiles.active=prod`、默认 8848 与 Compose 映射 8080。确认 `META-INF/build-info.properties`、`/version` 的版本与 Git 信息、客户端版本和构建来源一致。
+- 配置与资源：对照[公共配置](../src/main/resources/application.conf)和外置配置，验证本地与线上覆盖互斥、指定文件不存在时拒绝启动、端口、Valkey URL/TLS/超时、日志滚动和密钥缺失时的行为。打包后检查 Flyway SQL、Lua、词表、邮件模板及 JSON Schema。不得把本地配置或真实令牌打入产物。
+- 发布：[发布工作流](../.github/workflows/release.yaml) 使用 `installDist` 目录，而非单独的 JAR。用实际启动脚本和容器核对 `-config=/app/application-prod.conf`、默认端口 8848 与 Compose 映射 8080。确认 `META-INF/build-info.properties`、`/version` 的版本与 Git 信息、客户端版本和构建来源一致。
 - 灰度：先在隔离环境验证新旧版本能互读令牌、缓存和持久化数据。保留旧镜像与配置，任一时间只允许一套后台任务和写入路径生效。出现权限、契约或数据异常时停新任务、切回旧进程和流量。这次切换没有数据库迁移，不需要回滚表结构。
 
 ## 如何复测迁移收益

@@ -47,7 +47,8 @@ application.yml
 application.yaml
 application-*.yml
 application-*.yaml
-!src/main/resources/application-template.yml
+*.conf
+!/src/main/resources/application.conf
 
 # build systems
 .gradle

@@ -10,15 +10,17 @@ import com.nimbusds.jose.crypto.MACVerifier
 import kotlinx.serialization.json.Json
 import plus.maa.backend.config.external.MaaCopilotProperties
 import java.time.Instant
+import kotlin.time.toJavaInstant
 
 class JwtService(properties: MaaCopilotProperties) {
     private val config = properties.jwt
+    private val standardTokensFrom = config.standardTokensFrom?.toJavaInstant()
     private val header = JWSHeader.Builder(JWSAlgorithm.HS256).type(JOSEObjectType.JWT).build()
     private val signer: MACSigner
     private val verifier: MACVerifier
 
     init {
-        require(config.secret.isNotBlank()) { "maa-copilot.jwt.secret 不能为空" }
+        require(config.secret.isNotBlank()) { "zoot.jwt.secret 不能为空" }
         val secret = config.secret.toByteArray()
         // HMAC 对短密钥本就会补零，补至 Nimbus 要求的长度不改变旧签名。
         val key = if (secret.size < 32) secret.copyOf(32) else secret
@@ -33,7 +35,7 @@ class JwtService(properties: MaaCopilotProperties) {
 
     private fun issue(subject: String, jwtId: String?, type: String, ttl: Long, authorities: String? = null): JwtToken {
         val now = Instant.now()
-        val standard = config.standardTokensFrom?.let { now >= it } == true
+        val standard = standardTokensFrom?.let { now >= it } == true
         val issued = if (standard) now.epochSecond else now.toEpochMilli()
         val expires = now.plusSeconds(ttl)
         val claims = JwtClaims(
@@ -66,7 +68,7 @@ class JwtService(properties: MaaCopilotProperties) {
         val token = parseVerified(value)
         val claims = token.claims
         if (claims.typ != type || token.subject.isBlank()) throw JwtInvalidException()
-        if (claims.ver == null && config.standardTokensFrom?.let { token.issuedAt >= it } == true) throw JwtInvalidException()
+        if (claims.ver == null && standardTokensFrom?.let { token.issuedAt >= it } == true) throw JwtInvalidException()
         if (token.expiresAt <= token.issuedAt || token.expiresAt > token.issuedAt.plusSeconds(ttl)) throw JwtInvalidException()
 
         val now = Instant.now()

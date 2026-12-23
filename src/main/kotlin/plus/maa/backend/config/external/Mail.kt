@@ -1,5 +1,8 @@
 package plus.maa.backend.config.external
 
+import kotlinx.serialization.Serializable
+
+@Serializable
 data class Mail(
     var host: String = "smtp.qq.com",
     var port: Int = 465,

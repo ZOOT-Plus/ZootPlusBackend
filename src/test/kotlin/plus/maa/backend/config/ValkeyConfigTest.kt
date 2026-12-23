@@ -3,7 +3,6 @@ package plus.maa.backend.config
 import org.junit.jupiter.api.Test
 import java.net.InetAddress
 import java.net.ServerSocket
-import java.net.URI
 import java.util.concurrent.CompletableFuture
 import java.util.concurrent.TimeUnit
 import kotlin.test.assertEquals
@@ -21,7 +20,7 @@ class ValkeyConfigTest {
         assertNull(
             authCommand {
                 password = "unused"
-                url = URI("redis://:@$host:$port")
+                url = "redis://:@$host:$port"
             },
         )
     }
@@ -29,7 +28,7 @@ class ValkeyConfigTest {
     @Test
     fun configuredCredentialsAreSentUnchanged() {
         assertEquals(listOf("AUTH", " secret "), authCommand { password = " secret " })
-        assertEquals(listOf("AUTH", "alice", "secret"), authCommand { url = URI("redis://alice:secret@$host:$port") })
+        assertEquals(listOf("AUTH", "alice", "secret"), authCommand { url = "redis://alice:secret@$host:$port" })
     }
 
     private fun authCommand(configure: ValkeyConfig.() -> Unit): List<String>? =

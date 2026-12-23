@@ -1,5 +1,8 @@
 package plus.maa.backend.config.external
 
+import kotlinx.serialization.Serializable
+
+@Serializable
 data class MaaCopilotProperties(
     var jwt: Jwt = Jwt(),
     var github: Github = Github(),

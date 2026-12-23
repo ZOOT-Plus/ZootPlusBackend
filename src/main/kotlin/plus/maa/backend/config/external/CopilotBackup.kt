@@ -1,5 +1,8 @@
 package plus.maa.backend.config.external
 
+import kotlinx.serialization.Serializable
+
+@Serializable
 data class CopilotBackup(
     var disabled: Boolean = false,
     var branch: String = "main",
