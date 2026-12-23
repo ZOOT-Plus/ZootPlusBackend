@@ -4,7 +4,7 @@ import org.openapitools.generator.gradle.plugin.tasks.GenerateTask
 
 plugins {
     application
-    id("org.openapi.generator") version "7.28.0"
+    id("org.openapi.generator") version "7.28.0" apply false
     id("com.gorylenko.gradle-git-properties") version "4.0.1"
 
     val ktVersion = "2.5.0"
@@ -40,8 +40,9 @@ application {
 tasks.processResources {
     exclude("application.yml", "application.yaml", "application-*.yaml")
     exclude { it.name.startsWith("application-") && it.name.endsWith(".yml") && it.name != "application-template.yml" }
-    inputs.property("version", project.version)
-    filesMatching("META-INF/build-info.properties") { expand("version" to project.version) }
+    val buildInfo = mapOf("version" to project.version)
+    inputs.properties(buildInfo)
+    filesMatching("META-INF/build-info.properties") { expand(buildInfo) }
 }
 
 java {
