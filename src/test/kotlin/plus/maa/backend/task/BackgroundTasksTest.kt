@@ -37,10 +37,10 @@ class BackgroundTasksTest {
     private val recommendations = mockk<OperatorRecommendationService>(relaxed = true)
     private val start = Instant.parse("2026-01-03T15:59:59.500123Z")
 
-    private fun TestScope.schedule(cron: TaskCron = TaskCron()): Job {
+    private fun TestScope.prepareTimers(cron: TaskCron = TaskCron()): Job {
         val dispatcher = StandardTestDispatcher(testScheduler)
         val app = CoroutineScope(SupervisorJob(backgroundScope.coroutineContext.job) + dispatcher)
-        return app.startBackgroundTasks(cron, dispatcher, levels, backup, scores, setScores, recommendations) {
+        return app.prepareBackgroundTasks(cron, dispatcher, levels, backup, scores, setScores, recommendations) {
             start.plusMillis(testScheduler.currentTime)
         }
     }
@@ -57,7 +57,11 @@ class BackgroundTasksTest {
             top += testScheduler.currentTime
             if (top.size == 1) error("offline")
         }
-        val timers = schedule()
+        val timers = prepareTimers()
+        testScheduler.runCurrent()
+        verify { levels wasNot Called }
+        timers.start()
+        testScheduler.runCurrent()
         verify(exactly = 1) {
             levels.repairMissingActivityNamesOnStartup()
             levels.backfillUpdatedAtOnStartup()
@@ -84,7 +88,8 @@ class BackgroundTasksTest {
     fun stoppingTimersDoesNotInterruptQueuedScoreRefreshes() = runTest {
         val release = CompletableDeferred<Unit>()
         coEvery { scores.refreshHotScores() } coAnswers { release.await() }
-        val timers = schedule()
+        val timers = prepareTimers()
+        timers.start()
         advanceTimeBy(6.hours)
         coVerify(exactly = 1) { scores.refreshHotScores() }
         coVerify(exactly = 0) { setScores.refresh() }
@@ -97,7 +102,8 @@ class BackgroundTasksTest {
 
     @Test
     fun configurableCronUsesSecondsAndSpringSundayNumberingAndStopsWithTimers() = runTest {
-        val timers = schedule(TaskCron("1,3 0 0 ? * 7", "2 0 0 * * SUN"))
+        val timers = prepareTimers(TaskCron("1,3 0 0 ? * 7", "2 0 0 * * SUN"))
+        timers.start()
         advanceTimeBy(2_500.milliseconds)
         verify(exactly = 1) { levels.syncArkLevels() }
         verify(exactly = 0) { backup.backupCopilots() }
@@ -112,7 +118,7 @@ class BackgroundTasksTest {
 
     @Test
     fun invalidCronFailsBeforeAnyTaskStarts() = runTest {
-        assertFailsWith<IllegalArgumentException> { schedule(TaskCron("* * * * * *", "0 0 * * *")) }
+        assertFailsWith<IllegalArgumentException> { prepareTimers(TaskCron("* * * * * *", "0 0 * * *")) }
         verify { levels wasNot Called }
     }
 }

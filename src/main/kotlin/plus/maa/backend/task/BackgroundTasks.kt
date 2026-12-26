@@ -45,8 +45,8 @@ internal class BackgroundTask(
     }
 }
 
-/** 取消返回的 Job 只停止定时触发，已开始的工作仍由应用作用域管理。 */
-fun CoroutineScope.startBackgroundTasks(
+/** 启动前校验 cron，等服务就绪再启动 Job。取消 Job 只停止定时触发，不中断已开始的工作。 */
+fun CoroutineScope.prepareBackgroundTasks(
     cron: TaskCron,
     blockingIo: CoroutineDispatcher,
     levels: ArkLevelSyncTask,
@@ -80,9 +80,9 @@ fun CoroutineScope.startBackgroundTasks(
     score("0 0 5 * * ?", "刷新作业集热度", setScores::refresh)
     schedule("0 0 0 * * *", recommendations::refresh)
 
-    levels.repairMissingActivityNamesOnStartup()
-    levels.backfillUpdatedAtOnStartup()
-    return launch {
+    return launch(start = CoroutineStart.LAZY) {
+        levels.repairMissingActivityNamesOnStartup()
+        levels.backfillUpdatedAtOnStartup()
         supervisorScope {
             for ((time, trigger) in schedules) {
                 launch { runSchedule(time, clock, trigger) }

@@ -4,6 +4,7 @@ import com.zaxxer.hikari.HikariDataSource
 import io.ktor.server.application.Application
 import io.ktor.server.application.ApplicationStopPreparing
 import io.ktor.server.application.ApplicationStopped
+import io.ktor.server.application.ServerReady
 import io.ktor.server.application.log
 import io.ktor.server.cio.CIO
 import io.ktor.server.engine.embeddedServer
@@ -48,7 +49,7 @@ import plus.maa.backend.task.ArkLevelSyncTask
 import plus.maa.backend.task.CopilotBackupTask
 import plus.maa.backend.task.CopilotScoreRefreshTask
 import plus.maa.backend.task.CopilotSetScoreRefreshTask
-import plus.maa.backend.task.startBackgroundTasks
+import plus.maa.backend.task.prepareBackgroundTasks
 import java.util.Properties
 import java.util.concurrent.Executor
 import java.util.concurrent.Executors
@@ -141,7 +142,7 @@ fun Application.configureBackend() {
         config.compression,
     )
     routes.apiDocs(properties, system.version)
-    val timers = background.startBackgroundTasks(
+    val timers = background.prepareBackgroundTasks(
         properties.taskCron,
         blockingIo,
         levelTask,
@@ -150,6 +151,7 @@ fun Application.configureBackend() {
         CopilotSetScoreRefreshTask(setRepo, copilotRepo),
         recommendations,
     )
+    monitor.subscribe(ServerReady) { timers.start() }
     monitor.subscribe(ApplicationStopPreparing) { timers.cancel() }
 }
 
