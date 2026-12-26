@@ -1,14 +1,23 @@
 # ZootPlusBackend
 
-ZOOT Plus 后端，使用 Kotlin 2.5、JDK 25、Spring Boot 4、PostgreSQL 18 和 Valkey（或 Redis）。
+ZOOT Plus 后端，使用 Kotlin 2.5、JDK 25、Ktor、PostgreSQL 18 和 Valkey（或 Redis）。
 
 ## 本地开发
 
 1. 准备 PostgreSQL 数据库和 Valkey 或 Redis，可参考 [开发环境配置](dev-docker/docker-compose.yml)。
-2. 将 [application-template.yml](src/main/resources/application-template.yml) 复制为同目录下的 `application-dev.yml`，填入连接信息。
-3. 运行 `./gradlew bootRun`，打开 [Scalar](http://127.0.0.1:8848/scalar) 调试接口。Windows 下用 `gradlew.bat` 替代 `./gradlew`。
+2. 在项目根目录新建 `application-local.conf`，只写与[公共配置](src/main/resources/application.conf)不同的值。例如：
 
-关卡同步默认停用。需要关卡数据时，配置 `maa-copilot.task-cron.ark-level`，同步后可将 cron 改回 `"-"`。默认匿名访问 GitHub，需要认证时将 `maa-copilot.github.token` 设为 `Bearer <token>`。
+   ```hocon
+   database.jdbcUrl = "jdbc:postgresql://localhost:5432/zoot"
+   database.password = "本地数据库密码"
+   zoot.jwt.secret = "仅供本地调试的密钥"
+   ```
+
+3. 运行 `./gradlew run`，打开 [Scalar](http://127.0.0.1:8848/scalar) 调试接口。Windows 下用 `gradlew.bat` 替代 `./gradlew`。
+
+无参数启动时，Ktor 先加载包内的 `application.conf`，再叠加工作目录下的 `application-local.conf`。上面三项必须写在外置配置中，不提交、不打包。默认数据库用户是 `postgres`，Valkey 在 `127.0.0.1:6379`。
+
+关卡同步默认停用。需要关卡数据时，配置 `zoot.taskCron.arkLevel`，同步后可将 cron 改回 `"-"`。默认匿名访问 GitHub，需要认证时将 `zoot.github.token` 设为 `Bearer <token>`。
 
 - `./gradlew test` 使用嵌入式 PostgreSQL，无需外部数据库。
 - 作业搜索优先使用 [zhparser](docs/zhparser-migration.md)，不可用时降级为标题和详情的子串匹配。
@@ -16,9 +25,11 @@ ZOOT Plus 后端，使用 Kotlin 2.5、JDK 25、Spring Boot 4、PostgreSQL 18 �
 
 ## OpenAPI 与客户端
 
+默认提供 `/scalar` 和 `/v3/api-docs`。在生产配置中设置 `apiDocs.enabled = false` 并重启，即可关闭这两个入口及 Scalar 静态资源，不影响离线生成。
+
 `./gradlew generateSpec` 生成 `build/docs/swagger.json`。需要四种客户端时运行 `./gradlew generateClients`，输出到 `build/clients/`。两者都不需要启动服务或配置数据库。
 
-JAR、`/version`、OpenAPI 和客户端共用 [gradle.properties](gradle.properties) 中的 `baseVersion`：
+发布包、`/version`、OpenAPI 和客户端共用 [gradle.properties](gradle.properties) 中的 `baseVersion`：
 
 | 构建来源 | 版本 |
 | --- | --- |
@@ -32,15 +43,37 @@ JAR、`/version`、OpenAPI 和客户端共用 [gradle.properties](gradle.propert
 
 ## 部署
 
-运行 `./gradlew bootJar`，将 `build/libs/` 下生成的可执行 JAR 复制为 `app.jar`。在运行目录将配置模板复制为 `application-prod.yml`，填写生产配置后执行：
+**从 Spring Boot 升级**：先看[生产配置迁移](docs/ktor-migration.md#生产配置迁移)，按线上实际值新建 `application-prod.conf`。不要直接改名旧 YAML，也不要更换 JWT 密钥。使用 Docker 时还要更新配置挂载、启动参数和端口映射。
+
+运行 `./gradlew installDist`，将 `build/install/zoot-plus-backend` 整个目录复制到装有 Java 25 的服务器。生产配置单独存放，启动时用 Ktor 的 `-config=` 指定一个外置 HOCON 文件：
 
 ```sh
-java -jar app.jar --spring.profiles.active=prod
+cd /opt/zoot
+./zoot-plus-backend/bin/zoot-plus-backend -config=/etc/zoot/application-prod.conf
 ```
+
+`-config=` 指定的文件替代 `application-local.conf`，同样只需写与公共配置不同的值。文件不存在、缺少数据库连接信息或 JWT 密钥时启动失败。Valkey 可配置 `valkey.host`、`valkey.port`，或用 `valkey.url` 同时指定地址、凭据和库号。
+
+[systemd 示例](systemd/zoot.service) 用 `LoadCredential` 将 `/etc/zoot/application-prod.conf` 提供给动态用户。可将密钥写在此文件中，权限设为 `root:root 0600`。日志写到 `/var/log/zoot/`，可用 `LOGGING_FILE_NAME`、`LOGGING_MAX_HISTORY` 和 `LOGGING_CLEAN_HISTORY_ON_START` 调整路径及滚动策略。
+
+**Docker**：运行 `installDist` 后可用 `docker build -t zoot-plus-backend .` 构建镜像。将生产配置只读挂载到 `/app/application-prod.conf`，容器内监听 `0.0.0.0:8848`。
+
+[Compose 示例](docker/docker-compose.yml) 默认挂载 `docker/application-prod.conf`，可用 `ZOOT_CONFIG` 指定其他文件。新建库的配置示例：
+
+```hocon
+database.jdbcUrl = "jdbc:postgresql://db:5432/postgres"
+database.password = "<数据库密码>"
+zoot.jwt.secret = "<JWT 密钥>"
+valkey.host = "redis"
+```
+
+`POSTGRES_PASSWORD` 只传给 PostgreSQL 容器。新建库时将其设为与 `database.password` 相同的值；已有库沿用原库名和密码。限制数据库与 Redis 端口的外部访问。运行 `docker compose -f docker/docker-compose.yml up -d`，宿主机端口默认 8080，可用 `ZOOT_PORT` 修改。
+
+升级前保留旧发布包或镜像、配置和 JWT 密钥。切换或回滚时先停当前实例，再启动目标版本，避免两套后台任务同时运行。Compose 可用 `ZOOT_TAG` 指定镜像标签。
 
 Flyway 启动时自动执行[迁移脚本](src/main/resources/db/migration/)。空库无需初始化。
 
-**已有业务表但没有 `flyway_schema_history` 的数据库**：先备份并核对表结构与 V1 的差异。确认可跳过 V1 后，仅首次启动时设置 `spring.flyway.baseline-on-migrate: true` 和 `spring.flyway.baseline-version: 1`。建立基线不会修正表结构差异。
+**已有业务表但没有 `flyway_schema_history` 的数据库**：先备份并核对表结构与 V1 的差异。确认可跳过 V1 后，仅首次启动时设置 `flyway.baselineOnMigrate = true` 和 `flyway.baselineVersion = "1"`。建立基线不会修正表结构差异。
 
 ## 交流
 

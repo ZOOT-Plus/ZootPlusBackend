@@ -8,11 +8,12 @@ import io.mockk.spyk
 import io.mockk.verify
 import io.valkey.params.SetParams
 import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.test.runTest
 import org.junit.jupiter.api.Test
-import org.springframework.context.ApplicationEventPublisher
 import plus.maa.backend.common.utils.converter.ArkLevelEntityConverter
 import plus.maa.backend.config.external.MaaCopilotProperties
+import plus.maa.backend.repository.ArkLevelRepository
 import plus.maa.backend.repository.GithubRepository
 import plus.maa.backend.repository.RedisCache
 import plus.maa.backend.repository.TestDbSupport
@@ -21,7 +22,6 @@ import plus.maa.backend.repository.entity.github.GithubCommit
 import plus.maa.backend.repository.entity.github.GithubContent
 import plus.maa.backend.repository.entity.github.GithubTree
 import plus.maa.backend.repository.entity.github.GithubTrees
-import plus.maa.backend.repository.ktorm.ArkLevelRepository
 import java.time.LocalDateTime
 import kotlin.test.assertEquals
 import kotlin.test.assertFailsWith
@@ -31,7 +31,7 @@ import kotlin.test.assertNull
 class ArkLevelServiceTest : TestDbSupport() {
     private val levels = ArkLevelRepository(jdbi)
     private val github = mockk<GithubRepository>()
-    private val events = mockk<ApplicationEventPublisher>(relaxed = true)
+    private val v2 = mockk<ArkLevelV2Service>(relaxed = true)
     private val stored = mutableMapOf<String, String>()
     private val cache = RedisCache(
         60,
@@ -51,7 +51,8 @@ class ArkLevelServiceTest : TestDbSupport() {
         cache,
         repository,
         ArkLevelEntityConverter(),
-        events,
+        Dispatchers.IO,
+        v2::onArkLevelsChanged,
     )
 
     private val files = github.stubGameFiles()
@@ -102,7 +103,7 @@ class ArkLevelServiceTest : TestDbSupport() {
         service.syncLevelData()
 
         assertEquals("new-sha", levels.findByStageId("camp_02")?.sha)
-        verify { events.publishEvent(ArkLevelsSyncedEvent) }
+        verify { v2.onArkLevelsChanged() }
         assertNull(cache.getCache<String>("level:commit"))
 
         files[encoded] = files.getValue("camp.json").replace("camp_02", "camp_03")
@@ -171,7 +172,7 @@ class ArkLevelServiceTest : TestDbSupport() {
         assertEquals(UpdatedAtBackfillStat(), service.backfillUpdatedAt(UpdatedAtBackfillSource.DAILY))
         coVerify(exactly = 1) { github.getCommitsOfPath(any(), any(), any()) }
         coVerify(exactly = 0) { github.getRaw(any(), any()) }
-        verify(exactly = 1) { events.publishEvent(ArkLevelsSyncedEvent) }
+        verify(exactly = 1) { v2.onArkLevelsChanged() }
     }
 
     @Test
@@ -183,11 +184,11 @@ class ArkLevelServiceTest : TestDbSupport() {
             assertEquals(UpdatedAtBackfillStat(scanned = 1), service.backfillUpdatedAt(source))
             assertNull(levels.findById(row.id)!!.updatedAt)
         }
-        verify(exactly = 0) { events.publishEvent(ArkLevelsSyncedEvent) }
+        verify(exactly = 0) { v2.onArkLevelsChanged() }
     }
 
     @Test
-    fun backfillDoesNotOverwriteAConcurrentSyncOrPublishAnEvent() = runTest {
+    fun backfillDoesNotOverwriteAConcurrentSyncOrRefreshSnapshots() = runTest {
         coEvery { github.getCommitsOfPath(any(), any(), any()) } returns listOf(GithubCommit("root"))
         stubTileTree()
         val row = levels.insertEntity(ArkLevelEntity(updatedAt = null))
@@ -202,7 +203,7 @@ class ArkLevelServiceTest : TestDbSupport() {
         val stat = serviceWith(racing).backfillUpdatedAt(UpdatedAtBackfillSource.STARTUP)
         assertEquals(UpdatedAtBackfillStat(scanned = 1, outOfWindow = 1), stat)
         assertEquals(concurrent, levels.findById(row.id)!!.updatedAt)
-        verify(exactly = 0) { events.publishEvent(ArkLevelsSyncedEvent) }
+        verify(exactly = 0) { v2.onArkLevelsChanged() }
     }
 
     @Test

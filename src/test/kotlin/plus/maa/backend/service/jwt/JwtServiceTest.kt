@@ -11,14 +11,13 @@ import io.mockk.every
 import io.mockk.mockk
 import org.junit.jupiter.api.Test
 import org.junit.jupiter.api.assertThrows
-import org.springframework.security.core.authority.SimpleGrantedAuthority
+import plus.maa.backend.cache.LocalCaches
 import plus.maa.backend.common.MaaResultException
 import plus.maa.backend.common.MaaStatusCode
 import plus.maa.backend.config.external.Jwt
 import plus.maa.backend.config.external.MaaCopilotProperties
+import plus.maa.backend.repository.UserRepository
 import plus.maa.backend.repository.entity.UserEntity
-import plus.maa.backend.repository.ktorm.UserRepository
-import plus.maa.backend.service.UserDetailServiceImpl
 import plus.maa.backend.service.UserService
 import java.time.Instant
 import java.util.Base64
@@ -26,13 +25,15 @@ import javax.crypto.Mac
 import javax.crypto.spec.SecretKeySpec
 import kotlin.test.assertEquals
 import kotlin.test.assertFalse
-import kotlin.test.assertTrue
+import kotlin.test.assertNotEquals
+import kotlin.time.toKotlinInstant
 
 class JwtServiceTest {
     private val key = "0123456789abcdef".repeat(4)
     private val service = serviceFrom(null)
 
-    private fun serviceFrom(cutover: Instant?) = JwtService(MaaCopilotProperties(jwt = Jwt(secret = key, standardTokensFrom = cutover)))
+    private fun serviceFrom(cutover: Instant?) =
+        JwtService(MaaCopilotProperties(jwt = Jwt(secret = key, standardTokensFrom = cutover?.toKotlinInstant())))
 
     private fun signed(json: String, algorithm: JWSAlgorithm = JWSAlgorithm.HS256): String {
         val jws = JWSObject(JWSHeader.Builder(algorithm).type(JOSEObjectType.JWT).build(), Payload(json))
@@ -60,13 +61,12 @@ class JwtServiceTest {
 
     @Test
     fun authTokenPreservesIdentityAndDistinctAuthoritiesInOrder() {
-        val roles = listOf("USER", "ADMIN", "USER").map(::SimpleGrantedAuthority)
+        val roles = listOf("USER", "ADMIN", "USER")
         val token = service.issueAuthToken("user", "id", roles)
-        val parsed = service.verifyAndParseAuthToken(token.value)
+        val parsed = service.verifyIdentity(token.value)
         assertEquals("user", parsed.subject)
         assertEquals("id", parsed.jwtId)
-        assertTrue(parsed.isAuthenticated)
-        assertEquals(listOf("USER", "ADMIN"), parsed.authorities.map { it.authority })
+        assertEquals(listOf("USER", "ADMIN"), parsed.authorities.toList())
     }
 
     @Test
@@ -77,7 +77,7 @@ class JwtServiceTest {
         }
         val refreshToken = service.issueRefreshToken("some user id", null)
         assertThrows<JwtInvalidException> {
-            service.verifyAndParseAuthToken(refreshToken.value)
+            service.verifyIdentity(refreshToken.value)
         }
     }
 
@@ -105,9 +105,9 @@ class JwtServiceTest {
     fun `only signed HS256 tokens with valid claims are accepted`() {
         val now = System.currentTimeMillis()
         val claims = """{"typ":"auth","sub":"42","iat":$now,"nbf":$now,"exp":${now + 60000},"Authorities":"0,1"}"""
-        assertEquals(listOf("0", "1"), service.verifyAndParseAuthToken(signed(claims)).authorities.map { it.authority })
+        assertEquals(listOf("0", "1"), service.verifyIdentity(signed(claims)).authorities.toList())
         val wrongKey = JwtService(MaaCopilotProperties(jwt = Jwt(secret = key.reversed())))
-        assertThrows<JwtInvalidException> { wrongKey.verifyAndParseAuthToken(signed(claims)) }
+        assertThrows<JwtInvalidException> { wrongKey.verifyIdentity(signed(claims)) }
         for (invalid in listOf(
             "not-a-token",
             signed(claims, JWSAlgorithm.HS512),
@@ -115,7 +115,7 @@ class JwtServiceTest {
             signed(claims.dropLast(1) + ""","ver":3}"""),
             signed(claims.dropLast(1) + ""","ver":2,"iat_ms":$now}"""),
         )) {
-            assertThrows<JwtInvalidException> { service.verifyAndParseAuthToken(invalid) }
+            assertThrows<JwtInvalidException> { service.verifyIdentity(invalid) }
         }
     }
 
@@ -139,12 +139,25 @@ class JwtServiceTest {
         val users = mockk<UserRepository>()
         val user = UserEntity(userId = 42, status = 1, pwdUpdateTime = Instant.ofEpochMilli(millis - 1))
         every { users.findById(42L) } returns user
-        val userService = UserService(users, mockk(), mockk(), UserDetailServiceImpl(users), jwt)
+        val userService = UserService(users, mockk(), jwt, LocalCaches())
         val response = userService.refreshToken(token)
         assertEquals(token, response.refreshToken)
-        assertEquals("42", jwt.verifyAndParseAuthToken(response.token).subject)
+        assertEquals("42", jwt.verifyIdentity(response.token).subject)
         user.pwdUpdateTime = Instant.ofEpochMilli(millis + 1)
         val error = assertThrows<MaaResultException> { userService.refreshToken(token) }
         assertEquals(MaaStatusCode.INVALID_REFRESH_TOKEN, error.status)
+    }
+
+    @Test
+    fun `refresh rotates a five minute old token and signs the current authorities`() {
+        val issued = System.currentTimeMillis() - 300_000
+        val old = signed("""{"typ":"refresh","sub":"42","iat":$issued,"nbf":$issued,"exp":${issued + 600_000}}""")
+        val users = mockk<UserRepository>()
+        every { users.findById(42L) } returns UserEntity(userId = 42, status = 2)
+
+        val response = UserService(users, mockk(), service, LocalCaches()).refreshToken(old)
+        assertNotEquals(old, response.refreshToken)
+        assertEquals("42", service.verifyAndParseRefreshToken(response.refreshToken).subject)
+        assertEquals(listOf("0", "1", "2"), service.verifyIdentity(response.token).authorities.toList())
     }
 }

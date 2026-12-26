@@ -6,9 +6,6 @@ import jakarta.mail.Session
 import jakarta.mail.Transport
 import jakarta.mail.internet.InternetAddress
 import jakarta.mail.internet.MimeMessage
-import org.springframework.beans.factory.annotation.Qualifier
-import org.springframework.beans.factory.annotation.Value
-import org.springframework.stereotype.Service
 import plus.maa.backend.common.MaaResultException
 import plus.maa.backend.common.MaaStatusCode
 import plus.maa.backend.common.utils.FreeMarkerUtils
@@ -22,13 +19,10 @@ import java.util.concurrent.Executor
 import java.util.concurrent.atomic.AtomicInteger
 import kotlin.time.Duration.Companion.seconds
 
-@Service
 class EmailService(
     private val maaCopilotProperties: MaaCopilotProperties,
-    @param:Value($$"${debug.email.no-send:false}")
     private val flagNoSend: Boolean = false,
     private val redisCache: RedisCache,
-    @param:Qualifier("emailTaskExecutor")
     private val emailTaskExecutor: Executor,
 ) {
     private val log = KotlinLogging.logger { }
@@ -38,6 +32,9 @@ class EmailService(
         val props = Properties().apply {
             setProperty("mail.smtp.host", mail.host.ifBlank { "smtp.${InternetAddress(mail.from).address.substringAfter('@')}" })
             setProperty("mail.smtp.port", mail.port.toString())
+            setProperty("mail.smtp.connectiontimeout", "5000")
+            setProperty("mail.smtp.timeout", "10000")
+            setProperty("mail.smtp.writetimeout", "10000")
             setProperty("mail.smtp.auth", mail.pass.isNotBlank().toString())
             setProperty("mail.smtp.ssl.enable", mail.ssl.toString())
             setProperty("mail.smtp.starttls.enable", mail.starttls.toString())

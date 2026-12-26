@@ -1,0 +1,26 @@
+<configuration>
+    <property name="pattern" value="%d{yyyy-MM-dd HH:mm:ss.SSS} %-5level [%thread] %logger{36} : %msg%n"/>
+    <appender name="console" class="ch.qos.logback.core.ConsoleAppender">
+        <encoder><pattern>${pattern}</pattern></encoder>
+    </appender>
+    <root level="INFO"><appender-ref ref="console"/></root>
+
+    <condition class="ch.qos.logback.core.boolex.IsPropertyDefinedCondition">
+        <key>zoot.log.file</key>
+    </condition>
+    <if>
+        <then>
+            <appender name="file" class="ch.qos.logback.core.rolling.RollingFileAppender">
+                <file>${zoot.log.file}</file>
+                <rollingPolicy class="ch.qos.logback.core.rolling.SizeAndTimeBasedRollingPolicy">
+                    <fileNamePattern>${zoot.log.file}.%d{yyyy-MM-dd}.%i.gz</fileNamePattern>
+                    <maxFileSize>10MB</maxFileSize>
+                    <maxHistory>${LOGGING_MAX_HISTORY:-14}</maxHistory>
+                    <cleanHistoryOnStart>${LOGGING_CLEAN_HISTORY_ON_START:-true}</cleanHistoryOnStart>
+                </rollingPolicy>
+                <encoder><pattern>${pattern}</pattern></encoder>
+            </appender>
+            <root><appender-ref ref="file"/></root>
+        </then>
+    </if>
+</configuration>

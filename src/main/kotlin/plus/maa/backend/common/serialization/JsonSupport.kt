@@ -1,5 +1,6 @@
 package plus.maa.backend.common.serialization
 
+import kotlinx.serialization.ExperimentalSerializationApi
 import kotlinx.serialization.KSerializer
 import kotlinx.serialization.SerializationException
 import kotlinx.serialization.descriptors.PrimitiveKind
@@ -8,6 +9,7 @@ import kotlinx.serialization.descriptors.SerialDescriptor
 import kotlinx.serialization.encoding.Decoder
 import kotlinx.serialization.encoding.Encoder
 import kotlinx.serialization.json.Json
+import kotlinx.serialization.json.JsonNamingStrategy
 import kotlinx.serialization.modules.SerializersModule
 import java.time.Instant
 import java.time.LocalDateTime
@@ -28,6 +30,9 @@ val defaultJson = Json {
         contextual(Instant::class, InstantAsStringSerializer)
     }
 }
+
+@OptIn(ExperimentalSerializationApi::class)
+val httpJson = Json(defaultJson) { namingStrategy = JsonNamingStrategy.SnakeCase }
 
 object LocalDateTimeAsStringSerializer : KSerializer<LocalDateTime> {
     override val descriptor: SerialDescriptor =

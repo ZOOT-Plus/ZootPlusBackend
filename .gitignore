@@ -43,8 +43,12 @@ log
 temp/
 /test/
 
-application-dev.yml
-application-prod.yml
+application.yml
+application.yaml
+application-*.yml
+application-*.yaml
+*.conf
+!/src/main/resources/application.conf
 
 # build systems
 .gradle

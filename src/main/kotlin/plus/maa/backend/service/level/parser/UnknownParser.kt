@@ -1,12 +1,10 @@
 package plus.maa.backend.service.level.parser
 
-import org.springframework.stereotype.Component
 import plus.maa.backend.repository.entity.ArkLevel
 import plus.maa.backend.repository.entity.gamedata.ArkTilePos
 import plus.maa.backend.service.level.ArkLevelType
 import java.util.Locale
 
-@Component
 class UnknownParser : ArkLevelParser {
     override fun supportType(type: ArkLevelType): Boolean = ArkLevelType.UNKNOWN == type
 

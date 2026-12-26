@@ -1,21 +1,19 @@
 package plus.maa.backend.config.external
 
-import org.springframework.boot.context.properties.ConfigurationProperties
-import org.springframework.stereotype.Component
+import kotlinx.serialization.Serializable
 
-@Component
-@ConfigurationProperties("maa-copilot")
+@Serializable
 data class MaaCopilotProperties(
-    var jwt: Jwt = Jwt(),
-    var github: Github = Github(),
-    var info: Info = Info(),
-    var vcode: Vcode = Vcode(),
-    var cache: Cache = Cache(),
-    var taskCron: TaskCron = TaskCron(),
-    var backup: CopilotBackup = CopilotBackup(),
-    var mail: MailConfig = MailConfig(),
-    var mails: List<Mail> = emptyList(),
-    var sensitiveWord: SensitiveWord = SensitiveWord(),
-    var copilot: Copilot = Copilot(),
-    var webhook: Webhook = Webhook(),
+    val jwt: Jwt = Jwt(),
+    val github: Github = Github(),
+    val info: Info = Info(),
+    val vcode: Vcode = Vcode(),
+    val cache: Cache = Cache(),
+    val taskCron: TaskCron = TaskCron(),
+    val backup: CopilotBackup = CopilotBackup(),
+    val mail: MailConfig = MailConfig(),
+    val mails: List<Mail> = emptyList(),
+    val sensitiveWord: SensitiveWord = SensitiveWord(),
+    val copilot: Copilot = Copilot(),
+    val webhook: Webhook = Webhook(),
 )

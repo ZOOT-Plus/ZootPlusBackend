@@ -6,8 +6,11 @@ After=network.target
 Type=simple
 DynamicUser=yes
 WorkingDirectory=/opt/zoot
-ExecStart=/usr/bin/java -jar ZootPlusBackend.jar --spring.profiles.active=prod
+LoadCredential=application-prod.conf:/etc/zoot/application-prod.conf
+ExecStart=/opt/zoot/zoot-plus-backend/bin/zoot-plus-backend -config=%d/application-prod.conf
 RuntimeDirectory=zoot
+LogsDirectory=zoot
+Environment=LOGGING_FILE_NAME=/var/log/zoot/latest.log
 SuccessExitStatus=143
 
 [Install]

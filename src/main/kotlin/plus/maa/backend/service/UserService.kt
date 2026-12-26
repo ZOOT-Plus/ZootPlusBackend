@@ -1,7 +1,8 @@
 package plus.maa.backend.service
 
-import org.springframework.security.crypto.password.PasswordEncoder
-import org.springframework.stereotype.Service
+import at.favre.lib.crypto.bcrypt.BCrypt
+import at.favre.lib.crypto.bcrypt.LongPasswordStrategies
+import plus.maa.backend.cache.LocalCaches
 import plus.maa.backend.common.MaaResultException
 import plus.maa.backend.common.MaaStatusCode
 import plus.maa.backend.controller.request.user.LoginDTO
@@ -12,38 +13,39 @@ import plus.maa.backend.controller.request.user.UserInfoUpdateDTO
 import plus.maa.backend.controller.response.user.MaaLoginRsp
 import plus.maa.backend.controller.response.user.MaaUserInfo
 import plus.maa.backend.controller.response.user.RelationType
-import plus.maa.backend.repository.entity.MaaUser
+import plus.maa.backend.repository.UserRepository
 import plus.maa.backend.repository.entity.UserEntity
-import plus.maa.backend.repository.entity.toMaaUser
-import plus.maa.backend.repository.ktorm.UserRepository
 import plus.maa.backend.service.jwt.JwtExpiredException
 import plus.maa.backend.service.jwt.JwtInvalidException
 import plus.maa.backend.service.jwt.JwtService
+import plus.maa.backend.service.jwt.JwtToken
 import java.time.Instant
 import java.time.temporal.ChronoUnit
-import plus.maa.backend.cache.InternalComposeCache as Cache
+import java.util.concurrent.Semaphore
 
-@Service
+internal const val UNKNOWN_USER_NAME = "未知用户"
+
 class UserService(
     private val userRepository: UserRepository,
     private val emailService: EmailService,
-    private val passwordEncoder: PasswordEncoder,
-    private val userDetailService: UserDetailServiceImpl,
     private val jwtService: JwtService,
+    private val caches: LocalCaches,
 ) {
     fun login(loginDTO: LoginDTO): MaaLoginRsp {
         val user = userRepository.findByEmail(loginDTO.email)
-        if (user == null || !passwordEncoder.matches(loginDTO.password, user.password)) {
+        if (user == null || !Passwords.matches(loginDTO.password, user.password)) {
             throw MaaResultException(MaaStatusCode.INVALID_CREDENTIALS)
         }
         if (user.status == 0) {
             throw MaaResultException(MaaStatusCode.MAA_USER_NOT_ENABLED)
         }
+        return loginResponse(user)
+    }
 
-        val maaUser = user.toMaaUser()
-        val authorities = userDetailService.collectAuthoritiesFor(maaUser)
-        val authToken = jwtService.issueAuthToken(user.userId.toString(), null, authorities)
-        val refreshToken = jwtService.issueRefreshToken(user.userId.toString(), null)
+    private fun loginResponse(user: UserEntity, recentRefreshToken: JwtToken? = null): MaaLoginRsp {
+        val subject = user.userId.toString()
+        val authToken = jwtService.issueAuthToken(subject, null, (0..user.status).map(Int::toString))
+        val refreshToken = recentRefreshToken ?: jwtService.issueRefreshToken(subject, null)
 
         return MaaLoginRsp(
             authToken.value,
@@ -52,7 +54,7 @@ class UserService(
             refreshToken.value,
             refreshToken.expiresAt,
             refreshToken.notBefore,
-            MaaUserInfo(maaUser),
+            MaaUserInfo(user),
         )
     }
 
@@ -64,21 +66,18 @@ class UserService(
     fun modifyPassword(userId: Long, rawPassword: String, originPassword: String?) {
         val userEntity = userRepository.findById(userId) ?: return
         if (originPassword.isNullOrEmpty()) throw MaaResultException(MaaStatusCode.ORIGINAL_PASSWORD_REQUIRED)
-        if (!passwordEncoder.matches(originPassword, userEntity.password)) {
+        if (!Passwords.matches(originPassword, userEntity.password)) {
             throw MaaResultException(MaaStatusCode.ORIGINAL_PASSWORD_INCORRECT)
         }
         if (ChronoUnit.MINUTES.between(userEntity.pwdUpdateTime, Instant.now()) < 10L) {
             throw MaaResultException(MaaStatusCode.PASSWORD_CHANGE_COOLDOWN)
         }
         validateNewPassword(rawPassword)
-        savePassword(userEntity, rawPassword)
+        savePassword(userId, rawPassword)
     }
 
-    private fun savePassword(userEntity: UserEntity, rawPassword: String) {
-        userEntity.password = passwordEncoder.encode(rawPassword)!!
-        userEntity.pwdUpdateTime = Instant.now()
-        userRepository.save(userEntity)
-        Cache.invalidateMaaUserById(userEntity.userId.toString())
+    private fun savePassword(userId: Long, rawPassword: String) {
+        userRepository.updatePassword(userId, Passwords.encode(rawPassword), Instant.now())
     }
 
     private fun validateUserName(name: String) {
@@ -93,18 +92,16 @@ class UserService(
 
         emailService.verifyVCode(registerDTO.email, registerDTO.registrationToken)
 
-        val encoded = passwordEncoder.encode(registerDTO.password)!!
-
-        val maaUser = MaaUser(
+        val user = UserEntity(
             userName = userName,
             email = registerDTO.email,
-            password = encoded,
+            password = Passwords.encode(registerDTO.password),
             status = 1,
             pwdUpdateTime = Instant.now(),
         )
-        return MaaUserInfo(userRepository.register(maaUser)).also {
-            Cache.invalidateMaaUserById(it.id)
-        }
+        val registered = userRepository.register(user)
+        caches.userNames.invalidate(registered.userId)
+        return MaaUserInfo(registered)
     }
 
     fun updateUserInfo(userId: Long, updateDTO: UserInfoUpdateDTO) {
@@ -114,9 +111,8 @@ class UserService(
             return
         }
         validateUserName(newName)
-        userEntity.userName = newName
-        userRepository.save(userEntity)
-        Cache.invalidateMaaUserById(userId.toString())
+        userRepository.updateUserName(userId, newName)
+        caches.userNames.invalidate(userId)
     }
 
     fun refreshToken(token: String): MaaLoginRsp {
@@ -124,29 +120,12 @@ class UserService(
             val old = jwtService.verifyAndParseRefreshToken(token)
 
             val userId = old.subject.toLongOrNull() ?: throw MaaResultException(MaaStatusCode.INVALID_REFRESH_TOKEN)
-            val userEntity = userRepository.findById(userId) ?: throw MaaResultException(MaaStatusCode.INVALID_REFRESH_TOKEN)
-            val user = userEntity.toMaaUser()
+            val user = userRepository.findById(userId) ?: throw MaaResultException(MaaStatusCode.INVALID_REFRESH_TOKEN)
             if (old.issuedAt.isBefore(user.pwdUpdateTime)) {
                 throw MaaResultException(MaaStatusCode.INVALID_REFRESH_TOKEN, "invalid token")
             }
 
-            val refreshToken = if (ChronoUnit.MINUTES.between(old.issuedAt, Instant.now()) < 5) {
-                old
-            } else {
-                jwtService.issueRefreshToken(userId.toString(), null)
-            }
-            val authorities = userDetailService.collectAuthoritiesFor(user)
-            val authToken = jwtService.issueAuthToken(userId.toString(), null, authorities)
-
-            return MaaLoginRsp(
-                authToken.value,
-                authToken.expiresAt,
-                authToken.notBefore,
-                refreshToken.value,
-                refreshToken.expiresAt,
-                refreshToken.notBefore,
-                MaaUserInfo(user),
-            )
+            return loginResponse(user, old.takeIf { ChronoUnit.MINUTES.between(it.issuedAt, Instant.now()) < 5 })
         } catch (e: JwtInvalidException) {
             throw MaaResultException(MaaStatusCode.INVALID_REFRESH_TOKEN, cause = e)
         } catch (e: JwtExpiredException) {
@@ -159,7 +138,7 @@ class UserService(
         emailService.verifyVCode(passwordResetDTO.email, passwordResetDTO.activeCode)
         val userEntity = userRepository.findByEmail(passwordResetDTO.email)
             ?: throw MaaResultException(MaaStatusCode.MAA_USER_NOT_FOUND)
-        savePassword(userEntity, passwordResetDTO.password)
+        savePassword(userEntity.userId, passwordResetDTO.password)
     }
 
     fun checkUserExistByEmail(email: String) {
@@ -173,38 +152,23 @@ class UserService(
         emailService.sendVCode(regDTO.email)
     }
 
-    fun findByUserIdOrDefault(id: Long) = userRepository.findById(id) ?: UserEntity.UNKNOWN
+    fun userName(id: Long): String = caches.userNames.get(id) { userRepository.findById(it)?.userName ?: UNKNOWN_USER_NAME }
 
-    fun findByUserIdOrDefaultInCache(id: Long): UserEntity {
-        return Cache.getMaaUserCache(id.toString()) { findByUserIdOrDefault(id) }
+    fun userNames(ids: List<Long>): Map<Long, String> = caches.userNames.getAll(ids) { missing ->
+        userRepository.findAllById(missing).associate { it.userId to it.userName }
     }
 
-    fun findByUsersId(ids: Iterable<Long>): UserDict {
-        return userRepository.findAllById(ids).map { it.toMaaUser() }.let { UserDict(it) }
-    }
+    fun usersById(ids: Iterable<Long>): Map<Long, UserEntity> = userRepository.findAllById(ids).associateBy { it.userId }
 
-    class UserDict(users: List<MaaUser>) {
-        private val userMap = users.associateBy { it.userId!! }
-        operator fun get(id: Long): MaaUser? = userMap[id.toString()]
-        fun getOrDefault(id: Long) = get(id) ?: MaaUser.UNKNOWN
-    }
-
-    fun get(userId: Long): MaaUserInfo? = userRepository.findById(userId)?.run(::MaaUserInfo)
+    fun getProfile(userId: Long): MaaUserInfo = userRepository.findById(userId)?.let(::MaaUserInfo)
+        ?: throw MaaResultException(MaaStatusCode.USER_PROFILE_NOT_FOUND)
 
     fun search(userName: String, offset: Int, limit: Int): List<UserEntity> {
         return userRepository.searchByUserName(userName, offset, limit)
     }
 
-    fun getMe(userId: Long): MaaUserInfo {
-        val userEntity = userRepository.findById(userId)
-            ?: throw MaaResultException(MaaStatusCode.USER_PROFILE_NOT_FOUND)
-        return MaaUserInfo(userEntity)
-    }
-
     fun getWithRelation(targetId: Long, currentUserId: Long?): MaaUserInfo {
-        val userEntity = userRepository.findById(targetId)
-            ?: throw MaaResultException(MaaStatusCode.USER_PROFILE_NOT_FOUND)
-        val base = MaaUserInfo(userEntity)
+        val base = getProfile(targetId)
         if (currentUserId == null) return base
         val relation = resolveRelation(currentUserId, targetId)
         return base.copy(
@@ -215,10 +179,9 @@ class UserService(
 
     fun getBatchUserInfos(ids: List<Long>, currentUserId: Long?): List<MaaUserInfo> {
         if (ids.isEmpty()) return emptyList()
-        val users = userRepository.findAllById(ids)
-        val userMap = users.associateBy { it.userId }
+        val userMap = usersById(ids)
         if (currentUserId == null) {
-            return ids.mapNotNull { userMap[it] }.map { MaaUserInfo(it) }
+            return ids.mapNotNull { userMap[it]?.let(::MaaUserInfo) }
         }
         val iFollowIds = userRepository.getFollowedTargetIds(currentUserId, ids)
         val theyFollowMeIds = userRepository.getFollowerTargetIds(ids, currentUserId)
@@ -252,9 +215,38 @@ class UserService(
             else -> RelationType.NONE
         }
     }
+}
 
-    @Suppress("unused")
-    private fun isAllChinese(input: String): Boolean {
-        return input.all { it in '\u4e00'..'\u9fa5' }
+private object Passwords {
+    private val permits = Semaphore(2, true)
+    private val hasher = BCrypt.withDefaults()
+    private val format = Regex("""[$]2[aby]?[$](0[4-9]|[12]\d|3[01])[$][./0-9A-Za-z]{53}""")
+
+    // 旧版只在设置新密码时拒绝超长输入，校验已有密码仍按前 72 字节匹配。
+    private val truncate = LongPasswordStrategies.truncate(BCrypt.Version.VERSION_2A)
+    private val verifier = BCrypt.verifyer(null, truncate)
+    private val legacyVerifier = BCrypt.verifyer(BCrypt.Version.VERSION_2Y_NO_NULL_TERMINATOR, truncate)
+
+    fun encode(password: String): String = bounded { hasher.hashToString(10, password.toCharArray()) }
+
+    fun matches(password: String, hash: String): Boolean {
+        if (password.isEmpty() || !format.matches(hash)) return false
+        return bounded {
+            // Spring 也接受不追加 NUL 的 $2$；Favre 解析时要求带修订字母。
+            if (hash.startsWith("\$2\$")) {
+                legacyVerifier.verify(password.toCharArray(), hash.replaceFirst("\$2\$", "\$2y\$")).verified
+            } else {
+                verifier.verify(password.toCharArray(), hash).verified
+            }
+        }
+    }
+
+    private inline fun <T> bounded(action: () -> T): T {
+        permits.acquire()
+        try {
+            return action()
+        } finally {
+            permits.release()
+        }
     }
 }

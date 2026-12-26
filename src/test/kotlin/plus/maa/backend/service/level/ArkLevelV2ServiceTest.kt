@@ -7,9 +7,9 @@ import org.junit.jupiter.api.Assertions.assertNotEquals
 import org.junit.jupiter.api.Assertions.assertSame
 import org.junit.jupiter.api.Assertions.assertTrue
 import org.junit.jupiter.api.Test
+import plus.maa.backend.repository.ArkLevelRepository
 import plus.maa.backend.repository.TestDbSupport
 import plus.maa.backend.repository.entity.ArkLevelEntity
-import plus.maa.backend.repository.ktorm.ArkLevelRepository
 import java.time.LocalDateTime
 import java.util.concurrent.CompletableFuture
 import java.util.concurrent.CountDownLatch
@@ -59,6 +59,7 @@ class ArkLevelV2ServiceTest : TestDbSupport() {
     fun equivalentNullAndEmptyTextAndTimestampBackfillKeepTheSameVersion() {
         val row = repository.insertEntity(level.copy(catTwo = null, name = null, updatedAt = null))
         val snapshot = service.snapshot(lite = false)
+        assertEquals("094e1d6632eabb6aae6a50522dbce87c", snapshot.version)
         val dto = snapshot.toPayload(withSize = false).levels.single()
         assertEquals("", dto.catTwo)
         assertEquals("", dto.name)
@@ -98,7 +99,7 @@ class ArkLevelV2ServiceTest : TestDbSupport() {
     }
 
     @Test
-    fun syncEventEvictsStaleSnapshotAndRewarmsBothVariants() {
+    fun syncEvictsStaleSnapshotAndRewarmsBothVariants() {
         repository.insertEntity(level.copy(stageId = "act_1"))
         val staleFull = service.snapshot(lite = false)
 
@@ -106,7 +107,7 @@ class ArkLevelV2ServiceTest : TestDbSupport() {
         repository.insertEntity(level.copy(stageId = "act_2"))
         assertSame(staleFull, service.snapshot(lite = false))
 
-        service.onArkLevelsChanged(ArkLevelsSyncedEvent)
+        service.onArkLevelsChanged()
         repository.insertEntity(level.copy(stageId = "act_3"))
 
         val warmedFull = service.snapshot(lite = false)
@@ -132,7 +133,7 @@ class ArkLevelV2ServiceTest : TestDbSupport() {
         val old = CompletableFuture.supplyAsync { levels.snapshot(lite = false) }
         try {
             assertTrue(started.await(5, SECONDS))
-            levels.onArkLevelsChanged(ArkLevelsSyncedEvent)
+            levels.onArkLevelsChanged()
         } finally {
             release.countDown()
         }

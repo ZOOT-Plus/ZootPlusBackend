@@ -3,7 +3,6 @@ package plus.maa.backend.config
 import org.junit.jupiter.api.Test
 import java.net.InetAddress
 import java.net.ServerSocket
-import java.net.URI
 import java.util.concurrent.CompletableFuture
 import java.util.concurrent.TimeUnit
 import kotlin.test.assertEquals
@@ -12,34 +11,26 @@ import kotlin.test.assertNull
 class ValkeyConfigTest {
     @Test
     fun blankPasswordSkipsAuthentication() {
-        assertNull(authCommand { password = "" })
-        assertNull(authCommand { password = "   " })
+        assertNull(authCommand(password = ""))
+        assertNull(authCommand(password = "   "))
     }
 
     @Test
     fun blankUrlPasswordSkipsAuthenticationEvenWithConfiguredPassword() {
-        assertNull(
-            authCommand {
-                password = "unused"
-                url = URI("redis://:@$host:$port")
-            },
-        )
+        assertNull(authCommand(password = "unused", credentials = ":"))
     }
 
     @Test
     fun configuredCredentialsAreSentUnchanged() {
-        assertEquals(listOf("AUTH", " secret "), authCommand { password = " secret " })
-        assertEquals(listOf("AUTH", "alice", "secret"), authCommand { url = URI("redis://alice:secret@$host:$port") })
+        assertEquals(listOf("AUTH", " secret "), authCommand(password = " secret "))
+        assertEquals(listOf("AUTH", "alice", "secret"), authCommand(credentials = "alice:secret"))
     }
 
-    private fun authCommand(configure: ValkeyConfig.() -> Unit): List<String>? =
+    private fun authCommand(password: String? = null, credentials: String? = null): List<String>? =
         ServerSocket(0, 1, InetAddress.getByName("127.0.0.1")).use { server ->
             server.soTimeout = 5000
-            val config = ValkeyConfig().apply {
-                host = "127.0.0.1"
-                port = server.localPort
-                configure()
-            }
+            val url = credentials?.let { "redis://$it@127.0.0.1:${server.localPort}" }
+            val config = ValkeyConfig(host = "127.0.0.1", port = server.localPort, password = password, url = url)
             // 只模拟握手和 PING，记录客户端实际发出的 AUTH 命令。
             val auth = CompletableFuture.supplyAsync {
                 server.accept().use { socket ->

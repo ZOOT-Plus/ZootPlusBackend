@@ -3,25 +3,25 @@ package plus.maa.backend.service.level
 import io.mockk.every
 import io.mockk.mockk
 import io.mockk.verify
+import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.test.runTest
 import org.junit.jupiter.api.Assertions.assertEquals
 import org.junit.jupiter.api.Assertions.assertNull
 import org.junit.jupiter.api.Test
-import org.springframework.context.ApplicationEventPublisher
 import plus.maa.backend.common.utils.converter.ArkLevelEntityConverter
 import plus.maa.backend.config.external.MaaCopilotProperties
+import plus.maa.backend.repository.ArkLevelRepository
 import plus.maa.backend.repository.RedisCache
 import plus.maa.backend.repository.TestDbSupport
 import plus.maa.backend.repository.entity.ArkLevelEntity
 import plus.maa.backend.repository.entity.gamedata.ArkActivity
 import plus.maa.backend.repository.entity.gamedata.ArkStage
-import plus.maa.backend.repository.ktorm.ArkLevelRepository
 import kotlin.time.Duration.Companion.hours
 
 class ArkLevelNameRepairTest : TestDbSupport() {
     private val repository = ArkLevelRepository(jdbi)
     private val redisCache = mockk<RedisCache>(relaxed = true)
-    private val eventPublisher = mockk<ApplicationEventPublisher>(relaxed = true)
+    private val v2 = mockk<ArkLevelV2Service>(relaxed = true)
     private val service = serviceWith(repository)
     private val activity = ArkLevelEntity(
         levelId = "activities/act1dp/level_act1dp_01",
@@ -52,7 +52,7 @@ class ArkLevelNameRepairTest : TestDbSupport() {
         assertEquals("登临意", repository.findById(fallback.id)!!.catTwo)
         assertNull(repository.findById(mainline.id)!!.catTwo)
         assertEquals(LevelNameRepairStat(0, 0, 0, 0), service.repairMissingActivityNames(holder))
-        verify(exactly = 1) { eventPublisher.publishEvent(ArkLevelsSyncedEvent) }
+        verify(exactly = 1) { v2.onArkLevelsChanged() }
     }
 
     @Test
@@ -68,13 +68,13 @@ class ArkLevelNameRepairTest : TestDbSupport() {
     }
 
     @Test
-    fun concurrentRepairsCountAsSkippedAndDoNotPublishEvents() = runTest {
+    fun concurrentRepairsCountAsSkippedAndDoNotRefreshSnapshots() = runTest {
         val raced = mockk<ArkLevelRepository> {
             every { findAllBlankCatTwoByCatOne(any()) } returns listOf(activity.copy(id = 7))
             every { updateCatTwoByIds(listOf(7L to "登临意")) } returns 0
         }
         assertEquals(LevelNameRepairStat(1, 0, 1, 0), serviceWith(raced).repairMissingActivityNames(holder))
-        verify(exactly = 0) { eventPublisher.publishEvent(ArkLevelsSyncedEvent) }
+        verify(exactly = 0) { v2.onArkLevelsChanged() }
     }
 
     @Test
@@ -111,6 +111,7 @@ class ArkLevelNameRepairTest : TestDbSupport() {
         redisCache = redisCache,
         arkLevelRepo = repository,
         arkLevelEntityConverter = ArkLevelEntityConverter(),
-        eventPublisher = eventPublisher,
+        blockingIo = Dispatchers.IO,
+        onLevelsSynced = v2::onArkLevelsChanged,
     )
 }

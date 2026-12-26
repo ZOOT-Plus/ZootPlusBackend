@@ -5,32 +5,36 @@ import io.mockk.every
 import io.mockk.mockk
 import io.mockk.spyk
 import io.mockk.verify
+import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.SupervisorJob
+import kotlinx.coroutines.cancel
 import kotlinx.coroutines.test.runTest
+import org.junit.jupiter.api.AfterEach
 import org.junit.jupiter.api.Assertions.assertEquals
 import org.junit.jupiter.api.Assertions.assertFalse
 import org.junit.jupiter.api.Assertions.assertSame
 import org.junit.jupiter.api.Assertions.assertTrue
 import org.junit.jupiter.api.Test
-import org.springframework.context.ApplicationEventPublisher
 import plus.maa.backend.common.utils.converter.ArkLevelEntityConverter
 import plus.maa.backend.config.external.MaaCopilotProperties
+import plus.maa.backend.repository.ArkLevelRepository
+import plus.maa.backend.repository.CopilotRepository
+import plus.maa.backend.repository.RatingRepository
+import plus.maa.backend.repository.RecommendationSnapshotRepository
 import plus.maa.backend.repository.TestDbSupport
 import plus.maa.backend.repository.entity.ArkLevelEntity
 import plus.maa.backend.repository.entity.CopilotEntity
 import plus.maa.backend.repository.entity.gamedata.ArkCharacter
-import plus.maa.backend.repository.ktorm.ArkLevelRepository
-import plus.maa.backend.repository.ktorm.CopilotRepository
-import plus.maa.backend.repository.ktorm.RatingRepository
-import plus.maa.backend.repository.ktorm.RecommendationSnapshotRepository
 import plus.maa.backend.service.recommendation.OperatorRecommendationService
 import plus.maa.backend.service.recommendation.RecommendationQuery
-import java.util.concurrent.TimeUnit.SECONDS
 import kotlin.test.assertFailsWith
 
 class ArkLevelOpenStatusTest : TestDbSupport() {
     private val levels = ArkLevelRepository(jdbi)
     private val copilot = CopilotRepository(jdbi)
-    private val publisher = mockk<ApplicationEventPublisher>(relaxed = true)
+    private val v2 = mockk<ArkLevelV2Service>(relaxed = true)
+    private val scope = CoroutineScope(SupervisorJob() + Dispatchers.Default)
     private val recommendations = OperatorRecommendationService(
         copilot,
         RatingRepository(jdbi),
@@ -46,7 +50,12 @@ class ArkLevelOpenStatusTest : TestDbSupport() {
             )
         },
         RecommendationSnapshotRepository(jdbi),
+        scope,
+        Dispatchers.IO,
     )
+
+    @AfterEach
+    fun stop() = scope.cancel()
 
     private fun service(repository: ArkLevelRepository = levels) = ArkLevelService(
         properties = MaaCopilotProperties(),
@@ -54,14 +63,15 @@ class ArkLevelOpenStatusTest : TestDbSupport() {
         redisCache = mockk(),
         arkLevelRepo = repository,
         arkLevelEntityConverter = ArkLevelEntityConverter(),
-        eventPublisher = publisher,
+        blockingIo = Dispatchers.IO,
+        onLevelsSynced = v2::onArkLevelsChanged,
     )
 
-    private fun refreshRecommendations() {
+    private suspend fun refreshRecommendations() {
         jdbi.useHandle<Exception> {
             it.execute("UPDATE recommendation_snapshot SET generated_at = generated_at - INTERVAL '1 day'")
         }
-        recommendations.rebuild().get(5, SECONDS)
+        recommendations.rebuild().await()
     }
 
     @Test
@@ -93,7 +103,7 @@ class ArkLevelOpenStatusTest : TestDbSupport() {
             refreshRecommendations()
             assertTrue(recommendations.recommend(query).recommendations.isEmpty())
         }
-        verify(exactly = 0) { publisher.publishEvent(any()) }
+        verify(exactly = 0) { v2.onArkLevelsChanged() }
     }
 
     @Test
@@ -110,6 +120,6 @@ class ArkLevelOpenStatusTest : TestDbSupport() {
         }
         assertTrue(levels.findById(first.id)!!.isOpen!!)
         assertFalse(levels.findById(second.id)!!.isOpen!!)
-        verify(exactly = 0) { publisher.publishEvent(any()) }
+        verify(exactly = 0) { v2.onArkLevelsChanged() }
     }
 }

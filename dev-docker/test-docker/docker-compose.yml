@@ -8,6 +8,8 @@ services:
       - maa
   postgres:
     image: postgres:alpine
+    environment:
+      - POSTGRES_PASSWORD
     volumes:
       - pg_data:/var/lib/postgresql
     restart: always
@@ -18,9 +20,16 @@ services:
     container_name: maa-backend
     environment:
       - JAVA_TOOL_OPTIONS
-      - SPRING_DATA_REDIS_URL=redis://redis/1
     ports:
       - "8848:8848"
+    volumes:
+      - type: bind
+        # 测试配置使用数据库主机 postgres 和 valkey.url = "redis://redis/1"。
+        source: ./application-prod.conf
+        target: /app/application-prod.conf
+        read_only: true
+        bind:
+          create_host_path: false
     restart: always
     networks:
       - maa

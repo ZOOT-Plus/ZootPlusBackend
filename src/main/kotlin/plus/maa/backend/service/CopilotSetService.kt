@@ -1,12 +1,12 @@
 package plus.maa.backend.service
 
 import io.github.oshai.kotlinlogging.KotlinLogging
-import org.springframework.stereotype.Service
 import plus.maa.backend.common.Constants.COPILOT_SET_VIEW_KEY
 import plus.maa.backend.common.Constants.ME
 import plus.maa.backend.common.Constants.VISITED_FLAG
 import plus.maa.backend.common.MaaResultException
 import plus.maa.backend.common.MaaStatusCode
+import plus.maa.backend.common.PageRequest
 import plus.maa.backend.common.controller.PagedDTO
 import plus.maa.backend.common.utils.converter.toDetailRes
 import plus.maa.backend.common.utils.converter.toListRes
@@ -16,18 +16,19 @@ import plus.maa.backend.controller.request.copilotset.CopilotSetQuery
 import plus.maa.backend.controller.request.copilotset.CopilotSetUpdateReq
 import plus.maa.backend.controller.response.copilotset.CopilotSetListRes
 import plus.maa.backend.controller.response.copilotset.CopilotSetRes
+import plus.maa.backend.repository.CopilotSetRepository
 import plus.maa.backend.repository.RedisCache
 import plus.maa.backend.repository.entity.CopilotSetEntity
 import plus.maa.backend.repository.entity.setCopilotIdsWithCheck
-import plus.maa.backend.repository.ktorm.CopilotSetRepository
 import java.time.LocalDateTime
+import java.util.concurrent.Executor
 import kotlin.time.Duration.Companion.hours
 
-@Service
 class CopilotSetService(
     private val copilotSetRepository: CopilotSetRepository,
     private val redisCache: RedisCache,
     private val userService: UserService,
+    private val background: Executor,
 ) {
     private val log = KotlinLogging.logger { }
 
@@ -52,54 +53,42 @@ class CopilotSetService(
         return entity.id
     }
 
-    private fun ownedSet(id: Long, userId: Long, action: String = "修改"): CopilotSetEntity {
-        val set = requireSet(id)
-        if (set.creatorId != userId) throw MaaResultException(MaaStatusCode.COPILOT_SET_DENIED, "您不是该作业集的创建者，无权${action}该作业集")
-        return set
+    private fun updateOwnedSet(id: Long, userId: Long, action: String = "修改", change: (CopilotSetEntity) -> Unit) {
+        copilotSetRepository.updateLocked(id) { set ->
+            if (set.creatorId != userId) {
+                throw MaaResultException(MaaStatusCode.COPILOT_SET_DENIED, "您不是该作业集的创建者，无权${action}该作业集")
+            }
+            change(set)
+        }
     }
 
     fun addCopilotIds(req: CopilotSetModCopilotsReq, userId: Long) {
-        val copilotSet = ownedSet(req.id, userId)
-        copilotSet.setCopilotIdsWithCheck(copilotSet.copilotIds + req.copilotIds)
-        copilotSetRepository.updateEntity(copilotSet)
+        updateOwnedSet(req.id, userId) { it.setCopilotIdsWithCheck(it.copilotIds + req.copilotIds) }
     }
 
     fun removeCopilotIds(req: CopilotSetModCopilotsReq, userId: Long) {
-        val copilotSet = ownedSet(req.id, userId)
-        copilotSet.setCopilotIdsWithCheck(copilotSet.copilotIds - req.copilotIds.toSet())
-        copilotSetRepository.updateEntity(copilotSet)
+        updateOwnedSet(req.id, userId) { it.setCopilotIdsWithCheck(it.copilotIds - req.copilotIds.toSet()) }
     }
 
     fun update(req: CopilotSetUpdateReq, userId: Long) {
-        val copilotSet = ownedSet(req.id, userId)
-        if (!req.name.isNullOrBlank()) {
-            copilotSet.name = req.name
+        updateOwnedSet(req.id, userId) { set ->
+            if (!req.name.isNullOrBlank()) set.name = req.name
+            if (req.description != null) set.description = req.description
+            if (req.status != null) set.status = req.status
+            if (req.copilotIds != null) set.setCopilotIdsWithCheck(req.copilotIds)
+            set.updateTime = LocalDateTime.now()
         }
-        if (req.description != null) {
-            copilotSet.description = req.description
-        }
-        if (req.status != null) {
-            copilotSet.status = req.status
-        }
-        if (req.copilotIds != null) {
-            copilotSet.setCopilotIdsWithCheck(req.copilotIds)
-        }
-        copilotSet.updateTime = LocalDateTime.now()
-        copilotSetRepository.updateEntity(copilotSet)
     }
 
     /** 软删除后不再出现在列表中，仍可按 ID 查看详情。 */
     fun delete(id: Long, userId: Long) {
         log.info { "delete copilot set for id: $id, userId: $userId" }
-        val copilotSet = ownedSet(id, userId, "删除")
-        copilotSet.delete = true
-        copilotSetRepository.updateEntity(copilotSet)
+        updateOwnedSet(id, userId, "删除") { it.delete = true }
     }
 
     fun query(req: CopilotSetQuery, userId: Long?): PagedDTO<CopilotSetListRes> {
-        val page = req.page - 1
-        val limit = req.limit
-        val offset = page * limit
+        if (req.page <= 0) throw MaaResultException(MaaStatusCode.INVALID_PAGE_SIZE, "页码必须大于零")
+        if (req.limit <= 0) throw MaaResultException(MaaStatusCode.INVALID_PAGE_SIZE)
 
         val targetCreatorId: Long? = if (!req.creatorId.isNullOrBlank()) {
             if (req.creatorId == ME && userId != null) {
@@ -115,25 +104,19 @@ class CopilotSetService(
 
         val requiredIds = req.copilotIds?.takeIf { it.isNotEmpty() }?.toSet()
 
-        val (copilotSets, totalCount) = copilotSetRepository.querySets(
+        val page = copilotSetRepository.querySets(
             userId = userId,
             onlyFollowing = req.onlyFollowing && userId != null,
             creatorId = targetCreatorId,
             keyword = keyword,
             copilotIds = requiredIds,
-            offset = offset,
-            limit = limit,
+            request = PageRequest(req.page - 1, req.limit),
         )
 
-        val hasNext = (offset + limit) < totalCount
-        val totalPages = ((totalCount + limit - 1) / limit).toInt()
+        val names = userService.userNames(page.items.map { it.creatorId })
+        val results = page.items.map { it.toListRes(names[it.creatorId] ?: UNKNOWN_USER_NAME) }
 
-        val results = copilotSets.map { cs ->
-            val user = userService.findByUserIdOrDefaultInCache(cs.creatorId)
-            cs.toListRes(user.userName)
-        }
-
-        return PagedDTO(hasNext, totalPages, totalCount, results)
+        return PagedDTO(page.hasNext, page.totalPages, page.total, results)
     }
 
     private fun requireSet(id: Long): CopilotSetEntity =
@@ -149,11 +132,10 @@ class CopilotSetService(
         )
 
         if (visitResult) {
-            Thread.startVirtualThread {
+            background.execute {
                 copilotSetRepository.incrViews(id)
             }
         }
-        val userName = userService.findByUserIdOrDefaultInCache(copilotSet.creatorId).userName
-        return copilotSet.toDetailRes(userName)
+        return copilotSet.toDetailRes(userService.userName(copilotSet.creatorId))
     }
 }

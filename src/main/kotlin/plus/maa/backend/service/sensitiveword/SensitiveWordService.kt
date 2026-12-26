@@ -2,20 +2,24 @@ package plus.maa.backend.service.sensitiveword
 
 import kotlinx.serialization.encodeToString
 import kotlinx.serialization.json.Json
-import org.springframework.core.io.ResourceLoader
-import org.springframework.stereotype.Service
 import plus.maa.backend.common.MaaResultException
 import plus.maa.backend.common.MaaStatusCode
 import plus.maa.backend.config.external.MaaCopilotProperties
+import java.net.URI
+import java.nio.file.Files
+import java.nio.file.Path
 
-@Service
 class SensitiveWordService(
-    resources: ResourceLoader,
     maaCopilotProperties: MaaCopilotProperties,
     val json: Json,
 ) {
     private val matcher = with(maaCopilotProperties.sensitiveWord) {
-        fun read(path: String) = resources.getResource(path).inputStream.bufferedReader().use { it.readLines() }
+        fun read(path: String): List<String> {
+            if (path.startsWith("file:")) return Files.readAllLines(Path.of(URI(path).schemeSpecificPart))
+            val name = path.removePrefix("classpath:").removePrefix("/")
+            val stream = checkNotNull(SensitiveWordService::class.java.classLoader.getResourceAsStream(name)) { "找不到词表: $name" }
+            return stream.bufferedReader().use { it.readLines() }
+        }
 
         SensitiveWordMatcher(read(path), read(whitelistPath))
     }

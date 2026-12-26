@@ -5,36 +5,53 @@ import io.mockk.coVerify
 import io.mockk.every
 import io.mockk.mockk
 import io.mockk.verify
+import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.CompletableDeferred
+import kotlinx.coroutines.CoroutineDispatcher
+import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.SupervisorJob
+import kotlinx.coroutines.async
+import kotlinx.coroutines.awaitCancellation
+import kotlinx.coroutines.cancel
+import kotlinx.coroutines.cancelAndJoin
+import kotlinx.coroutines.test.StandardTestDispatcher
+import kotlinx.coroutines.test.runTest
+import kotlinx.coroutines.withTimeout
+import org.junit.jupiter.api.AfterEach
 import org.junit.jupiter.api.Assertions.assertEquals
+import org.junit.jupiter.api.Assertions.assertFalse
 import org.junit.jupiter.api.Assertions.assertSame
-import org.junit.jupiter.api.Assertions.assertThrows
 import org.junit.jupiter.api.Assertions.assertTrue
 import org.junit.jupiter.api.Test
 import plus.maa.backend.common.MaaResultException
 import plus.maa.backend.common.MaaStatusCode
+import plus.maa.backend.repository.ArkLevelRepository
+import plus.maa.backend.repository.CopilotRepository
+import plus.maa.backend.repository.RatingRepository
+import plus.maa.backend.repository.RecommendationSnapshotRepository
 import plus.maa.backend.repository.entity.ArkLevelEntity
 import plus.maa.backend.repository.entity.CopilotEntity
 import plus.maa.backend.repository.entity.gamedata.ArkCharacter
-import plus.maa.backend.repository.ktorm.ArkLevelRepository
-import plus.maa.backend.repository.ktorm.CopilotRepository
-import plus.maa.backend.repository.ktorm.RatingRepository
-import plus.maa.backend.repository.ktorm.RecommendationSnapshotRepository
 import plus.maa.backend.service.level.ArkGameDataHolder
 import plus.maa.backend.service.level.ArkLevelService
 import java.time.LocalDateTime
 import java.time.ZoneId
 import java.util.concurrent.CountDownLatch
-import java.util.concurrent.Executors
+import java.util.concurrent.Semaphore
 import java.util.concurrent.TimeUnit.MILLISECONDS
 import java.util.concurrent.TimeUnit.SECONDS
-import java.util.concurrent.TimeoutException
 import java.util.concurrent.atomic.AtomicReference
+import kotlin.test.assertFailsWith
 
 class OperatorRecommendationServiceTest {
     private val copilot = mockk<CopilotRepository>()
     private val ratings = mockk<RatingRepository>()
     private val levels = mockk<ArkLevelRepository>()
-    private val levelService = mockk<ArkLevelService>()
+    private val scope = CoroutineScope(SupervisorJob() + Dispatchers.Default)
+    private val levelService = mockk<ArkLevelService> {
+        coEvery { gameData() } returns mockk()
+    }
     private val snapshots = mockk<RecommendationSnapshotRepository>()
     private val operator = RecommendationOperator("char_103_angel", "能天使", "Sniper", 6)
     private val time = LocalDateTime.now(ZoneId.of("Asia/Shanghai")).withNano(0)
@@ -50,7 +67,11 @@ class OperatorRecommendationServiceTest {
     private val evidence = RecommendationEngine(listOf(operator)).prepare(listOf(RecommendationInput(row)), catalog)
     private val query = RecommendationQuery(stageId = "s1")
 
-    private fun service(): OperatorRecommendationService = OperatorRecommendationService(copilot, ratings, levels, levelService, snapshots)
+    @AfterEach
+    fun stop() = scope.cancel()
+
+    private fun service(blockingIo: CoroutineDispatcher = Dispatchers.IO) =
+        OperatorRecommendationService(copilot, ratings, levels, levelService, snapshots, scope, blockingIo)
 
     private fun persisted(at: LocalDateTime = time) {
         every { snapshots.generatedAt() } returns at
@@ -60,7 +81,7 @@ class OperatorRecommendationServiceTest {
     }
 
     @Test
-    fun `restarts reuse persisted evidence without reading or parsing original operations`() {
+    fun `restarts reuse persisted evidence without reading or parsing original operations`() = runTest {
         persisted()
         val first = service().recommend(query)
         assertEquals(1, first.recommendations.size)
@@ -71,7 +92,7 @@ class OperatorRecommendationServiceTest {
     }
 
     @Test
-    fun `equivalent filters reuse a hot result without rereading evidence or its version`() {
+    fun `equivalent filters reuse a hot result without rereading evidence or its version`() = runTest {
         persisted()
         val service = service()
         val first = service.recommend(query)
@@ -85,7 +106,7 @@ class OperatorRecommendationServiceTest {
     }
 
     @Test
-    fun `shared stage ids preserve alias scope and the callers parent filters`() {
+    fun `shared stage ids preserve alias scope and the callers parent filters`() = runTest {
         persisted()
         val mixed = evidence.copy(
             stages = evidence.stages + evidence.stages.single().copy(
@@ -107,7 +128,7 @@ class OperatorRecommendationServiceTest {
     }
 
     @Test
-    fun `invalid presets and incompatible filters cannot trigger a full evidence load`() {
+    fun `invalid presets and incompatible filters cannot trigger a full evidence load`() = runTest {
         persisted()
         val service = service()
         listOf(
@@ -119,14 +140,14 @@ class OperatorRecommendationServiceTest {
             query.copy(activity = "unknown"),
             query.copy(stageId = "unknown"),
         ).forEach { invalid ->
-            val error = assertThrows(MaaResultException::class.java) { service.recommend(invalid) }
+            val error = assertFailsWith<MaaResultException> { service.recommend(invalid) }
             assertEquals(MaaStatusCode.INVALID_RECOMMENDATION_FILTER, error.status)
         }
         verify(exactly = 0) { snapshots.load(any()) }
     }
 
     @Test
-    fun `permanent queries ignore irrelevant windows and closed status in cache keys`() {
+    fun `permanent queries ignore irrelevant windows and closed status in cache keys`() = runTest {
         persisted()
         val service = service()
         val first = service.recommend(query.copy(scope = RecommendationScope.PERMANENT))
@@ -135,39 +156,37 @@ class OperatorRecommendationServiceTest {
     }
 
     @Test
-    fun `uncached queries have bounded concurrency and identical queries share one load`() {
+    fun `uncached queries have bounded concurrency and identical queries share one load`() = runTest {
         persisted()
         val service = service()
         val cached = service.recommend(query)
-        val entered = CountDownLatch(2)
+        val entered = Semaphore(0)
         val release = CountDownLatch(1)
         every { snapshots.load(time) } answers {
-            entered.countDown()
+            entered.release()
             check(release.await(10, SECONDS))
             evidence
         }
-        Executors.newFixedThreadPool(4).use { executor ->
-            val first = executor.submit<RecommendationResult> { service.recommend(query.copy(coverage = 0.6)) }
-            val second = executor.submit<RecommendationResult> { service.recommend(query.copy(coverage = 0.9)) }
-            try {
-                assertTrue(entered.await(5, SECONDS))
-                val identical = executor.submit<RecommendationResult> { service.recommend(query.copy(coverage = 0.6)) }
-                val third = executor.submit<RecommendationResult> { service.recommend(query.copy(minOperationCount = 1)) }
-                assertThrows(TimeoutException::class.java) { third.get(100, MILLISECONDS) }
-                assertSame(cached, service.recommend(query))
-                release.countDown()
-                assertSame(first.get(5, SECONDS), identical.get(5, SECONDS))
-                assertEquals(1, second.get(5, SECONDS).recommendations.size)
-                assertEquals(1, third.get(5, SECONDS).recommendations.size)
-            } finally {
-                release.countDown()
-            }
+        val first = async(Dispatchers.IO) { service.recommend(query.copy(coverage = 0.6)) }
+        val second = async(Dispatchers.IO) { service.recommend(query.copy(coverage = 0.9)) }
+        try {
+            assertTrue(entered.tryAcquire(2, 5, SECONDS))
+            val identical = async(Dispatchers.IO) { service.recommend(query.copy(coverage = 0.6)) }
+            val third = async(Dispatchers.IO) { service.recommend(query.copy(minOperationCount = 1)) }
+            assertFalse(entered.tryAcquire(100, MILLISECONDS))
+            assertSame(cached, service.recommend(query))
+            release.countDown()
+            assertSame(first.await(), identical.await())
+            assertEquals(1, second.await().recommendations.size)
+            assertEquals(1, third.await().recommendations.size)
+        } finally {
+            release.countDown()
         }
         verify(exactly = 4) { snapshots.load(time) }
     }
 
     @Test
-    fun `first build publishes compact evidence from public operations`() {
+    fun `first build publishes compact evidence from public operations`() = runTest {
         every { snapshots.loadStages(any()) } returns evidence.stages
         every { copilot.findPublicRecommendationPage(0, 1000) } returns listOf(row)
         every { copilot.findPublicRecommendationPage(1, 1000) } returns emptyList()
@@ -196,7 +215,39 @@ class OperatorRecommendationServiceTest {
     }
 
     @Test
-    fun `daily rebuild is coalesced while old cached and uncached queries remain readable`() {
+    fun `cancelling one cold request does not cancel the rebuild for another waiter`() = runTest {
+        persisted()
+        every { snapshots.generatedAt() } returns null andThen time
+        val data = CompletableDeferred<ArkGameDataHolder>()
+        coEvery { levelService.gameData() } coAnswers { withTimeout(5_000) { data.await() } }
+        val service = service(StandardTestDispatcher(testScheduler))
+        val first = async { service.recommend(query) }
+        val second = async { service.recommend(query) }
+        testScheduler.runCurrent()
+        verify(exactly = 1) { snapshots.generatedAt() }
+
+        first.cancelAndJoin()
+        data.complete(mockk())
+        assertEquals(1, second.await().recommendations.size)
+        verify(exactly = 1) { snapshots.rebuildIfNeeded(any(), any()) }
+    }
+
+    @Test
+    fun `stopping the application cancels a rebuild before it takes the database lock`() = runTest {
+        val entered = CountDownLatch(1)
+        coEvery { levelService.gameData() } coAnswers {
+            entered.countDown()
+            awaitCancellation()
+        }
+        val pending = service().rebuild()
+        assertTrue(entered.await(5, SECONDS))
+        scope.cancel()
+        assertFailsWith<CancellationException> { pending.await() }
+        verify(exactly = 0) { snapshots.rebuildIfNeeded(any(), any()) }
+    }
+
+    @Test
+    fun `daily rebuild is coalesced while old cached and uncached queries remain readable`() = runTest {
         persisted()
         val service = service()
         val cached = service.recommend(query)
@@ -218,14 +269,14 @@ class OperatorRecommendationServiceTest {
             assertEquals(1, service.recommend(query.copy(coverage = 0.9)).recommendations.size)
         } finally {
             release.countDown()
-            pending.get(5, SECONDS)
+            pending.await()
         }
         assertTrue(service.recommend(query).recommendations.isEmpty())
         verify(exactly = 1) { snapshots.rebuildIfNeeded(any(), any()) }
     }
 
     @Test
-    fun `old data is served during a failed rebuild and retry is limited by the version cache`() {
+    fun `old data is served during a failed rebuild and retry is limited by the version cache`() = runTest {
         persisted(time.minusDays(3))
         every { snapshots.rebuildIfNeeded(any(), any()) } throws IllegalStateException("build failed")
         val service = service()
@@ -238,18 +289,18 @@ class OperatorRecommendationServiceTest {
     }
 
     @Test
-    fun `cold build failures are reported and a later rebuild restores service`() {
+    fun `cold build failures are reported and a later rebuild restores service`() = runTest {
         every { snapshots.generatedAt() } returns null
         every { snapshots.rebuildIfNeeded(any(), any()) } throws IllegalStateException("database unavailable")
         val service = service()
-        assertThrows(java.util.concurrent.CompletionException::class.java) { service.recommend(query) }
+        assertFailsWith<IllegalStateException> { service.recommend(query) }
         persisted()
-        service.rebuild().get(5, SECONDS)
+        service.rebuild().await()
         assertEquals(1, service.recommend(query).recommendations.size)
     }
 
     @Test
-    fun `replacement before catalog lookup retries without loading mismatched evidence`() {
+    fun `replacement before catalog lookup retries without loading mismatched evidence`() = runTest {
         persisted()
         val freshTime = time.plusSeconds(1)
         every { snapshots.loadStages(time) } answers {
@@ -263,7 +314,7 @@ class OperatorRecommendationServiceTest {
     }
 
     @Test
-    fun `replacement between version lookup and evidence read reloads the current version`() {
+    fun `replacement between version lookup and evidence read reloads the current version`() = runTest {
         persisted()
         val freshTime = time.plusSeconds(1)
         every { snapshots.load(time) } answers {
@@ -278,7 +329,7 @@ class OperatorRecommendationServiceTest {
     }
 
     @Test
-    fun `in flight old calculations cannot populate the new generation cache`() {
+    fun `in flight old calculations cannot populate the new generation cache`() = runTest {
         persisted()
         val service = service()
         val cached = service.recommend(query)
@@ -295,18 +346,16 @@ class OperatorRecommendationServiceTest {
             every { snapshots.generatedAt() } returns freshTime
             true
         }
-        Executors.newSingleThreadExecutor().use { executor ->
-            val pending = executor.submit<RecommendationResult> { service.recommend(query.copy(coverage = 0.9)) }
-            try {
-                assertTrue(entered.await(5, SECONDS))
-                assertSame(cached, service.recommend(query))
-                service.rebuild().get(5, SECONDS)
-            } finally {
-                release.countDown()
-            }
-            assertEquals(1, pending.get(5, SECONDS).recommendations.size)
-            assertTrue(service.recommend(query).recommendations.isEmpty())
-            assertTrue(service.recommend(query.copy(coverage = 0.9)).recommendations.isEmpty())
+        val pending = async(Dispatchers.IO) { service.recommend(query.copy(coverage = 0.9)) }
+        try {
+            assertTrue(entered.await(5, SECONDS))
+            assertSame(cached, service.recommend(query))
+            service.rebuild().await()
+        } finally {
+            release.countDown()
         }
+        assertEquals(1, pending.await().recommendations.size)
+        assertTrue(service.recommend(query).recommendations.isEmpty())
+        assertTrue(service.recommend(query.copy(coverage = 0.9)).recommendations.isEmpty())
     }
 }

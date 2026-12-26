@@ -1,8 +1,10 @@
 package plus.maa.backend.config.external
 
+import kotlinx.serialization.Serializable
+
+@Serializable
 data class Info(
-    var title: String = "MAA Copilot Center API",
-    var description: String = "MAA Copilot Backend Center",
-    var domain: String = "https://prts.maa.plus",
-    var frontendDomain: String = "https://prts.plus",
+    val title: String = "ZOOT Plus Backend API",
+    val description: String = "ZOOT Plus Backend API",
+    val frontendDomain: String = "https://prts.plus",
 )

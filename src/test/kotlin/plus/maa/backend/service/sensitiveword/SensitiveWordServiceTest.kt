@@ -1,7 +1,6 @@
 package plus.maa.backend.service.sensitiveword
 
 import org.junit.jupiter.api.Test
-import org.springframework.core.io.DefaultResourceLoader
 import plus.maa.backend.common.MaaResultException
 import plus.maa.backend.common.MaaStatusCode
 import plus.maa.backend.common.serialization.defaultJson
@@ -11,7 +10,7 @@ import kotlin.test.assertEquals
 import kotlin.test.assertFailsWith
 
 class SensitiveWordServiceTest {
-    private val service = SensitiveWordService(DefaultResourceLoader(), MaaCopilotProperties(), defaultJson)
+    private val service = SensitiveWordService(MaaCopilotProperties(), defaultJson)
 
     private inline fun <reified T> assertBlocked(value: T, matches: String) {
         val error = assertFailsWith<MaaResultException> { service.validate(value) }

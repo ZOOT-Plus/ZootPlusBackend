@@ -24,13 +24,12 @@ import kotlin.time.Duration.Companion.seconds
 
 class EmailServiceTest {
     private val email = "reader@example.org"
-    private val properties = MaaCopilotProperties().apply {
-        vcode.expire = 600
+    private val properties = MaaCopilotProperties(
         mails = listOf(
             Mail("smtp.example.org", 587, "one@example.org", "one", "first", starttls = true),
             Mail("", 465, "two@example.net", "", "second", starttls = false, ssl = true),
-        )
-    }
+        ),
+    )
     private val cache = mockk<RedisCache> {
         every { setCacheString("HasBeenSentVCode:$email", "60", 60.seconds, true) } returns true
     }
