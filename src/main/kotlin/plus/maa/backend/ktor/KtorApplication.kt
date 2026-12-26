@@ -141,7 +141,7 @@ fun Application.configureBackend() {
         ),
         config.compression,
     )
-    routes.apiDocs(properties, system.version)
+    if (config.apiDocsEnabled) routes.apiDocs(properties, system.version)
     val timers = background.prepareBackgroundTasks(
         properties.taskCron,
         blockingIo,

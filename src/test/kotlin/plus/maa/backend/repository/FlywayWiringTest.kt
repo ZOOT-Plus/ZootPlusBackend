@@ -21,6 +21,7 @@ import plus.maa.backend.repository.CopilotRepository
 import plus.maa.backend.repository.entity.CopilotEntity
 import java.nio.file.Files
 import java.nio.file.Path
+import kotlin.io.path.appendText
 import kotlin.io.path.writeText
 import kotlin.test.assertNotNull
 
@@ -40,9 +41,8 @@ class FlywayWiringTest {
                 zoot.jwt.secret = test-key
                 """.trimIndent(),
             )
-            val settings = ConfigLoader.load(file.toString())
             testApplication {
-                environment { config = settings }
+                environment { config = ConfigLoader.load(file.toString()) }
                 application { configureBackend() }
                 val spec = Json.parseToJsonElement(client.get("/v3/api-docs").bodyAsText()).jsonObject
                 val paths = spec.getValue("paths").jsonObject
@@ -74,9 +74,13 @@ class FlywayWiringTest {
             }
             val repo = CopilotRepository(JdbiConfig(postgres.postgresDatabase).jdbi())
             repo.save(CopilotEntity(content = """{"text":"${"x".repeat(3000)}"}"""))
+            file.appendText("\napiDocs.enabled = false")
             testApplication {
-                environment { config = settings }
+                environment { config = ConfigLoader.load(file.toString()) }
                 application { configureBackend() }
+                for (path in listOf("/scalar", "/scalar/scalar.js", "/v3/api-docs")) {
+                    assertEquals(404, client.get(path).status.value, path)
+                }
                 val plain = client.get("/copilot/query")
                 assertTrue(plain.bodyAsText().contains("x".repeat(3000)))
                 val tag = assertNotNull(plain.headers[HttpHeaders.ETag])

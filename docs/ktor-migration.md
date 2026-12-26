@@ -1,8 +1,88 @@
 # Spring Boot → Ktor 迁移与兼容性验收
 
-运行入口是 [KtorApplication.kt](../src/main/kotlin/plus/maa/backend/ktor/KtorApplication.kt)（JDK 25、CIO）。Ktor 在包内默认配置上叠加本地文件或 `-config=` 指定的外置 HOCON 文件，Spring 基线仍用 YAML。构建、启动与配置迁移见 [README](../README.md#部署)。
+运行入口是 [KtorApplication.kt](../src/main/kotlin/plus/maa/backend/ktor/KtorApplication.kt)（JDK 25、CIO）。构建与启动见 [README](../README.md#部署)，从 Spring 升级先看[生产配置迁移](#生产配置迁移)。
 
 以 `a0bb25a`（2.1.1，Spring Boot 4.2.0）为迁移前基线。`research/ktor` 只实现了部分匿名列表查询，不用于验收。文档与旧行为冲突时先在隔离环境复现，把需要单独决策的差异记入[待确认事项](pending-decisions.md)，不要顺带改变协议。
+
+## 生产配置迁移
+
+### 找到线上生效值
+
+保留旧镜像或 JAR、启动配置和 `application-prod.yml`，另建 `application-prod.conf`。先核对实际启用的 Spring profile、外置文件、环境变量和启动参数的覆盖值。旧 YAML 中的 `${变量:默认值}` 要取线上实际值，不要原样复制。Ktor 不读取 Spring YAML，也不会自动把 `SPRING_*` 等环境变量映射到新配置。
+
+用旧版 Compose 部署时，可在服务器上查看挂载路径（容器名按实际替换）：
+
+```sh
+docker inspect --format '{{range .Mounts}}{{println .Source "->" .Destination}}{{end}}' ZootPlusBackend
+```
+
+### 新建 application-prod.conf
+
+新文件只覆盖[包内默认值](../src/main/resources/application.conf)。下面假设数据库和 Redis 的服务名是 `db`、`redis`。**按原值替换地址、库名、账号和所有占位符**，保留 JDBC 参数。密码和密钥用双引号包住，内容中的 `"` 和 `\` 分别写成 `\"` 和 `\\`。文件只给部署账户读取，不提交到仓库。
+
+```hocon
+database {
+    jdbcUrl = "jdbc:postgresql://db:5432/zoot"
+    username = "<原数据库用户>"
+    password = "<原数据库密码>"
+}
+valkey {
+    host = "redis"
+    port = 6379
+    database = 0
+    # password = "<原 Redis 密码>"
+}
+zoot.jwt.secret = "<原 JWT 密钥>"
+apiDocs.enabled = false
+
+# 使用邮件验证码或评论通知时，按原 SMTP 配置填写所有发件账户。
+zoot.mails = [{
+    host = "smtp.example.com", port = 465, ssl = true, starttls = false
+    from = "user@example.com", user = "<原 SMTP 用户>", pass = "<原 SMTP 授权码>"
+}]
+```
+
+`database.jdbcUrl`、`database.password` 和 `zoot.jwt.secret` 必填。数据库用户默认是 `postgres`。**JWT 密钥逐字符保留**，否则已登录用户的令牌会失效。未配置 SMTP 时删掉整个 `zoot.mails` 段；服务仍能启动，但无法发验证码。
+
+### 逐项对照旧配置
+
+| Spring 配置 | Ktor 配置 | 注意事项 |
+| --- | --- | --- |
+| `spring.datasource.url`、`username`、`password` | `database.jdbcUrl`、`database.username`、`database.password` | PostgreSQL 驱动自动识别 |
+| `spring.datasource.hikari.*` | 直接放在 `database` 下，如 `maximumPoolSize`、`connectionTimeout` | 用 HikariCP 属性名，超时单位为毫秒 |
+| `spring.data.redis.*` | 在 `valkey` 下填写 `host`、`port`、`username`、`password`、`database`，或单独用 `valkey.url` | URL 优先，需含原凭据和库号；容器内的 `127.0.0.1` 指后端容器自身 |
+| `spring.data.redis.ssl.enabled`、`timeout`、`connect-timeout` | `valkey.ssl`、`valkey.timeout`、`valkey.connectTimeout` | `rediss://` 自动启用 TLS；`2s` 改成 `2000` |
+| `spring.flyway.enabled`、`baseline-on-migrate`、`baseline-version` | `flyway.enabled`、`flyway.baselineOnMigrate`、`flyway.baselineVersion` | 已有正常的 `flyway_schema_history` 时删掉两个基线选项，保留自动迁移 |
+| `springdoc.swagger-ui.enabled`、`springdoc.api-docs.enabled` | `apiDocs.enabled` | 默认开启；设为 `false` 后不注册 `/scalar`、其静态资源和 `/v3/api-docs` |
+| `server.address`、`server.port`、`server.compression.enabled` | `ktor.deployment.host`、`ktor.deployment.port`、`compression` | 默认 `0.0.0.0:8848`，压缩开启 |
+| `logging.file.name`、`logging.logback.rollingpolicy.*` | 环境变量 `LOGGING_FILE_NAME`、`LOGGING_MAX_HISTORY`、`LOGGING_CLEAN_HISTORY_ON_START` | 不写入 HOCON |
+
+业务项把 `maa-copilot.` 改成 `zoot.`，字段名改用小驼峰。下表省略这两个前缀。
+
+| 旧字段 | 新字段 | 注意事项 |
+| --- | --- | --- |
+| `jwt.secret`、`jwt.header`、`jwt.expire`、`jwt.refresh-expire` | `jwt.secret`、`jwt.header`、`jwt.expire`、`jwt.refreshExpire` | 两种有效期仍用秒 |
+| `jwt.standard-tokens-from` | `jwt.standardTokensFrom` | 保留原 UTC 切换时间；原来没设置就省略 |
+| `vcode.expire`、`cache.default-expire` | `vcode.expire`、`cache.defaultExpire` | 单位为秒，默认分别为 600、60 |
+| `mail.notification`、`mails` | `mail.notification`、`mails` | 前者只控制评论通知；后者是发件账户列表 |
+| `info.frontend-domain` | `info.frontendDomain` | 用于邮件链接；旧 `info.domain` 已移除 |
+| `task-cron.ark-level`、`task-cron.copilot-update` | `taskCron.arkLevel`、`taskCron.copilotUpdate` | 关卡同步、作业备份默认均为 `"-"`；启用时沿用上海时区六字段 cron |
+| `backup.*`、`github.token` | `backup.*`、`github.token` | 启用备份还需 `backup.disabled = false`；`backup.token` 填专用令牌，`github.token` 填完整的 `Bearer <token>` |
+| `github.repo-and-branch`、`github.tile-pos-path` | `github.repoAndBranch`、`github.tilePosPath` | 自定义关卡数据源时保留原仓库、分支和路径 |
+| `webhook.level-sync-api-key` | `webhook.levelSyncApiKey` | 保留原 Webhook 调用方使用的密钥 |
+| `sensitive-word.path`、`sensitive-word.whitelist-path` | `sensitiveWord.path`、`sensitiveWord.whitelistPath` | 外置词表使用 `file:` 路径并保留挂载 |
+| `copilot.min-value-show-not-enough-rating` | `copilot.minValueShowNotEnoughRating` | 默认 50 |
+
+不要照搬 Spring profile、Tomcat、Servlet 或 FreeMarker 配置。旧 `debug.email.no-send` 对应顶层 `debug.noSend`，生产不要开启，否则验证码会写入日志而不是发邮件。
+
+### 切换与回滚
+
+- **Docker Compose**：只改现有后端服务，保留数据库和 Redis 的卷、网络与凭据。删除 `command: --spring.profiles.active=prod`，把挂载改成 `./application-prod.conf:/app/application-prod.conf:ro`。新镜像自带 `-config=/app/application-prod.conf`。
+- **端口**：保持宿主机绑定地址和端口不变，映射右侧与 `ktor.deployment.port` 一致。例如使用默认端口时将 `8080:8080` 改为 `8080:8848`。若 nginx 通过容器名直连，则更新上游端口。
+- **使用[仓库 Compose](../docker/docker-compose.yml)**：默认读取 `docker/application-prod.conf`，也可用 `ZOOT_CONFIG` 指定绝对路径。Compose 还要求提供 `POSTGRES_PASSWORD`，它只传给数据库容器，不会替后端填写 `database.password`，也不会修改已有库的密码。
+- **直接运行或 systemd**：改用[发布目录与启动脚本](../README.md#部署)，显式传入 `-config=/etc/zoot/application-prod.conf`；使用 [systemd 示例](../systemd/zoot.service) 时由 `LoadCredential` 传入文件。
+
+先停旧后端，再启动新后端。不要用生产库并行试启动：即使两个 cron 都设为 `"-"`，仍有启动回填和固定调度。检查 `/version` 的版本与 `status_code`，再用已有登录会话访问受保护接口、查一份已知作业并验证验证码投递。异常时先停 Ktor，恢复旧镜像、YAML、启动参数和端口映射后再启动 Spring。
 
 ## 重建基线
 

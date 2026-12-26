@@ -29,6 +29,7 @@ class BackendConfig(config: ApplicationConfig) {
     val properties = config.config("zoot").getAs<MaaCopilotProperties>()
     val valkey = config.config("valkey").getAs<ValkeyConfig>()
     val compression = config.tryGetString("compression")?.toBooleanStrict() ?: true
+    val apiDocsEnabled = config.tryGetString("apiDocs.enabled")?.toBooleanStrict() ?: true
     val noSend = config.tryGetString("debug.noSend")?.toBooleanStrict() ?: false
     val flywayEnabled = config.tryGetString("flyway.enabled")?.toBooleanStrict() ?: true
     val baselineOnMigrate = config.tryGetString("flyway.baselineOnMigrate")?.toBooleanStrict() ?: false

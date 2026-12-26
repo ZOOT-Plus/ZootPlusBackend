@@ -25,6 +25,8 @@ ZOOT Plus 后端，使用 Kotlin 2.5、JDK 25、Ktor、PostgreSQL 18 和 Valkey�
 
 ## OpenAPI 与客户端
 
+默认提供 `/scalar` 和 `/v3/api-docs`。在生产配置中设置 `apiDocs.enabled = false` 并重启，即可关闭这两个入口及 Scalar 静态资源，不影响离线生成。
+
 `./gradlew generateSpec` 生成 `build/docs/swagger.json`。需要四种客户端时运行 `./gradlew generateClients`，输出到 `build/clients/`。两者都不需要启动服务或配置数据库。
 
 发布包、`/version`、OpenAPI 和客户端共用 [gradle.properties](gradle.properties) 中的 `baseVersion`：
@@ -41,6 +43,8 @@ ZOOT Plus 后端，使用 Kotlin 2.5、JDK 25、Ktor、PostgreSQL 18 和 Valkey�
 
 ## 部署
 
+**从 Spring Boot 升级**：先看[生产配置迁移](docs/ktor-migration.md#生产配置迁移)，按线上实际值新建 `application-prod.conf`。不要直接改名旧 YAML，也不要更换 JWT 密钥。使用 Docker 时还要更新配置挂载、启动参数和端口映射。
+
 运行 `./gradlew installDist`，将 `build/install/zoot-plus-backend` 整个目录复制到装有 Java 25 的服务器。生产配置单独存放，启动时用 Ktor 的 `-config=` 指定一个外置 HOCON 文件：
 
 ```sh
@@ -49,8 +53,6 @@ cd /opt/zoot
 ```
 
 `-config=` 指定的文件替代 `application-local.conf`，同样只需写与公共配置不同的值。文件不存在、缺少数据库连接信息或 JWT 密钥时启动失败。Valkey 可配置 `valkey.host`、`valkey.port`，或用 `valkey.url` 同时指定地址、凭据和库号。
-
-**从旧版升级**：不再读取 YAML、Spring profile 或自动映射 `SPRING_*`。迁移 `spring.datasource.*` 到 `database.*`（`url` 改为 `jdbcUrl`，连接池参数直接使用 HikariCP 属性名）、`spring.data.redis.*` 到 `valkey.*`（`ssl.enabled` 改为 `ssl`）、`spring.flyway.*` 到 `flyway.*`、`maa-copilot.*` 到 `zoot.*`。字段名用小驼峰，超时按毫秒填写。核对邮件账户、定时任务和 Webhook 密钥，保留原 JWT 密钥及令牌切换时间。
 
 [systemd 示例](systemd/zoot.service) 用 `LoadCredential` 将 `/etc/zoot/application-prod.conf` 提供给动态用户。可将密钥写在此文件中，权限设为 `root:root 0600`。日志写到 `/var/log/zoot/`，可用 `LOGGING_FILE_NAME`、`LOGGING_MAX_HISTORY` 和 `LOGGING_CLEAN_HISTORY_ON_START` 调整路径及滚动策略。
 
