@@ -1,4 +1,4 @@
-package plus.maa.backend.repository.ktorm
+package plus.maa.backend.repository
 
 import org.junit.jupiter.api.Assertions.assertEquals
 import org.junit.jupiter.api.Assertions.assertTrue
@@ -38,7 +38,7 @@ class CommentsAreaRepositoryTest : TestDbSupport() {
         val deleted = insert(parent = first.id, deleted = true)
         val other = insert(parent = second.id)
 
-        assertEquals(setOf(reply, deleted), repository.findByMainCommentId(first.id).toSet())
+        assertEquals(setOf(reply, deleted), repository.findByMainCommentId(listOf(first.id)).toSet())
         assertEquals(setOf(reply, deleted, other), repository.findByMainCommentId(listOf(first.id, second.id)).toSet())
         assertTrue(repository.findByMainCommentId(emptyList()).isEmpty())
     }
@@ -62,18 +62,18 @@ class CommentsAreaRepositoryTest : TestDbSupport() {
     }
 
     @Test
-    fun copilotFilterAndCountRespectDeletionStatus() {
+    fun commentCountsIncludeRepliesButExcludeDeletedComments() {
         val first = insert()
-        val second = insert(2)
-        val deleted = insert(deleted = true)
+        insert(parent = first.id)
+        insert(deleted = true)
+        insert(2)
         insert(2, deleted = true)
         insert(3)
 
-        assertEquals(setOf(first, second), repository.findByCopilotId(listOf(1, 2), false).toSet())
-        assertEquals(listOf(deleted), repository.findByCopilotId(listOf(1), true))
-        assertTrue(repository.findByCopilotId(emptyList(), false).isEmpty())
+        assertEquals(mapOf(1L to 2L, 2L to 1L), repository.countByCopilotIds(listOf(1, 2, 4)))
+        assertTrue(repository.countByCopilotIds(emptyList()).isEmpty())
         assertEquals(1L, repository.countByCopilotId(1, true))
-        assertEquals(1L, repository.countByCopilotId(2, false))
+        assertEquals(2L, repository.countByCopilotId(1, false))
     }
 
     @Test

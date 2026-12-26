@@ -3,7 +3,6 @@
 import io.swagger.v3.oas.annotations.media.Schema
 import kotlinx.serialization.Contextual
 import kotlinx.serialization.Serializable
-import plus.maa.backend.repository.entity.MaaUser
 import plus.maa.backend.repository.entity.UserEntity
 import java.time.Instant
 
@@ -19,13 +18,6 @@ data class MaaUserInfo(
     val specialFollow: Boolean = false,
     @Contextual val followedAt: Instant? = null,
 ) {
-    constructor(user: MaaUser) : this(
-        id = user.userId!!,
-        userName = user.userName,
-        activated = user.status == 1,
-        followingCount = user.followingCount,
-        fansCount = user.fansCount,
-    )
     constructor(user: UserEntity) : this(
         id = user.userId.toString(),
         userName = user.userName,

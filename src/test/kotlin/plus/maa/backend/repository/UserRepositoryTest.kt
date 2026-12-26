@@ -1,4 +1,4 @@
-package plus.maa.backend.repository.ktorm
+package plus.maa.backend.repository
 
 import io.mockk.mockk
 import org.jdbi.v3.core.statement.UnableToExecuteStatementException
@@ -9,13 +9,12 @@ import org.junit.jupiter.api.Assertions.assertThrows
 import org.junit.jupiter.api.Assertions.assertTrue
 import org.junit.jupiter.api.Test
 import org.postgresql.util.PSQLException
-import plus.maa.backend.cache.InternalComposeCache
+import plus.maa.backend.cache.LocalCaches
 import plus.maa.backend.common.MaaResultException
 import plus.maa.backend.common.MaaStatusCode
 import plus.maa.backend.common.PageRequest
 import plus.maa.backend.controller.request.user.RegisterDTO
 import plus.maa.backend.repository.TestDbSupport
-import plus.maa.backend.repository.entity.MaaUser
 import plus.maa.backend.repository.entity.UserEntity
 import plus.maa.backend.service.UserService
 import java.time.Instant
@@ -24,7 +23,8 @@ import java.time.LocalDateTime
 class UserRepositoryTest : TestDbSupport() {
     private val repository = UserRepository(jdbi)
 
-    private val userService by lazy { UserService(repository, mockk(relaxUnitFun = true), mockk()) }
+    private val caches = LocalCaches()
+    private val userService by lazy { UserService(repository, mockk(relaxUnitFun = true), mockk(), caches) }
     private val time = Instant.parse("2024-04-04T04:04:04.456Z")
 
     private fun addUser(name: String, status: Int = 1, followingCount: Int = 0, fansCount: Int = 0) = repository.insertEntity(
@@ -41,8 +41,8 @@ class UserRepositoryTest : TestDbSupport() {
 
     @Test
     fun registrationGeneratesANewIdAndPersistsAllFields() {
-        val user = MaaUser(
-            userId = "42",
+        val user = UserEntity(
+            userId = 42,
             userName = "alice",
             email = "alice@example.com",
             password = "pwd",
@@ -51,11 +51,9 @@ class UserRepositoryTest : TestDbSupport() {
             followingCount = 6,
             fansCount = 8,
         )
-        val entity = repository.createFromMaaUser(user)
-        assertEquals(0L, entity.userId)
-        repository.insertEntity(entity)
-        assertTrue(entity.userId > 0)
-        assertEquals(UserEntity(entity.userId, "alice", "alice@example.com", "pwd", 1, time, 6, 8), repository.findByEmail(user.email))
+        val entity = repository.register(user)
+        assertEquals(1L, entity.userId)
+        assertEquals(user.copy(userId = entity.userId), repository.findByEmail(user.email))
         assertNull(repository.findByEmail("Alice@example.com"))
     }
 
@@ -185,14 +183,15 @@ class UserRepositoryTest : TestDbSupport() {
     fun userInfoIncludesActivationAndCounts() {
         val user = addUser("pub", followingCount = 2, fansCount = 3)
         val inactive = addUser("inactive", status = 0)
-        val info = userService.get(user.userId)!!
+        val info = userService.getProfile(user.userId)
         assertEquals(user.userId.toString(), info.id)
         assertEquals(user.userName, info.userName)
         assertTrue(info.activated)
         assertEquals(2, info.followingCount)
         assertEquals(3, info.fansCount)
-        assertFalse(userService.get(inactive.userId)!!.activated)
-        assertNull(userService.get(999))
+        assertFalse(userService.getProfile(inactive.userId).activated)
+        val error = assertThrows(MaaResultException::class.java) { userService.getProfile(999) }
+        assertEquals(MaaStatusCode.USER_PROFILE_NOT_FOUND, error.status)
     }
 
     @Test
@@ -210,18 +209,15 @@ class UserRepositoryTest : TestDbSupport() {
     }
 
     @Test
-    fun cachedUserFallsBackToUnknownAfterDeletionAndInvalidation() {
+    fun cachedNamesAreSharedWithinOneApplicationOnly() {
         val user = addUser("cached")
-        val key = user.userId.toString()
-        InternalComposeCache.invalidateMaaUserById(key)
-        try {
-            assertEquals(user, userService.findByUserIdOrDefaultInCache(user.userId))
-            repository.deleteById(user.userId)
-            assertEquals(user, userService.findByUserIdOrDefaultInCache(user.userId))
-            InternalComposeCache.invalidateMaaUserById(key)
-            assertEquals(UserEntity.UNKNOWN, userService.findByUserIdOrDefaultInCache(user.userId))
-        } finally {
-            InternalComposeCache.invalidateMaaUserById(key)
-        }
+        val id = user.userId
+        assertEquals(user.userName, userService.userName(id))
+        repository.deleteById(id)
+        assertEquals(user.userName, userService.userNames(listOf(id))[id])
+        val other = UserService(repository, mockk(), mockk(), LocalCaches())
+        assertEquals("未知用户", other.userName(id))
+        caches.userNames.invalidate(id)
+        assertEquals("未知用户", userService.userName(id))
     }
 }

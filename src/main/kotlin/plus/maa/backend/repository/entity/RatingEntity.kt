@@ -4,9 +4,11 @@ import kotlinx.serialization.Transient
 import plus.maa.backend.service.model.RatingType
 import java.time.LocalDateTime
 
+enum class RatingTarget { COPILOT, COMMENT }
+
 data class RatingEntity(
     var id: Long = 0,
-    var type: Rating.KeyType,
+    var type: RatingTarget,
     var key: String,
     var userId: String,
     var rating: RatingType,

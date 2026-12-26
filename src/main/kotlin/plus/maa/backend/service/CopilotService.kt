@@ -5,6 +5,7 @@ import kotlinx.serialization.json.Json
 import kotlinx.serialization.json.buildJsonObject
 import kotlinx.serialization.json.jsonObject
 import kotlinx.serialization.json.jsonPrimitive
+import plus.maa.backend.cache.LocalCaches
 import plus.maa.backend.cache.transfer.CopilotInnerCacheInfo
 import plus.maa.backend.common.Constants.COPILOT_VIEW_KEY
 import plus.maa.backend.common.Constants.ME
@@ -24,16 +25,14 @@ import plus.maa.backend.controller.request.copilot.VideoCUDRequest
 import plus.maa.backend.controller.request.copilot.VideoDTO
 import plus.maa.backend.controller.response.copilot.CopilotInfo
 import plus.maa.backend.controller.response.copilot.CopilotPageInfo
+import plus.maa.backend.repository.CommentsAreaRepository
+import plus.maa.backend.repository.CopilotQueryRequest
+import plus.maa.backend.repository.CopilotRepository
 import plus.maa.backend.repository.RedisCache
 import plus.maa.backend.repository.entity.Copilot
 import plus.maa.backend.repository.entity.Copilot.OperationGroup
 import plus.maa.backend.repository.entity.CopilotEntity
 import plus.maa.backend.repository.entity.RatingEntity
-import plus.maa.backend.repository.entity.UserEntity
-import plus.maa.backend.repository.ktorm.CommentsAreaRepository
-import plus.maa.backend.repository.ktorm.CopilotQueryRequest
-import plus.maa.backend.repository.ktorm.CopilotRepository
-import plus.maa.backend.repository.ktorm.UserRepository
 import plus.maa.backend.service.level.ArkLevelService
 import plus.maa.backend.service.model.CommentStatus
 import plus.maa.backend.service.model.CopilotSetStatus
@@ -43,13 +42,10 @@ import plus.maa.backend.service.sensitiveword.SensitiveWordService
 import java.time.LocalDateTime
 import java.time.temporal.ChronoUnit
 import java.util.concurrent.Executor
-import java.util.concurrent.atomic.AtomicLong
-import java.util.concurrent.atomic.AtomicReference
 import kotlin.math.ln
 import kotlin.math.max
 import kotlin.time.Duration.Companion.hours
 import kotlin.time.Duration.Companion.seconds
-import plus.maa.backend.cache.InternalComposeCache as Cache
 
 class CopilotService(
     private val copilotRepository: CopilotRepository,
@@ -57,8 +53,8 @@ class CopilotService(
     private val json: Json,
     private val levelService: ArkLevelService,
     private val redisCache: RedisCache,
-    private val userRepository: UserService,
-    private val userRepo: UserRepository,
+    private val userService: UserService,
+    private val caches: LocalCaches,
     private val commentsAreaRepository: CommentsAreaRepository,
     private val properties: MaaCopilotProperties,
     private val sensitiveWordService: SensitiveWordService,
@@ -148,25 +144,24 @@ class CopilotService(
         val id = requireEditableCopilot(loginUserId, copilotIdToDelete).copilotId
         copilotRepository.softDelete(id)
         deleteCacheWhenMatchCopilotId(id)
-        Cache.invalidateCopilotInfoByCid(id)
+        caches.copilots.invalidate(id)
     }
 
     fun getCopilotById(userIdOrIpAddress: String, id: Long): CopilotInfo? {
-        val result = Cache.getCopilotCache(id) {
+        val result = caches.copilots.get(id) {
             copilotRepository.findNotDeletedCopilotId(id)?.run {
                 CopilotInnerCacheInfo(this.copy())
             }
         }?.let {
             val copilot = it.info
-            val maaUser = userRepository.findByUserIdOrDefaultInCache(copilot.uploaderId)
-
-            val commentsCount = Cache.getCommentCountCache(copilot.copilotId) { cid ->
+            val userName = userService.userName(copilot.uploaderId)
+            val commentsCount = caches.commentCounts.get(copilot.copilotId) { cid ->
                 commentsAreaRepository.countByCopilotId(cid, false)
             }
             val personalRating = ratingService.findPersonalRatingOfCopilot(userIdOrIpAddress, id)
             copilot.format(
                 personalRating,
-                maaUser.userName,
+                userName,
                 commentsCount,
             ) to it.view
         }
@@ -191,11 +186,10 @@ class CopilotService(
     }
 
     fun queriesCopilot(userId: Long?, request: CopilotQueriesRequest): CopilotPageInfo {
-        val cacheTimeout = AtomicLong()
-        val cacheKey = AtomicReference<String?>()
-        val setKey = AtomicReference<String>()
         val keyword = request.document?.trim()
-        if (request.page <= 3 &&
+        val orderBy = request.orderBy?.blankAsNull()
+        val homeCache = if (orderBy != null &&
+            request.page <= 3 &&
             keyword.isNullOrEmpty() &&
             request.levelKeyword.isNullOrBlank() &&
             request.uploaderId.isNullOrBlank() &&
@@ -204,15 +198,11 @@ class CopilotService(
             request.type == null &&
             !request.onlyFollowing
         ) {
-            request.orderBy?.blankAsNull()
-                ?.let { key -> HOME_PAGE_CACHE_CONFIG[key] }
-                ?.let { t ->
-                    cacheTimeout.set(t)
-                    setKey.set(String.format("home:%s:copilotIds", request.orderBy))
-                    cacheKey.set(String.format("home:%s:%s", request.orderBy, request.hashCode()))
-                    redisCache.getCache<CopilotPageInfo>(cacheKey.get()!!)
-                }?.let { return it }
+            HOME_PAGE_CACHE_CONFIG[orderBy]?.let { "home:$orderBy:${request.hashCode()}" to it.seconds }
+        } else {
+            null
         }
+        homeCache?.let { (key, _) -> redisCache.getCache<CopilotPageInfo>(key)?.let { return it } }
 
         val page = if (request.page > 0) request.page else 1
         val limit = if (request.limit > 0) request.limit else 10
@@ -245,18 +235,9 @@ class CopilotService(
             }
         }
 
-        val ops = request.operator?.removeQuotes()?.split(",")?.filterNot(String::isBlank)
-        var includeOps: List<String>? = null
-        var notIncludeOps: List<String>? = null
-        if (ops != null) {
-            val g = ops.groupBy { it.startsWith('~') }
-            if (!g[true].isNullOrEmpty()) {
-                notIncludeOps = g[true]?.map { it.substring(1) }
-            }
-            if (!g[false].isNullOrEmpty()) {
-                includeOps = g[false]
-            }
-        }
+        val (excludeOps, includeOps) = request.operator?.removeQuotes()?.split(",").orEmpty()
+            .filterNot(String::isBlank)
+            .partition { it.startsWith('~') }
 
         val (copilots, count) = copilotRepository.queryCopilots(
             CopilotQueryRequest(
@@ -268,8 +249,8 @@ class CopilotService(
                 inUserIds = inUserIds,
                 inCopilotIds = request.copilotIds,
                 onlyFollowingUserId = if (request.onlyFollowing) userId else null,
-                includeOps = includeOps,
-                notIncludeOps = notIncludeOps,
+                includeOps = includeOps.ifEmpty { null },
+                notIncludeOps = excludeOps.map { it.substring(1) }.ifEmpty { null },
                 orderBy = request.orderBy ?: "id",
                 desc = request.desc,
                 page = page,
@@ -290,41 +271,11 @@ class CopilotService(
             copilots.size >= limit
         }
 
-        val userIds = copilots.map { it.uploaderId }
-
-        val maaUsers = hashMapOf<Long, UserEntity>()
-        val remainingUserIds = userIds.filter { userId ->
-            val info = Cache.getMaaUserCache(userId.toString())?.also {
-                maaUsers[userId] = it
-            }
-            info == null
-        }.toList()
-        if (remainingUserIds.isNotEmpty()) {
-            val users = userRepo.findAllById(remainingUserIds)
-            users.forEach {
-                maaUsers[it.userId] = it
-                Cache.setUserCache(it.userId.toString(), it)
-            }
-        }
-
+        val names = userService.userNames(copilots.map { it.uploaderId })
         val copilotIds = copilots.map { it.copilotId }
-        val commentsCount = hashMapOf<Long, Long>()
-        val remainingCopilotIds = copilotIds.filter { copilotId ->
-            val c = Cache.getCommentCountCache(copilotId)?.also {
-                commentsCount[copilotId] = it
-            }
-            c == null
-        }.toList()
-
-        if (remainingCopilotIds.isNotEmpty()) {
-            val existedCount = commentsAreaRepository.findByCopilotId(remainingCopilotIds, false)
-                .groupBy { it.copilotId }
-                .mapValues { it.value.size.toLong() }
-            copilotIds.forEach { copilotId ->
-                val count = existedCount[copilotId] ?: 0
-                commentsCount[copilotId] = count
-                Cache.setCommentCountCache(copilotId, count)
-            }
+        val commentsCount = caches.commentCounts.getAll(copilotIds) { missing ->
+            val counts = commentsAreaRepository.countByCopilotIds(missing)
+            missing.associateWith { counts[it] ?: 0L }
         }
 
         // 个人评分只在详情页查询，列表不逐条加载。
@@ -339,16 +290,16 @@ class CopilotService(
 
             copilot.format(
                 null,
-                maaUsers.getOrDefault(copilot.uploaderId, UserEntity.UNKNOWN).userName,
-                commentsCount[copilot.copilotId] ?: 0,
+                names[copilot.uploaderId] ?: UNKNOWN_USER_NAME,
+                commentsCount.getValue(copilot.copilotId),
             )
         }
 
         val data = CopilotPageInfo(hasNext, page, count, infos)
 
-        if (cacheKey.get() != null) {
-            redisCache.addSet(setKey.get(), copilotIds, cacheTimeout.get().seconds)
-            redisCache.setCache(cacheKey.get()!!, data, cacheTimeout.get().seconds)
+        homeCache?.let { (key, ttl) ->
+            redisCache.addSet("home:$orderBy:copilotIds", copilotIds, ttl)
+            redisCache.setCache(key, data, ttl)
         }
         return data
     }
@@ -361,7 +312,7 @@ class CopilotService(
         val id = copilot.copilotId
         val visibilityChange = request.status?.takeIf { it != copilot.status }
         copilotRepository.updateContent(id, dto.stageName, request.content, dto.doc?.title, dto.doc?.details, visibilityChange)
-        Cache.invalidateCopilotInfoByCid(id)
+        caches.copilots.invalidate(id)
         copilotRepository.replaceOperators(id, dto.opers?.map { it.name }.orEmpty())
         if (visibilityChange == CopilotSetStatus.PRIVATE) deleteCacheWhenMatchCopilotId(id)
     }
@@ -374,7 +325,7 @@ class CopilotService(
             RatingType.fromRatingType(request.rating),
         )
         if (!changed) return
-        Cache.invalidateCopilotInfoByCid(request.id)
+        caches.copilots.invalidate(request.id)
 
         // 排行按近期评分变动次数，而非好评数。
         redisCache.incZSet(
@@ -416,7 +367,7 @@ class CopilotService(
     fun commentStatus(userId: Long, copilotId: Long, status: CommentStatus) {
         requireEditableCopilot(userId, copilotId)
         copilotRepository.updateCommentStatus(copilotId, status)
-        Cache.invalidateCopilotInfoByCid(copilotId)
+        caches.copilots.invalidate(copilotId)
     }
 
     private fun requireEditableCopilot(userId: Long, copilotId: Long?): CopilotEntity {
@@ -429,11 +380,9 @@ class CopilotService(
 
     /** 删除或转为私有后，清除仍包含该作业的首页缓存。 */
     private fun deleteCacheWhenMatchCopilotId(copilotId: Long) {
-        for (k in HOME_PAGE_CACHE_CONFIG.keys) {
-            val key = String.format("home:%s:copilotIds", k)
-            val pattern = String.format("home:%s:*", k)
-            if (redisCache.valueMemberInSet(key, copilotId)) {
-                redisCache.removeCacheByPattern(pattern)
+        for (orderBy in HOME_PAGE_CACHE_CONFIG.keys) {
+            if (redisCache.valueMemberInSet("home:$orderBy:copilotIds", copilotId)) {
+                redisCache.removeCacheByPattern("home:$orderBy:*")
             }
         }
     }

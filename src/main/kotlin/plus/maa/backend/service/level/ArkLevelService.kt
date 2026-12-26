@@ -13,12 +13,12 @@ import kotlinx.coroutines.sync.withLock
 import kotlinx.coroutines.sync.withPermit
 import kotlinx.coroutines.withContext
 import plus.maa.backend.common.PageRequest
-import plus.maa.backend.common.extensions.meetAll
 import plus.maa.backend.common.extensions.traceRun
 import plus.maa.backend.common.utils.converter.ArkLevelEntityConverter
 import plus.maa.backend.common.utils.converter.toArkLevelInfo
 import plus.maa.backend.config.external.MaaCopilotProperties
 import plus.maa.backend.controller.response.copilot.ArkLevelInfo
+import plus.maa.backend.repository.ArkLevelRepository
 import plus.maa.backend.repository.GithubRepository
 import plus.maa.backend.repository.RedisCache
 import plus.maa.backend.repository.entity.ArkLevel
@@ -27,7 +27,6 @@ import plus.maa.backend.repository.entity.gamedata.ArkTilePos
 import plus.maa.backend.repository.entity.gamedata.MaaArkStage
 import plus.maa.backend.repository.entity.github.GithubCommit
 import plus.maa.backend.repository.entity.github.GithubTree
-import plus.maa.backend.repository.ktorm.ArkLevelRepository
 import java.time.Duration
 import java.time.LocalDateTime
 import java.time.ZoneOffset
@@ -42,7 +41,7 @@ class ArkLevelService(
     private val arkLevelRepo: ArkLevelRepository,
     private val arkLevelEntityConverter: ArkLevelEntityConverter,
     private val blockingIo: CoroutineDispatcher,
-    private val onLevelsSynced: (ArkLevelsSyncedEvent) -> Unit,
+    private val onLevelsSynced: () -> Unit,
 ) {
     private val log = KotlinLogging.logger { }
     private val github = properties.github
@@ -133,7 +132,8 @@ class ArkLevelService(
         }
     }
 
-    private suspend fun notifyLevelsSynced() = withContext(blockingIo) { onLevelsSynced(ArkLevelsSyncedEvent) }
+    // 仅更新开放状态不影响 V2 内容或 lite 范围，无需通知。
+    private suspend fun notifyLevelsSynced() = withContext(blockingIo) { onLevelsSynced() }
 
     private suspend fun fetchTilePosGithubTreesToUpdate(commit: GithubCommit): List<GithubTree> {
         val segments = github.tilePosPath.split("/").filter(String::isNotEmpty)
@@ -144,14 +144,12 @@ class ArkLevelService(
             folder = githubRepo.getTrees(github.token, targetTree.sha)
         }
         return folder.tree.filter {
-            meetAll(
-                it.type == "blob",
-                it.path.endsWith(".json"),
-                it.path != "overview.json",
-                !it.path.contains("roguelike"),
-                !it.path.startsWith("tr_"),
-                !it.path.startsWith("guide_"),
-            )
+            it.type == "blob" &&
+                it.path.endsWith(".json") &&
+                it.path != "overview.json" &&
+                !it.path.contains("roguelike") &&
+                !it.path.startsWith("tr_") &&
+                !it.path.startsWith("guide_")
         }
     }
 

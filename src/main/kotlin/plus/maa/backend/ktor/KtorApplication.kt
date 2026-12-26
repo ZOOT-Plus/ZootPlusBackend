@@ -16,20 +16,21 @@ import kotlinx.coroutines.launch
 import kotlinx.coroutines.runBlocking
 import kotlinx.coroutines.withTimeoutOrNull
 import org.flywaydb.core.Flyway
+import plus.maa.backend.cache.LocalCaches
 import plus.maa.backend.common.serialization.httpJson
 import plus.maa.backend.common.utils.converter.ArkLevelEntityConverter
 import plus.maa.backend.config.JdbiConfig
 import plus.maa.backend.controller.response.MaaSystemInfo
+import plus.maa.backend.repository.ArkLevelRepository
+import plus.maa.backend.repository.CommentsAreaRepository
+import plus.maa.backend.repository.CopilotRepository
+import plus.maa.backend.repository.CopilotSetRepository
 import plus.maa.backend.repository.GithubRepository
+import plus.maa.backend.repository.RatingRepository
+import plus.maa.backend.repository.RecommendationSnapshotRepository
 import plus.maa.backend.repository.RedisCache
-import plus.maa.backend.repository.ktorm.ArkLevelRepository
-import plus.maa.backend.repository.ktorm.CommentsAreaRepository
-import plus.maa.backend.repository.ktorm.CopilotRepository
-import plus.maa.backend.repository.ktorm.CopilotSetRepository
-import plus.maa.backend.repository.ktorm.RatingRepository
-import plus.maa.backend.repository.ktorm.RecommendationSnapshotRepository
-import plus.maa.backend.repository.ktorm.SiteMessageRepository
-import plus.maa.backend.repository.ktorm.UserRepository
+import plus.maa.backend.repository.SiteMessageRepository
+import plus.maa.backend.repository.UserRepository
 import plus.maa.backend.service.CommentsAreaService
 import plus.maa.backend.service.CopilotService
 import plus.maa.backend.service.CopilotSetService
@@ -105,7 +106,8 @@ fun Application.configureBackend() {
     // 沿用原邮件线程池的并发上限，慢 SMTP 不阻塞浏览量落库。
     val notifications = blockingIo.limitedParallelism(Runtime.getRuntime().availableProcessors() * 2)
     val email = EmailService(properties, config.noSend, cache) { action -> background.launch(notifications) { action.run() } }
-    val userService = UserService(users, email, jwt)
+    val localCaches = LocalCaches()
+    val userService = UserService(users, email, jwt, localCaches)
     val copilotRepo = CopilotRepository(db)
     val ratingRepo = RatingRepository(db)
     val ratings = RatingService(ratingRepo)
@@ -121,9 +123,9 @@ fun Application.configureBackend() {
     val commentRepo = CommentsAreaRepository(db)
     val words = SensitiveWordService(properties, httpJson)
     val messages = SiteMessageService(SiteMessageRepository(db), users)
-    val comments = CommentsAreaService(commentRepo, ratings, copilotRepo, userService, email, words)
+    val comments = CommentsAreaService(commentRepo, ratings, copilotRepo, userService, email, words, localCaches)
     val service = CopilotService(
-        copilotRepo, ratings, httpJson, levels, cache, userService, users, commentRepo, properties, words, messages, executor,
+        copilotRepo, ratings, httpJson, levels, cache, userService, localCaches, commentRepo, properties, words, messages, executor,
     )
     val setRepo = CopilotSetRepository(db)
     val sets = CopilotSetService(setRepo, cache, userService, executor)
@@ -134,7 +136,7 @@ fun Application.configureBackend() {
         Services(
             system, jwt, service, userService, email, sets, comments, UserFollowService(users), messages,
             levels, v2, recommendations, levelTask, backup,
-            properties.webhook.levelSyncApiKey, blockingIo,
+            properties.webhook.levelSyncApiKey, blockingIo, localCaches,
         ),
         config.compression,
     )

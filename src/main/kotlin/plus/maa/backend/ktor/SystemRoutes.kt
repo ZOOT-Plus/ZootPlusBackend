@@ -15,7 +15,6 @@ import plus.maa.backend.controller.response.CacheStatInfo
 import plus.maa.backend.controller.response.CacheStatInfo.Companion.covert
 import plus.maa.backend.controller.response.MaaResult
 import kotlin.reflect.typeOf
-import plus.maa.backend.cache.InternalComposeCache as Cache
 
 @OptIn(ExperimentalKtorApi::class)
 internal fun Route.systemRoutes() {
@@ -24,12 +23,13 @@ internal fun Route.systemRoutes() {
     }.doc<Unit>("test", "检查服务是否就绪", "服务运行提示", description = "检查服务是否就绪", result = typeOf<MaaResult<*>>())
         .describe { tag("System") }
     get("/cache/stat") {
+        val caches = call.services.caches
         val stats = mapOf(
-            "copilot" to Cache.getCopilotCacheStat().covert(),
-            "user" to Cache.getMaaUserCacheStat().covert(),
-            "commentCount" to Cache.getCommentCountStat().covert(),
+            "copilot" to caches.copilots.stats().covert(),
+            "user" to caches.userNames.stats().covert(),
+            "commentCount" to caches.commentCounts.stats().covert(),
         )
-        call.respond(MaaResult.success(stats))
+        call.success(stats)
     }.doc<Map<String, CacheStatInfo>>(
         "getIntraProcessCacheStat",
         "返回进程内缓存统计信息",

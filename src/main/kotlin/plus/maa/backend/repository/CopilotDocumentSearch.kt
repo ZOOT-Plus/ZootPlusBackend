@@ -1,4 +1,4 @@
-package plus.maa.backend.repository.ktorm
+package plus.maa.backend.repository
 
 internal object CopilotDocumentSearch {
     const val CONFIG = "chinese_zh"

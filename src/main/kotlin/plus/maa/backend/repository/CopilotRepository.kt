@@ -1,4 +1,4 @@
-package plus.maa.backend.repository.ktorm
+package plus.maa.backend.repository
 
 import com.github.benmanes.caffeine.cache.Cache
 import com.github.benmanes.caffeine.cache.Caffeine
@@ -85,12 +85,12 @@ class CopilotRepository(private val jdbi: Jdbi) {
     fun existsNotDeleted(copilotId: Long): Boolean = dao.existsNotDeleted(copilotId)
 
     /** 包含已软删除的作业。 */
-    fun findByCopilotId(copilotId: Long): CopilotEntity? = queryEntity(
+    fun findById(copilotId: Long): CopilotEntity? = queryEntity(
         "SELECT * FROM copilot WHERE copilot_id = ?",
         copilotId,
     )
 
-    fun existsByCopilotId(copilotId: Long): Boolean = jdbi.withHandle<Boolean, Exception> { h ->
+    fun existsById(copilotId: Long): Boolean = jdbi.withHandle<Boolean, Exception> { h ->
         h.createQuery("SELECT EXISTS(SELECT 1 FROM copilot WHERE copilot_id = ?)")
             .bind(0, copilotId)
             .mapTo(Boolean::class.java)
@@ -161,9 +161,7 @@ class CopilotRepository(private val jdbi: Jdbi) {
         }
     }
 
-    fun existsById(id: Any): Boolean = existsByCopilotId(id.toString().toLong())
-
-    fun findById(id: Any): CopilotEntity? = findByCopilotId(id.toString().toLong())
+    fun findById(id: String): CopilotEntity? = findById(id.toLong())
 
     fun findAll(): List<CopilotEntity> = queryEntities("SELECT * FROM copilot")
 

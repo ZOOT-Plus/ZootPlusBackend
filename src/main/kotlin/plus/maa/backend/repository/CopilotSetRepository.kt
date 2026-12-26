@@ -1,4 +1,4 @@
-package plus.maa.backend.repository.ktorm
+package plus.maa.backend.repository
 
 import org.jdbi.v3.core.Jdbi
 import org.jdbi.v3.core.argument.AbstractArgumentFactory
@@ -18,6 +18,10 @@ import org.jdbi.v3.sqlobject.statement.GetGeneratedKeys
 import org.jdbi.v3.sqlobject.statement.SqlQuery
 import org.jdbi.v3.sqlobject.statement.SqlUpdate
 import org.postgresql.util.PGobject
+import plus.maa.backend.common.MaaResultException
+import plus.maa.backend.common.MaaStatusCode
+import plus.maa.backend.common.Page
+import plus.maa.backend.common.PageRequest
 import plus.maa.backend.common.serialization.defaultJson
 import plus.maa.backend.repository.entity.CopilotSetEntity
 import java.lang.reflect.ParameterizedType
@@ -87,18 +91,22 @@ private const val FILTERED_COPILOT_SETS = """
     </#if>
 """
 
+private const val FIND_COPILOT_SET = """
+    SELECT id, name, description, copilot_ids, views, hot_score, creator_id,
+           create_time, update_time, status, "delete"
+    FROM copilot_set
+    WHERE id = :id
+"""
+
 @RegisterArgumentFactory(CopilotIdsArgumentFactory::class)
 interface CopilotSetDao {
-    @SqlQuery(
-        """
-        SELECT id, name, description, copilot_ids, views, hot_score, creator_id,
-               create_time, update_time, status, "delete"
-        FROM copilot_set
-        WHERE id = :id
-        """,
-    )
+    @SqlQuery(FIND_COPILOT_SET)
     @RegisterKotlinMapper(CopilotSetEntity::class)
     fun findById(id: Long): CopilotSetEntity?
+
+    @SqlQuery("$FIND_COPILOT_SET FOR UPDATE")
+    @RegisterKotlinMapper(CopilotSetEntity::class)
+    fun findByIdForUpdate(id: Long): CopilotSetEntity?
 
     @SqlUpdate("DELETE FROM copilot_set WHERE id = :id")
     fun deleteById(id: Long): Int
@@ -192,7 +200,7 @@ interface CopilotSetDao {
         @Define("keyword") @Bind("keyword") keyword: String?,
         @Define("copilotIdsJson") @Bind("copilotIdsJson") copilotIdsJson: String?,
         @Bind("limit") limit: Int,
-        @Bind("offset") offset: Int,
+        @Bind("offset") offset: Long,
     ): List<CopilotSetEntity>
 
     @SqlQuery("SELECT COUNT(*) $FILTERED_COPILOT_SETS")
@@ -216,11 +224,11 @@ class CopilotSetRepository(
 
     private val dao: CopilotSetDao = jdbi.onDemand(CopilotSetDao::class.java)
 
-    fun findById(id: Any): CopilotSetEntity? = dao.findById(id as Long)
+    fun findById(id: Long): CopilotSetEntity? = dao.findById(id)
 
-    fun deleteById(id: Any): Boolean = dao.deleteById(id as Long) > 0
+    fun deleteById(id: Long): Boolean = dao.deleteById(id) > 0
 
-    fun existsById(id: Any): Boolean = dao.existsById(id as Long) > 0
+    fun existsById(id: Long): Boolean = dao.existsById(id) > 0
 
     /** 创建作业集后，调用方直接读取回填的 entity.id。 */
     fun insertEntity(entity: CopilotSetEntity): CopilotSetEntity {
@@ -231,6 +239,15 @@ class CopilotSetRepository(
     fun updateEntity(entity: CopilotSetEntity): CopilotSetEntity {
         dao.update(entity)
         return entity
+    }
+
+    fun updateLocked(id: Long, change: (CopilotSetEntity) -> Unit) {
+        jdbi.useTransaction<Exception> { handle ->
+            val sets = handle.attach(CopilotSetDao::class.java)
+            val set = sets.findByIdForUpdate(id) ?: throw MaaResultException(MaaStatusCode.COPILOT_SET_NOT_FOUND)
+            change(set)
+            sets.update(set)
+        }
     }
 
     fun save(entity: CopilotSetEntity): CopilotSetEntity {
@@ -275,13 +292,12 @@ class CopilotSetRepository(
         creatorId: Long?,
         keyword: String?,
         copilotIds: Set<Long>?,
-        offset: Int,
-        limit: Int,
-    ): Pair<List<CopilotSetEntity>, Long> {
+        request: PageRequest,
+    ): Page<CopilotSetEntity> {
         val copilotIdsJson = copilotIds?.let { defaultJson.encodeToString(it) }
-        val sets = dao.querySets(userId, onlyFollowing, creatorId, keyword, copilotIdsJson, limit, offset)
+        val sets = dao.querySets(userId, onlyFollowing, creatorId, keyword, copilotIdsJson, request.size, request.offset)
         val total = dao.countSets(userId, onlyFollowing, creatorId, keyword, copilotIdsJson)
-        return sets to total
+        return Page(sets, total, request)
     }
 
     private fun isNewEntity(entity: CopilotSetEntity): Boolean {

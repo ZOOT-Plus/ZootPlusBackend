@@ -13,6 +13,7 @@ import kotlinx.coroutines.test.runTest
 import org.junit.jupiter.api.Test
 import plus.maa.backend.common.utils.converter.ArkLevelEntityConverter
 import plus.maa.backend.config.external.MaaCopilotProperties
+import plus.maa.backend.repository.ArkLevelRepository
 import plus.maa.backend.repository.GithubRepository
 import plus.maa.backend.repository.RedisCache
 import plus.maa.backend.repository.TestDbSupport
@@ -21,7 +22,6 @@ import plus.maa.backend.repository.entity.github.GithubCommit
 import plus.maa.backend.repository.entity.github.GithubContent
 import plus.maa.backend.repository.entity.github.GithubTree
 import plus.maa.backend.repository.entity.github.GithubTrees
-import plus.maa.backend.repository.ktorm.ArkLevelRepository
 import java.time.LocalDateTime
 import kotlin.test.assertEquals
 import kotlin.test.assertFailsWith
@@ -103,7 +103,7 @@ class ArkLevelServiceTest : TestDbSupport() {
         service.syncLevelData()
 
         assertEquals("new-sha", levels.findByStageId("camp_02")?.sha)
-        verify { v2.onArkLevelsChanged(ArkLevelsSyncedEvent) }
+        verify { v2.onArkLevelsChanged() }
         assertNull(cache.getCache<String>("level:commit"))
 
         files[encoded] = files.getValue("camp.json").replace("camp_02", "camp_03")
@@ -172,7 +172,7 @@ class ArkLevelServiceTest : TestDbSupport() {
         assertEquals(UpdatedAtBackfillStat(), service.backfillUpdatedAt(UpdatedAtBackfillSource.DAILY))
         coVerify(exactly = 1) { github.getCommitsOfPath(any(), any(), any()) }
         coVerify(exactly = 0) { github.getRaw(any(), any()) }
-        verify(exactly = 1) { v2.onArkLevelsChanged(ArkLevelsSyncedEvent) }
+        verify(exactly = 1) { v2.onArkLevelsChanged() }
     }
 
     @Test
@@ -184,11 +184,11 @@ class ArkLevelServiceTest : TestDbSupport() {
             assertEquals(UpdatedAtBackfillStat(scanned = 1), service.backfillUpdatedAt(source))
             assertNull(levels.findById(row.id)!!.updatedAt)
         }
-        verify(exactly = 0) { v2.onArkLevelsChanged(ArkLevelsSyncedEvent) }
+        verify(exactly = 0) { v2.onArkLevelsChanged() }
     }
 
     @Test
-    fun backfillDoesNotOverwriteAConcurrentSyncOrPublishAnEvent() = runTest {
+    fun backfillDoesNotOverwriteAConcurrentSyncOrRefreshSnapshots() = runTest {
         coEvery { github.getCommitsOfPath(any(), any(), any()) } returns listOf(GithubCommit("root"))
         stubTileTree()
         val row = levels.insertEntity(ArkLevelEntity(updatedAt = null))
@@ -203,7 +203,7 @@ class ArkLevelServiceTest : TestDbSupport() {
         val stat = serviceWith(racing).backfillUpdatedAt(UpdatedAtBackfillSource.STARTUP)
         assertEquals(UpdatedAtBackfillStat(scanned = 1, outOfWindow = 1), stat)
         assertEquals(concurrent, levels.findById(row.id)!!.updatedAt)
-        verify(exactly = 0) { v2.onArkLevelsChanged(ArkLevelsSyncedEvent) }
+        verify(exactly = 0) { v2.onArkLevelsChanged() }
     }
 
     @Test

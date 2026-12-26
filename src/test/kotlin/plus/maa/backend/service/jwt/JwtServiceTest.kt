@@ -11,12 +11,13 @@ import io.mockk.every
 import io.mockk.mockk
 import org.junit.jupiter.api.Test
 import org.junit.jupiter.api.assertThrows
+import plus.maa.backend.cache.LocalCaches
 import plus.maa.backend.common.MaaResultException
 import plus.maa.backend.common.MaaStatusCode
 import plus.maa.backend.config.external.Jwt
 import plus.maa.backend.config.external.MaaCopilotProperties
+import plus.maa.backend.repository.UserRepository
 import plus.maa.backend.repository.entity.UserEntity
-import plus.maa.backend.repository.ktorm.UserRepository
 import plus.maa.backend.service.UserService
 import java.time.Instant
 import java.util.Base64
@@ -138,7 +139,7 @@ class JwtServiceTest {
         val users = mockk<UserRepository>()
         val user = UserEntity(userId = 42, status = 1, pwdUpdateTime = Instant.ofEpochMilli(millis - 1))
         every { users.findById(42L) } returns user
-        val userService = UserService(users, mockk(), jwt)
+        val userService = UserService(users, mockk(), jwt, LocalCaches())
         val response = userService.refreshToken(token)
         assertEquals(token, response.refreshToken)
         assertEquals("42", jwt.verifyIdentity(response.token).subject)
@@ -154,7 +155,7 @@ class JwtServiceTest {
         val users = mockk<UserRepository>()
         every { users.findById(42L) } returns UserEntity(userId = 42, status = 2)
 
-        val response = UserService(users, mockk(), service).refreshToken(old)
+        val response = UserService(users, mockk(), service, LocalCaches()).refreshToken(old)
         assertNotEquals(old, response.refreshToken)
         assertEquals("42", service.verifyAndParseRefreshToken(response.refreshToken).subject)
         assertEquals(listOf("0", "1", "2"), service.verifyIdentity(response.token).authorities.toList())

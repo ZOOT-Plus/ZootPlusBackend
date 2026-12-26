@@ -12,13 +12,4 @@ data class UserEntity(
     var pwdUpdateTime: Instant = Instant.MIN,
     var followingCount: Int = 0,
     var fansCount: Int = 0,
-) {
-    companion object {
-        val UNKNOWN = UserEntity(
-            userId = 0L,
-            userName = "未知用户",
-            email = "unknown@unknown.unknown",
-            password = "unknown",
-        )
-    }
-}
+)

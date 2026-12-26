@@ -3,12 +3,12 @@ package plus.maa.backend.ktor
 import io.swagger.v3.oas.annotations.media.Schema
 import jakarta.validation.constraints.Email
 import jakarta.validation.constraints.Max
+import jakarta.validation.constraints.Min
 import jakarta.validation.constraints.NotBlank
 import jakarta.validation.constraints.NotEmpty
 import jakarta.validation.constraints.NotNull
 import jakarta.validation.constraints.Pattern
 import jakarta.validation.constraints.Positive
-import jakarta.validation.constraints.PositiveOrZero
 import jakarta.validation.constraints.Size
 import kotlinx.serialization.ExperimentalSerializationApi
 import kotlinx.serialization.SerialName
@@ -177,7 +177,7 @@ internal class ApiModels {
                 is Email -> put("format", "email")
                 is Max -> put("maximum", annotation.value)
                 is Positive -> put("exclusiveMinimum", 0)
-                is PositiveOrZero -> put("minimum", 0)
+                is Min -> put("minimum", annotation.value)
                 is Pattern -> put("pattern", annotation.regexp)
                 else -> annotation.annotationClass.findAnnotation<Pattern>()?.let { put("pattern", it.regexp) }
             }

@@ -1,11 +1,9 @@
 package plus.maa.backend.ktor
 
-import io.ktor.http.HttpHeaders
 import io.ktor.openapi.GenericElement
 import io.ktor.openapi.JsonSchema
 import io.ktor.openapi.JsonType
 import io.ktor.server.request.queryString
-import io.ktor.server.response.header
 import io.ktor.server.routing.Route
 import io.ktor.server.routing.get
 import kotlinx.serialization.builtins.serializer
@@ -16,20 +14,16 @@ import plus.maa.backend.service.level.LevelCachePolicy
 
 internal fun Route.levelRoutes() {
     get {
-        call.success { levels.arkLevelInfos }
+        call.cachedSuccess(blocking { levels.arkLevelInfos }, "private, no-cache")
     }.doc<List<ArkLevelInfo>>("getLevels", "获取关卡数据", "关卡数据")
     get("v2") {
         val params = call.request.queryParameters
         val lite = params.boolean("lite", false)
         val withSize = params.boolean("withSize", false)
         val version = params["v"]
-        call.success {
-            val snapshot = v2.snapshot(lite)
-            val policy = LevelCachePolicy.cacheControl(version, snapshot.version, call.request.queryString(), lite, withSize)
-            call.response.header(HttpHeaders.CacheControl, policy)
-            call.response.header(HttpHeaders.ETag, "W/\"${snapshot.version}\"")
-            snapshot.toPayload(withSize)
-        }
+        val payload = blocking { v2.snapshot(lite).toPayload(withSize) }
+        val policy = LevelCachePolicy.cacheControl(version, payload.version, call.request.queryString(), lite, withSize)
+        call.cachedSuccess(payload, policy, payload.version)
     }.doc<LevelPayload>(
         "getLevelsV2",
         "获取关卡数据（v2，内容寻址）",
@@ -46,8 +40,8 @@ internal fun Route.levelRoutes() {
         }
     }
     get("v2/version") {
-        call.response.header(HttpHeaders.CacheControl, LevelCachePolicy.SHORT)
-        call.success { LevelVersions(v2.snapshot(false).version, v2.snapshot(true).version) }
+        val versions = blocking { LevelVersions(v2.snapshot(false).version, v2.snapshot(true).version) }
+        call.cachedSuccess(versions, LevelCachePolicy.SHORT)
     }.doc<LevelVersions>(
         "getLevelVersions",
         "获取关卡数据版本号（v2）",

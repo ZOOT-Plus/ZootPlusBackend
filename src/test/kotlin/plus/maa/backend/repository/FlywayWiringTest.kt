@@ -17,8 +17,8 @@ import org.junit.jupiter.api.Test
 import org.junit.jupiter.api.io.TempDir
 import plus.maa.backend.config.JdbiConfig
 import plus.maa.backend.ktor.configureBackend
+import plus.maa.backend.repository.CopilotRepository
 import plus.maa.backend.repository.entity.CopilotEntity
-import plus.maa.backend.repository.ktorm.CopilotRepository
 import java.nio.file.Files
 import java.nio.file.Path
 import kotlin.io.path.writeText

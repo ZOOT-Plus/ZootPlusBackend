@@ -1,4 +1,4 @@
-package plus.maa.backend.repository.ktorm
+package plus.maa.backend.repository
 
 import org.junit.jupiter.api.Assertions.assertEquals
 import org.junit.jupiter.api.Assertions.assertFalse
@@ -35,7 +35,7 @@ class CopilotRepositoryTest : TestDbSupport() {
         assertEquals(explicit, repo.findById("42"))
         repo.save(copilot)
         assertEquals(1L, copilot.copilotId)
-        assertEquals(copilot, repo.findByCopilotId(copilot.copilotId))
+        assertEquals(copilot, repo.findById(copilot.copilotId))
     }
 
     @Test
@@ -60,15 +60,15 @@ class CopilotRepositoryTest : TestDbSupport() {
     @Test
     fun overlappingEditsToTheSameCopilotKeepTheirOwnSnapshots() {
         val id = repo.insertEntity(copilot).copilotId
-        val settings = repo.findByCopilotId(id)!!
-        val edit = repo.findByCopilotId(id)!!
+        val settings = repo.findById(id)!!
+        val edit = repo.findById(id)!!
         edit.status = CopilotSetStatus.PRIVATE
         edit.title = "private"
         repo.updateEntity(edit)
 
         settings.notification = true
         repo.updateEntity(settings)
-        assertEquals(edit.copy(notification = true), repo.findByCopilotId(id))
+        assertEquals(edit.copy(notification = true), repo.findById(id))
     }
 
     @Test
@@ -85,9 +85,9 @@ class CopilotRepositoryTest : TestDbSupport() {
             )
         }
 
-        assertTrue(repo.existsByCopilotId(first.copilotId))
-        assertFalse(repo.existsByCopilotId(999))
-        assertEquals(deleted, repo.findByCopilotId(deleted.copilotId))
+        assertTrue(repo.existsById(first.copilotId))
+        assertFalse(repo.existsById(999))
+        assertEquals(deleted, repo.findById(deleted.copilotId))
         assertNull(repo.findNotDeletedCopilotId(deleted.copilotId))
         assertEquals(first, repo.findNotDeletedCopilotId(first.copilotId))
         assertEquals(setOf(first, last), repo.getNotDeletedQuery().toSet())

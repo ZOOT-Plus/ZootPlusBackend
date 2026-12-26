@@ -2,11 +2,11 @@ package plus.maa.backend.task
 
 import kotlinx.coroutines.currentCoroutineContext
 import kotlinx.coroutines.ensureActive
+import plus.maa.backend.repository.CopilotRepository
+import plus.maa.backend.repository.RatingRepository
 import plus.maa.backend.repository.RedisCache
 import plus.maa.backend.repository.entity.CopilotEntity
-import plus.maa.backend.repository.entity.Rating
-import plus.maa.backend.repository.ktorm.CopilotRepository
-import plus.maa.backend.repository.ktorm.RatingRepository
+import plus.maa.backend.repository.entity.RatingTarget
 import plus.maa.backend.service.CopilotService.Companion.getHotScore
 import plus.maa.backend.service.level.ArkLevelService
 import plus.maa.backend.service.model.RatingCount
@@ -86,7 +86,7 @@ class CopilotScoreRefreshTask(
 
     private fun counts(keys: Collection<String?>, rating: RatingType, startTime: LocalDateTime): List<RatingCount> {
         return ratingRepo.countByTypeKeyInRatingAfter(
-            Rating.KeyType.COPILOT,
+            RatingTarget.COPILOT,
             keys.filterNotNull(),
             rating,
             startTime,

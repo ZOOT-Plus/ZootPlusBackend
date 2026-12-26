@@ -5,9 +5,9 @@ import plus.maa.backend.common.controller.PagedDTO
 import plus.maa.backend.common.controller.toDto
 import plus.maa.backend.controller.response.message.SiteMessageInfo
 import plus.maa.backend.controller.response.message.UnreadMessageCountInfo
+import plus.maa.backend.repository.SiteMessageRepository
+import plus.maa.backend.repository.UserRepository
 import plus.maa.backend.repository.entity.SiteMessageEntity
-import plus.maa.backend.repository.ktorm.SiteMessageRepository
-import plus.maa.backend.repository.ktorm.UserRepository
 import java.time.LocalDateTime
 
 class SiteMessageService(

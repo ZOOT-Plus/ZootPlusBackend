@@ -2,8 +2,8 @@ package plus.maa.backend.controller.request.copilotset
 
 import io.swagger.v3.oas.annotations.media.Schema
 import jakarta.validation.constraints.Max
+import jakarta.validation.constraints.Min
 import jakarta.validation.constraints.Positive
-import jakarta.validation.constraints.PositiveOrZero
 import kotlinx.serialization.Serializable
 
 @Schema(title = "作业集列表查询接口参数")
@@ -13,7 +13,7 @@ data class CopilotSetQuery(
     @field:Positive(message = "页码必须为大于0的数字")
     val page: Int = 1,
     @field:Schema(title = "单页数据量")
-    @field:PositiveOrZero(message = "单页数据量必须为大于等于0的数字")
+    @field:Min(value = 1, message = "单页数据量必须为大于0的数字")
     @field:Max(value = 50, message = "单页大小不得超过50")
     val limit: Int = 10,
     @field:Schema(title = "查询关键词")

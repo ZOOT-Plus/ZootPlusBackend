@@ -1,12 +1,12 @@
-package plus.maa.backend.repository.ktorm
+package plus.maa.backend.repository
 
 import org.junit.jupiter.api.Assertions.assertEquals
 import org.junit.jupiter.api.Assertions.assertNull
 import org.junit.jupiter.api.Assertions.assertTrue
 import org.junit.jupiter.api.Test
 import plus.maa.backend.repository.TestDbSupport
-import plus.maa.backend.repository.entity.Rating
 import plus.maa.backend.repository.entity.RatingEntity
+import plus.maa.backend.repository.entity.RatingTarget
 import plus.maa.backend.service.model.RatingCount
 import plus.maa.backend.service.model.RatingType
 import java.time.LocalDateTime
@@ -15,7 +15,7 @@ class RatingRepositoryTest : TestDbSupport() {
     private val repository = RatingRepository(jdbi)
 
     private val time = LocalDateTime.of(2025, 1, 1, 12, 0)
-    private val vote = RatingEntity(type = Rating.KeyType.COPILOT, key = "a", userId = "u1", rating = RatingType.LIKE, rateTime = time)
+    private val vote = RatingEntity(type = RatingTarget.COPILOT, key = "a", userId = "u1", rating = RatingType.LIKE, rateTime = time)
 
     @Test
     fun insertOrGetReturnsTheOriginalVoteOnConflict() {
@@ -25,7 +25,7 @@ class RatingRepositoryTest : TestDbSupport() {
         assertEquals(first, repository.insertOrGet(vote.copy(rating = RatingType.NONE, rateTime = time.plusDays(1))))
         assertNull(repository.findByTypeAndKeyAndUserId(vote.type, "b", "u1"))
         assertNull(repository.findByTypeAndKeyAndUserId(vote.type, "a", "u2"))
-        assertNull(repository.findByTypeAndKeyAndUserId(Rating.KeyType.COMMENT, "a", "u1"))
+        assertNull(repository.findByTypeAndKeyAndUserId(RatingTarget.COMMENT, "a", "u1"))
         assertEquals(1L, repository.count())
     }
 
@@ -60,7 +60,7 @@ class RatingRepositoryTest : TestDbSupport() {
         repository.insertEntity(vote.copy(rateTime = time.minusDays(1)))
         repository.insertEntity(vote.copy(userId = "u2"))
         repository.insertEntity(vote.copy(userId = "u3", rating = RatingType.DISLIKE, rateTime = time.plusDays(1)))
-        repository.insertEntity(vote.copy(type = Rating.KeyType.COMMENT, key = "b", rateTime = time.plusDays(1)))
+        repository.insertEntity(vote.copy(type = RatingTarget.COMMENT, key = "b", rateTime = time.plusDays(1)))
 
         assertEquals(mapOf("a" to 3L, "b" to 1L), repository.getAllRatingCount().asCountMap())
         assertEquals(mapOf("a" to 1L, "b" to 1L), repository.getRatingCountAfter(time).asCountMap())
@@ -74,7 +74,7 @@ class RatingRepositoryTest : TestDbSupport() {
         repository.insertEntity(vote.copy(userId = "u3", rateTime = time.minusDays(1)))
         repository.insertEntity(vote.copy(key = "b"))
         repository.insertEntity(vote.copy(key = "c"))
-        repository.insertEntity(vote.copy(type = Rating.KeyType.COMMENT))
+        repository.insertEntity(vote.copy(type = RatingTarget.COMMENT))
         repository.insertEntity(vote.copy(userId = "u4", rating = RatingType.DISLIKE))
 
         fun counts(keys: List<String>) = repository.countByTypeKeyInRatingAfter(vote.type, keys, RatingType.LIKE, time)
@@ -87,7 +87,7 @@ class RatingRepositoryTest : TestDbSupport() {
         repository.insertEntity(vote.copy())
         repository.insertEntity(vote.copy(userId = "u2", rateTime = time.minusDays(1)))
         repository.insertEntity(vote.copy(userId = "u3", rating = RatingType.DISLIKE, rateTime = time.plusDays(1)))
-        repository.insertEntity(vote.copy(type = Rating.KeyType.COMMENT, rateTime = time.plusDays(2)))
+        repository.insertEntity(vote.copy(type = RatingTarget.COMMENT, rateTime = time.plusDays(2)))
         repository.insertEntity(vote.copy(key = "b"))
 
         assertEquals(mapOf("a" to time), repository.latestPositiveCopilotTimes(listOf("a", "missing")))

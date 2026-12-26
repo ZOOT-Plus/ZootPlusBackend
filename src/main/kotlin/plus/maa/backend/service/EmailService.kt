@@ -32,6 +32,9 @@ class EmailService(
         val props = Properties().apply {
             setProperty("mail.smtp.host", mail.host.ifBlank { "smtp.${InternetAddress(mail.from).address.substringAfter('@')}" })
             setProperty("mail.smtp.port", mail.port.toString())
+            setProperty("mail.smtp.connectiontimeout", "5000")
+            setProperty("mail.smtp.timeout", "10000")
+            setProperty("mail.smtp.writetimeout", "10000")
             setProperty("mail.smtp.auth", mail.pass.isNotBlank().toString())
             setProperty("mail.smtp.ssl.enable", mail.ssl.toString())
             setProperty("mail.smtp.starttls.enable", mail.starttls.toString())

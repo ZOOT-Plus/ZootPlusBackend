@@ -7,8 +7,8 @@ import plus.maa.backend.common.PageRequest
 import plus.maa.backend.controller.response.user.FollowStatusInfo
 import plus.maa.backend.controller.response.user.MaaUserInfo
 import plus.maa.backend.controller.response.user.RelationType
+import plus.maa.backend.repository.UserRepository
 import plus.maa.backend.repository.entity.toMaaUserInfo
-import plus.maa.backend.repository.ktorm.UserRepository
 import java.time.LocalDateTime
 import java.time.ZoneId
 

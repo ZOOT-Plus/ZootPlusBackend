@@ -1,4 +1,4 @@
-package plus.maa.backend.repository.ktorm
+package plus.maa.backend.repository
 
 import org.jdbi.v3.core.Jdbi
 import org.jdbi.v3.core.statement.UnableToExecuteStatementException
@@ -7,9 +7,9 @@ import plus.maa.backend.common.MaaResultException
 import plus.maa.backend.common.MaaStatusCode
 import plus.maa.backend.common.Page
 import plus.maa.backend.common.PageRequest
-import plus.maa.backend.repository.entity.MaaUser
 import plus.maa.backend.repository.entity.UserEntity
 import plus.maa.backend.repository.entity.UserFollowEntity
+import java.time.Instant
 import java.time.LocalDateTime
 
 class UserRepository(
@@ -48,28 +48,28 @@ class UserRepository(
         }
     }
 
-    fun findById(id: Any): UserEntity? {
+    fun findById(id: Long): UserEntity? {
         return jdbi.withHandle<UserEntity?, Exception> { handle ->
             handle.createQuery("SELECT * FROM \"user\" WHERE user_id = :id")
-                .bind("id", id as Long)
+                .bind("id", id)
                 .mapTo(UserEntity::class.java)
                 .findFirst()
                 .orElse(null)
         }
     }
 
-    fun deleteById(id: Any): Boolean {
+    fun deleteById(id: Long): Boolean {
         return jdbi.withHandle<Int, Exception> { handle ->
             handle.createUpdate("DELETE FROM \"user\" WHERE user_id = :id")
-                .bind("id", id as Long)
+                .bind("id", id)
                 .execute()
         } > 0
     }
 
-    fun existsById(id: Any): Boolean {
+    fun existsById(id: Long): Boolean {
         return jdbi.withHandle<Boolean, Exception> { handle ->
             handle.createQuery("SELECT 1 FROM \"user\" WHERE user_id = :id LIMIT 1")
-                .bind("id", id as Long)
+                .bind("id", id)
                 .mapTo(Int::class.java)
                 .findFirst()
                 .isPresent
@@ -96,27 +96,14 @@ class UserRepository(
         return entity.userId == 0L || !existsById(entity.userId)
     }
 
-    fun register(user: MaaUser): UserEntity = try {
-        insertEntity(createFromMaaUser(user))
+    fun register(user: UserEntity): UserEntity = try {
+        insertEntity(user.copy(userId = 0))
     } catch (e: UnableToExecuteStatementException) {
         val cause = e.cause as? PSQLException
         if (cause?.serverErrorMessage?.constraint != "idx_user_user_email") throw e
         throw MaaResultException(MaaStatusCode.MAA_USER_EXISTS, cause = e)
     }
 
-    fun createFromMaaUser(maaUser: MaaUser): UserEntity {
-        return UserEntity(
-            userName = maaUser.userName,
-            email = maaUser.email,
-            password = maaUser.password,
-            status = maaUser.status,
-            pwdUpdateTime = maaUser.pwdUpdateTime,
-            followingCount = maaUser.followingCount,
-            fansCount = maaUser.fansCount,
-        )
-    }
-
-    /** 注册后直接读取传入实体的 userId，须原地回填生成的主键。 */
     fun insertEntity(entity: UserEntity): UserEntity {
         val newId = jdbi.withHandle<Long, Exception> { handle ->
             if (entity.userId == 0L) {
@@ -186,6 +173,25 @@ class UserRepository(
             insertEntity(entity)
         } else {
             updateEntity(entity)
+        }
+    }
+
+    fun updateUserName(userId: Long, userName: String) {
+        jdbi.useHandle<Exception> { handle ->
+            handle.createUpdate("UPDATE \"user\" SET user_name = :userName WHERE user_id = :userId")
+                .bind("userName", userName)
+                .bind("userId", userId)
+                .execute()
+        }
+    }
+
+    fun updatePassword(userId: Long, password: String, pwdUpdateTime: Instant) {
+        jdbi.useHandle<Exception> { handle ->
+            handle.createUpdate("UPDATE \"user\" SET password = :password, pwd_update_time = :pwdUpdateTime WHERE user_id = :userId")
+                .bind("password", password)
+                .bind("pwdUpdateTime", pwdUpdateTime)
+                .bind("userId", userId)
+                .execute()
         }
     }
 
@@ -449,8 +455,6 @@ class UserRepository(
                 .isPresent
         }
     }
-
-    fun findByIdOrNull(id: Long): UserEntity? = findById(id)
 
     /** 按字面子串搜索，% 和 _ 不作通配符。 */
     fun searchByUserName(userName: String, offset: Int, limit: Int): List<UserEntity> {

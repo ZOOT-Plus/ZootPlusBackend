@@ -1,4 +1,4 @@
-package plus.maa.backend.repository.ktorm
+package plus.maa.backend.repository
 
 import org.jdbi.v3.core.Jdbi
 import org.jdbi.v3.core.kotlin.mapTo
@@ -116,29 +116,29 @@ class ArkLevelRepository(
         return entity
     }
 
-    fun findById(id: Any): ArkLevelEntity? {
+    fun findById(id: Long): ArkLevelEntity? {
         return jdbi.withHandleUnchecked { handle ->
             handle.createQuery("SELECT * FROM ark_level WHERE id = :id LIMIT 1")
-                .bind("id", id as Long)
+                .bind("id", id)
                 .mapTo<ArkLevelEntity>()
                 .findFirst()
                 .orElse(null)
         }
     }
 
-    fun deleteById(id: Any): Boolean {
+    fun deleteById(id: Long): Boolean {
         val deleted = jdbi.withHandleUnchecked { handle ->
             handle.createUpdate("DELETE FROM ark_level WHERE id = :id")
-                .bind("id", id as Long)
+                .bind("id", id)
                 .execute()
         }
         return deleted > 0
     }
 
-    fun existsById(id: Any): Boolean {
+    fun existsById(id: Long): Boolean {
         return jdbi.withHandleUnchecked { handle ->
             handle.createQuery("SELECT COUNT(*) FROM ark_level WHERE id = :id")
-                .bind("id", id as Long)
+                .bind("id", id)
                 .mapTo(Long::class.java)
                 .one() > 0L
         }

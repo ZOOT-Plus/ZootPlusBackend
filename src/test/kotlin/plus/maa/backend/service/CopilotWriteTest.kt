@@ -5,16 +5,21 @@ import io.mockk.mockk
 import io.mockk.spyk
 import io.mockk.verify
 import org.junit.jupiter.api.Test
+import plus.maa.backend.cache.LocalCaches
 import plus.maa.backend.common.MaaResultException
 import plus.maa.backend.common.MaaStatusCode
 import plus.maa.backend.common.serialization.httpJson
+import plus.maa.backend.config.external.MaaCopilotProperties
+import plus.maa.backend.controller.request.copilot.CopilotQueriesRequest
 import plus.maa.backend.controller.request.copilot.CopilotRatingReq
 import plus.maa.backend.controller.request.copilot.PrtsCUDRequest
+import plus.maa.backend.repository.CommentsAreaRepository
+import plus.maa.backend.repository.CopilotRepository
+import plus.maa.backend.repository.RatingRepository
 import plus.maa.backend.repository.RedisCache
 import plus.maa.backend.repository.TestDbSupport
+import plus.maa.backend.repository.entity.CommentsAreaEntity
 import plus.maa.backend.repository.entity.CopilotEntity
-import plus.maa.backend.repository.ktorm.CopilotRepository
-import plus.maa.backend.repository.ktorm.RatingRepository
 import plus.maa.backend.service.level.ArkLevelService
 import plus.maa.backend.service.model.CommentStatus
 import plus.maa.backend.service.model.CopilotSetStatus
@@ -24,6 +29,7 @@ import kotlin.test.assertNotNull
 
 class CopilotWriteTest : TestDbSupport() {
     private val repo = CopilotRepository(jdbi)
+    private val comments = CommentsAreaRepository(jdbi)
     private val ratings = spyk(RatingService(RatingRepository(jdbi)))
     private val levels = mockk<ArkLevelService> {
         every { findByLevelIdFuzzy(any()) } returns null
@@ -31,42 +37,55 @@ class CopilotWriteTest : TestDbSupport() {
     private val redis = mockk<RedisCache>(relaxed = true)
     private val service = CopilotService(
         repo, ratings, httpJson, levels, redis, mockk(relaxed = true),
-        mockk(relaxed = true), mockk(relaxed = true), mockk(), mockk(relaxed = true), mockk(relaxed = true),
+        LocalCaches(), comments, MaaCopilotProperties(), mockk(relaxed = true), mockk(relaxed = true),
         Runnable::run,
     )
 
     private val content = """{"stage_name":"s1","minimum_required":"v4.0.0","opers":[],"actions":[]}"""
 
     @Test
+    fun mixedCacheHitsPreserveCommentCountsOnThisAndLaterQueries() {
+        val a = repo.insertEntity(CopilotEntity(content = content)).copilotId
+        val b = repo.insertEntity(CopilotEntity(content = content)).copilotId
+        comments.insertEntity(CommentsAreaEntity(copilotId = a))
+        fun counts(vararg ids: Long) = service.queriesCopilot(null, CopilotQueriesRequest(copilotIds = ids.toList()))
+            .data.associate { it.id to it.commentsCount }
+
+        assertEquals(mapOf(a to 1L), counts(a))
+        assertEquals(mapOf(a to 1L, b to 0L), counts(a, b))
+        assertEquals(mapOf(a to 1L), counts(a))
+    }
+
+    @Test
     fun uploadDefaultsToPublicAndEditingWithoutStatusKeepsCurrentVisibility() {
         val id = service.upload(7, PrtsCUDRequest(content))
-        assertEquals(CopilotSetStatus.PUBLIC, repo.findByCopilotId(id)!!.status)
+        assertEquals(CopilotSetStatus.PUBLIC, repo.findById(id)!!.status)
         service.update(7, PrtsCUDRequest(content, id, CopilotSetStatus.PRIVATE))
-        assertEquals(CopilotSetStatus.PRIVATE, repo.findByCopilotId(id)!!.status)
+        assertEquals(CopilotSetStatus.PRIVATE, repo.findById(id)!!.status)
 
         val changed = content.replace("s1", "s2")
         service.update(7, PrtsCUDRequest(changed, id))
-        val edited = repo.findByCopilotId(id)!!
+        val edited = repo.findById(id)!!
         assertEquals("s2", edited.stageName)
         assertEquals(changed, edited.content)
         assertEquals(CopilotSetStatus.PRIVATE, edited.status)
 
         service.update(7, PrtsCUDRequest(changed, id, CopilotSetStatus.PUBLIC))
-        assertEquals(CopilotSetStatus.PUBLIC, repo.findByCopilotId(id)!!.status)
+        assertEquals(CopilotSetStatus.PUBLIC, repo.findById(id)!!.status)
     }
 
     @Test
     fun switchesAndDeletionPreserveVisibilityAndCounts() {
         val id = repo.insertEntity(CopilotEntity(uploaderId = 7, status = CopilotSetStatus.PRIVATE, likeCount = 3)).copilotId
-        val before = repo.findByCopilotId(id)!!
+        val before = repo.findById(id)!!
         service.notificationStatus(7, id, true)
         val notified = before.copy(notification = true)
-        assertEquals(notified, repo.findByCopilotId(id))
+        assertEquals(notified, repo.findById(id))
         service.commentStatus(7, id, CommentStatus.DISABLED)
         val disabled = notified.copy(commentStatus = CommentStatus.DISABLED)
-        assertEquals(disabled, repo.findByCopilotId(id))
+        assertEquals(disabled, repo.findById(id))
         service.delete(7, id)
-        val deleted = repo.findByCopilotId(id)!!
+        val deleted = repo.findById(id)!!
         assertNotNull(deleted.deleteTime)
         assertEquals(disabled.copy(delete = true, deleteTime = deleted.deleteTime), deleted)
     }
@@ -77,11 +96,11 @@ class CopilotWriteTest : TestDbSupport() {
         val id = repo.insertEntity(CopilotEntity(uploaderId = 7, content = "{}")).copilotId
         every { ratings.rateCopilot(any(), any(), any()) } answers {
             service.update(7, PrtsCUDRequest(content, id, CopilotSetStatus.PRIVATE))
-            assertEquals(CopilotSetStatus.PRIVATE, repo.findByCopilotId(id)!!.status)
+            assertEquals(CopilotSetStatus.PRIVATE, repo.findById(id)!!.status)
             callOriginal()
         }
         service.rates("123", CopilotRatingReq(id, "Like"))
-        val updated = repo.findByCopilotId(id)!!
+        val updated = repo.findById(id)!!
         assertEquals(CopilotSetStatus.PRIVATE, updated.status)
         assertEquals("s1", updated.stageName)
         assertEquals(1L, updated.likeCount)
@@ -92,11 +111,11 @@ class CopilotWriteTest : TestDbSupport() {
         val id = repo.insertEntity(CopilotEntity(uploaderId = 7, content = "{}")).copilotId
         every { ratings.rateCopilot(any(), any(), any()) } answers {
             service.delete(7, id)
-            assertEquals(true, repo.findByCopilotId(id)!!.delete)
+            assertEquals(true, repo.findById(id)!!.delete)
             callOriginal()
         }
         service.rates("123", CopilotRatingReq(id, "Like"))
-        val updated = repo.findByCopilotId(id)!!
+        val updated = repo.findById(id)!!
         assertEquals(true, updated.delete)
         assertNotNull(updated.deleteTime)
         assertEquals(1L, updated.likeCount)
@@ -108,7 +127,7 @@ class CopilotWriteTest : TestDbSupport() {
         val id = repo.insertEntity(CopilotEntity(uploaderId = 7)).copilotId
         val like = CopilotRatingReq(id, "Like")
         repeat(2) { service.rates("123", like) }
-        val updated = repo.findByCopilotId(id)!!
+        val updated = repo.findById(id)!!
         assertEquals(1L, updated.likeCount)
         assertEquals(10, updated.ratingLevel)
         assertEquals(1.0, updated.ratingRatio)
@@ -125,7 +144,7 @@ class CopilotWriteTest : TestDbSupport() {
         val dislike = CopilotRatingReq(id, "Dislike")
         repeat(4) { service.rates(it.toString(), dislike) }
         service.rates("0", CopilotRatingReq(id, "Like"))
-        val updated = repo.findByCopilotId(id)!!
+        val updated = repo.findById(id)!!
         assertEquals(1L, updated.likeCount)
         assertEquals(3L, updated.dislikeCount)
         assertEquals(3, updated.ratingLevel)

@@ -2,6 +2,7 @@ package plus.maa.backend.service
 
 import at.favre.lib.crypto.bcrypt.BCrypt
 import at.favre.lib.crypto.bcrypt.LongPasswordStrategies
+import plus.maa.backend.cache.LocalCaches
 import plus.maa.backend.common.MaaResultException
 import plus.maa.backend.common.MaaStatusCode
 import plus.maa.backend.controller.request.user.LoginDTO
@@ -12,10 +13,8 @@ import plus.maa.backend.controller.request.user.UserInfoUpdateDTO
 import plus.maa.backend.controller.response.user.MaaLoginRsp
 import plus.maa.backend.controller.response.user.MaaUserInfo
 import plus.maa.backend.controller.response.user.RelationType
-import plus.maa.backend.repository.entity.MaaUser
+import plus.maa.backend.repository.UserRepository
 import plus.maa.backend.repository.entity.UserEntity
-import plus.maa.backend.repository.entity.toMaaUser
-import plus.maa.backend.repository.ktorm.UserRepository
 import plus.maa.backend.service.jwt.JwtExpiredException
 import plus.maa.backend.service.jwt.JwtInvalidException
 import plus.maa.backend.service.jwt.JwtService
@@ -23,12 +22,14 @@ import plus.maa.backend.service.jwt.JwtToken
 import java.time.Instant
 import java.time.temporal.ChronoUnit
 import java.util.concurrent.Semaphore
-import plus.maa.backend.cache.InternalComposeCache as Cache
+
+internal const val UNKNOWN_USER_NAME = "未知用户"
 
 class UserService(
     private val userRepository: UserRepository,
     private val emailService: EmailService,
     private val jwtService: JwtService,
+    private val caches: LocalCaches,
 ) {
     fun login(loginDTO: LoginDTO): MaaLoginRsp {
         val user = userRepository.findByEmail(loginDTO.email)
@@ -72,14 +73,11 @@ class UserService(
             throw MaaResultException(MaaStatusCode.PASSWORD_CHANGE_COOLDOWN)
         }
         validateNewPassword(rawPassword)
-        savePassword(userEntity, rawPassword)
+        savePassword(userId, rawPassword)
     }
 
-    private fun savePassword(userEntity: UserEntity, rawPassword: String) {
-        userEntity.password = Passwords.encode(rawPassword)
-        userEntity.pwdUpdateTime = Instant.now()
-        userRepository.save(userEntity)
-        Cache.invalidateMaaUserById(userEntity.userId.toString())
+    private fun savePassword(userId: Long, rawPassword: String) {
+        userRepository.updatePassword(userId, Passwords.encode(rawPassword), Instant.now())
     }
 
     private fun validateUserName(name: String) {
@@ -94,16 +92,16 @@ class UserService(
 
         emailService.verifyVCode(registerDTO.email, registerDTO.registrationToken)
 
-        val maaUser = MaaUser(
+        val user = UserEntity(
             userName = userName,
             email = registerDTO.email,
             password = Passwords.encode(registerDTO.password),
             status = 1,
             pwdUpdateTime = Instant.now(),
         )
-        return MaaUserInfo(userRepository.register(maaUser)).also {
-            Cache.invalidateMaaUserById(it.id)
-        }
+        val registered = userRepository.register(user)
+        caches.userNames.invalidate(registered.userId)
+        return MaaUserInfo(registered)
     }
 
     fun updateUserInfo(userId: Long, updateDTO: UserInfoUpdateDTO) {
@@ -113,9 +111,8 @@ class UserService(
             return
         }
         validateUserName(newName)
-        userEntity.userName = newName
-        userRepository.save(userEntity)
-        Cache.invalidateMaaUserById(userId.toString())
+        userRepository.updateUserName(userId, newName)
+        caches.userNames.invalidate(userId)
     }
 
     fun refreshToken(token: String): MaaLoginRsp {
@@ -141,7 +138,7 @@ class UserService(
         emailService.verifyVCode(passwordResetDTO.email, passwordResetDTO.activeCode)
         val userEntity = userRepository.findByEmail(passwordResetDTO.email)
             ?: throw MaaResultException(MaaStatusCode.MAA_USER_NOT_FOUND)
-        savePassword(userEntity, passwordResetDTO.password)
+        savePassword(userEntity.userId, passwordResetDTO.password)
     }
 
     fun checkUserExistByEmail(email: String) {
@@ -155,38 +152,23 @@ class UserService(
         emailService.sendVCode(regDTO.email)
     }
 
-    fun findByUserIdOrDefault(id: Long) = userRepository.findById(id) ?: UserEntity.UNKNOWN
+    fun userName(id: Long): String = caches.userNames.get(id) { userRepository.findById(it)?.userName ?: UNKNOWN_USER_NAME }
 
-    fun findByUserIdOrDefaultInCache(id: Long): UserEntity {
-        return Cache.getMaaUserCache(id.toString()) { findByUserIdOrDefault(id) }
+    fun userNames(ids: List<Long>): Map<Long, String> = caches.userNames.getAll(ids) { missing ->
+        userRepository.findAllById(missing).associate { it.userId to it.userName }
     }
 
-    fun findByUsersId(ids: Iterable<Long>): UserDict {
-        return userRepository.findAllById(ids).map { it.toMaaUser() }.let { UserDict(it) }
-    }
+    fun usersById(ids: Iterable<Long>): Map<Long, UserEntity> = userRepository.findAllById(ids).associateBy { it.userId }
 
-    class UserDict(users: List<MaaUser>) {
-        private val userMap = users.associateBy { it.userId!! }
-        operator fun get(id: Long): MaaUser? = userMap[id.toString()]
-        fun getOrDefault(id: Long) = get(id) ?: MaaUser.UNKNOWN
-    }
-
-    fun get(userId: Long): MaaUserInfo? = userRepository.findById(userId)?.run(::MaaUserInfo)
+    fun getProfile(userId: Long): MaaUserInfo = userRepository.findById(userId)?.let(::MaaUserInfo)
+        ?: throw MaaResultException(MaaStatusCode.USER_PROFILE_NOT_FOUND)
 
     fun search(userName: String, offset: Int, limit: Int): List<UserEntity> {
         return userRepository.searchByUserName(userName, offset, limit)
     }
 
-    fun getMe(userId: Long): MaaUserInfo {
-        val userEntity = userRepository.findById(userId)
-            ?: throw MaaResultException(MaaStatusCode.USER_PROFILE_NOT_FOUND)
-        return MaaUserInfo(userEntity)
-    }
-
     fun getWithRelation(targetId: Long, currentUserId: Long?): MaaUserInfo {
-        val userEntity = userRepository.findById(targetId)
-            ?: throw MaaResultException(MaaStatusCode.USER_PROFILE_NOT_FOUND)
-        val base = MaaUserInfo(userEntity)
+        val base = getProfile(targetId)
         if (currentUserId == null) return base
         val relation = resolveRelation(currentUserId, targetId)
         return base.copy(
@@ -197,10 +179,9 @@ class UserService(
 
     fun getBatchUserInfos(ids: List<Long>, currentUserId: Long?): List<MaaUserInfo> {
         if (ids.isEmpty()) return emptyList()
-        val users = userRepository.findAllById(ids)
-        val userMap = users.associateBy { it.userId }
+        val userMap = usersById(ids)
         if (currentUserId == null) {
-            return ids.mapNotNull { userMap[it] }.map { MaaUserInfo(it) }
+            return ids.mapNotNull { userMap[it]?.let(::MaaUserInfo) }
         }
         val iFollowIds = userRepository.getFollowedTargetIds(currentUserId, ids)
         val theyFollowMeIds = userRepository.getFollowerTargetIds(ids, currentUserId)
@@ -233,11 +214,6 @@ class UserService(
             theyFollow -> RelationType.FOLLOWED_BY
             else -> RelationType.NONE
         }
-    }
-
-    @Suppress("unused")
-    private fun isAllChinese(input: String): Boolean {
-        return input.all { it in '\u4e00'..'\u9fa5' }
     }
 }
 

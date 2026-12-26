@@ -6,6 +6,8 @@ import com.nimbusds.jose.JWSHeader
 import com.nimbusds.jose.JWSObject
 import com.nimbusds.jose.Payload
 import com.nimbusds.jose.crypto.MACSigner
+import io.mockk.coEvery
+import io.mockk.coVerify
 import io.mockk.every
 import io.mockk.mockk
 import io.mockk.verify
@@ -24,22 +26,23 @@ import kotlinx.serialization.json.jsonPrimitive
 import kotlinx.serialization.json.long
 import kotlinx.serialization.json.put
 import org.junit.jupiter.api.Test
+import plus.maa.backend.cache.LocalCaches
 import plus.maa.backend.common.serialization.httpJson
 import plus.maa.backend.config.external.Jwt
 import plus.maa.backend.config.external.MaaCopilotProperties
 import plus.maa.backend.controller.request.copilot.CopilotQueriesRequest
 import plus.maa.backend.controller.response.copilot.ArkLevelInfo
+import plus.maa.backend.repository.CommentsAreaRepository
+import plus.maa.backend.repository.CopilotRepository
+import plus.maa.backend.repository.CopilotSetRepository
+import plus.maa.backend.repository.RatingRepository
 import plus.maa.backend.repository.RedisCache
+import plus.maa.backend.repository.SiteMessageRepository
 import plus.maa.backend.repository.TestDbSupport
+import plus.maa.backend.repository.UserRepository
 import plus.maa.backend.repository.entity.ArkLevelEntity
 import plus.maa.backend.repository.entity.CopilotEntity
 import plus.maa.backend.repository.entity.UserEntity
-import plus.maa.backend.repository.ktorm.CommentsAreaRepository
-import plus.maa.backend.repository.ktorm.CopilotRepository
-import plus.maa.backend.repository.ktorm.CopilotSetRepository
-import plus.maa.backend.repository.ktorm.RatingRepository
-import plus.maa.backend.repository.ktorm.SiteMessageRepository
-import plus.maa.backend.repository.ktorm.UserRepository
 import plus.maa.backend.service.CommentsAreaService
 import plus.maa.backend.service.CopilotService
 import plus.maa.backend.service.CopilotSetService
@@ -96,7 +99,7 @@ abstract class RoutesContract : TestDbSupport() {
         every { snapshot(true) } returns LevelSnapshot(lite, rows)
     }
     protected val recommendations = mockk<OperatorRecommendationService> {
-        every { recommend(any()) } returns
+        coEvery { recommend(any()) } returns
             RecommendationResult("2026-07-10T12:00:00", 3, 0, 0, 0, emptyList(), emptyList(), emptyList(), emptyList())
     }
     protected val levelTask = mockk<ArkLevelSyncTask>(relaxed = true)
@@ -113,15 +116,17 @@ abstract class RoutesContract : TestDbSupport() {
     }
     protected val userRepo = UserRepository(jdbi)
     protected val email = mockk<EmailService>(relaxed = true)
-    protected val users = UserService(userRepo, email, jwt)
+    protected val localCaches = LocalCaches()
+    protected val users = UserService(userRepo, email, jwt, localCaches)
     protected val sets = CopilotSetService(CopilotSetRepository(jdbi), RedisCache(60, valkey), users, Runnable::run)
     private val ratings = RatingService(RatingRepository(jdbi))
     protected val messages = SiteMessageService(SiteMessageRepository(jdbi), userRepo)
     protected val follows = UserFollowService(userRepo)
-    protected val comments = CommentsAreaService(CommentsAreaRepository(jdbi), ratings, repo, users, email, mockk(relaxed = true))
+    protected val comments =
+        CommentsAreaService(CommentsAreaRepository(jdbi), ratings, repo, users, email, mockk(relaxed = true), localCaches)
     protected val service = CopilotService(
         repo, ratings, httpJson, levels, RedisCache(60, valkey),
-        users, userRepo, CommentsAreaRepository(jdbi), properties,
+        users, localCaches, CommentsAreaRepository(jdbi), properties,
         mockk(relaxed = true) { every { json } returns httpJson }, mockk(relaxed = true), Runnable::run,
     )
 
@@ -308,7 +313,30 @@ abstract class RoutesContract : TestDbSupport() {
             val response = query(params)
             val error = response.check(200, 400)
             assertContains(error.getValue("message").jsonPrimitive.content, "参数校验错误:")
-            assertEquals("private, no-cache", response.cacheControl)
+            assertEquals("no-store", response.cacheControl)
+            assertEquals(null, response.etag)
+        }
+    }
+
+    @Test
+    fun serializationErrorsAreNotCached() = routes {
+        repo.save(CopilotEntity(content = "{}", hotScore = Double.NaN))
+        val response = query("copilotIds=1")
+        response.check(code = 500)
+        assertEquals("no-store", response.cacheControl)
+        assertEquals(null, response.etag)
+    }
+
+    @Test
+    fun failedQueriesCannotBeReusedByConditionalRequests() = routes {
+        every { levels.queryLevelInfosByKeyword("fail") } throws IllegalStateException()
+        every { levels.arkLevelInfos } throws IllegalStateException()
+        every { v2.snapshot(any()) } throws IllegalStateException()
+        for (path in listOf("/copilot/query?levelKeyword=fail", "/arknights/level", "/arknights/level/v2", "/arknights/level/v2/version")) {
+            val response = send(path, null, null, "W/\"$full\"")
+            response.check(code = 500)
+            assertEquals("no-store", response.cacheControl)
+            assertEquals(null, response.etag)
         }
     }
 
@@ -354,7 +382,7 @@ abstract class RoutesContract : TestDbSupport() {
             }
             val id = upload(body.toString(), token(7, 2)).check().getValue("data").jsonPrimitive.long
             assertEquals(i + 1L, id)
-            val row = assertNotNull(repo.findByCopilotId(id))
+            val row = assertNotNull(repo.findById(id))
             assertEquals(7L, row.uploaderId)
             assertEquals(if (i == 2) CopilotType.VIDEO else CopilotType.PRTS, row.type)
         }
@@ -383,12 +411,12 @@ abstract class RoutesContract : TestDbSupport() {
         send("/copilot/get/1", null, null, null).check()
         send("/copilot/ban?copilotId=1&status=DISABLED", owner, null, null).check()
         send("/copilot/status?id=1&status=1", owner, null, null).check()
-        val row = assertNotNull(repo.findByCopilotId(1))
+        val row = assertNotNull(repo.findById(1))
         assertTrue(row.notification)
         assertEquals("DISABLED", row.commentStatus.name)
         send("/copilot/rating", null, """{"id":1,"rating":"bad"}""", null).check(code = 400)
         for (who in listOf(null, null, other)) send("/copilot/rating", who, """{"id":1,"rating":"Like"}""", null).check()
-        assertEquals(2L, repo.findByCopilotId(1)?.likeCount)
+        assertEquals(2L, repo.findById(1)?.likeCount)
         send("/copilot/delete", other, """{"id":1}""", null).check(code = 400)
         assertEquals(1L, repo.countNotDeleted())
         send("/copilot/delete", owner, """{"id":1}""", null).check()
@@ -411,6 +439,7 @@ abstract class RoutesContract : TestDbSupport() {
         send("/set/remove", owner, change, null).check()
         send("/set/update", owner, """{"id":$id,"status":"PUBLIC"}""", null).check()
         assertEquals(listOf(1L), send("/set/query", null, """{"limit":51}""", null).ids())
+        send("/set/query", null, """{"limit":0}""", null).check(code = 400)
         val updated = send("/set/get?id=$id", null, null, null).check().getValue("data").jsonObject
         assertEquals(Json.parseToJsonElement("[4]"), updated["copilot_ids"])
         send("/set/delete", owner, """{"id":$id}""", null).check()
@@ -514,13 +543,13 @@ abstract class RoutesContract : TestDbSupport() {
         )) {
             send("$path?$invalid", null, null, null).check(code = 400)
         }
-        verify(exactly = 0) { recommendations.recommend(any()) }
+        coVerify(exactly = 0) { recommendations.recommend(any()) }
         val result = send(path, null, null, null)
         assertEquals("no-store", result.cacheControl)
         assertEquals(JsonPrimitive(3), result.check().getValue("data").jsonObject["algorithm_version"])
-        verify { recommendations.recommend(RecommendationQuery()) }
+        coVerify { recommendations.recommend(RecommendationQuery()) }
         send("$path?scope=HISTORY&days=0&coverage=0.9", null, null, null).check()
-        verify { recommendations.recommend(RecommendationQuery(scope = RecommendationScope.HISTORY, days = 0, coverage = 0.9)) }
+        coVerify { recommendations.recommend(RecommendationQuery(scope = RecommendationScope.HISTORY, days = 0, coverage = 0.9)) }
     }
 
     @Test

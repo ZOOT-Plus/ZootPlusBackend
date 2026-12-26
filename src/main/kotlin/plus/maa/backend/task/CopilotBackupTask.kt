@@ -6,9 +6,9 @@ import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.ensureActive
 import kotlinx.coroutines.withContext
 import plus.maa.backend.config.external.CopilotBackup
+import plus.maa.backend.repository.CopilotRepository
 import plus.maa.backend.repository.GithubBackup
 import plus.maa.backend.repository.GithubRepository
-import plus.maa.backend.repository.ktorm.CopilotRepository
 import plus.maa.backend.service.level.ArkLevelService
 import plus.maa.backend.service.model.CopilotSetStatus
 import java.time.LocalDateTime

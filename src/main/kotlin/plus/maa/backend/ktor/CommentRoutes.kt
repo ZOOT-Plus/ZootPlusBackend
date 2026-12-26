@@ -25,7 +25,7 @@ internal fun Route.commentRoutes() {
             orderBy = params["orderBy"],
             justSeeId = params.getOrFail<Long?>("justSeeId"),
         )
-        call.success { comments.queriesCommentsArea(query) }
+        call.success(blocking { comments.queriesCommentsArea(query) })
     }.doc<CommentsAreaInfo>("queriesCommentsArea", "分页查询评论", "评论区信息") {
         param<Long>("copilotId", required = true)
         param<Int>("page")
@@ -37,43 +37,33 @@ internal fun Route.commentRoutes() {
     authenticate("Jwt", optional = true) {
         post("rating") {
             val request = call.receive<CommentsRatingDTO>()
-            call.success {
-                comments.rates(call.viewerOrIp, request)
-                "成功"
-            }
+            blocking { comments.rates(call.viewerOrIp, request) }
+            call.success("成功")
         }.doc<String>("ratesComments", "为评论点赞", "点赞结果", body = typeOf<CommentsRatingDTO>())
     }
     authenticate("Jwt") {
         post("topping") {
             val request = call.receive<CommentsToppingDTO>()
-            call.success {
-                comments.topping(call.userId, request)
-                "成功"
-            }
+            blocking { comments.topping(call.userId, request) }
+            call.success("成功")
         }.doc<String>("toppingComments", "为评论置顶/取消置顶", "置顶/取消置顶结果", body = typeOf<CommentsToppingDTO>())
     }
     authenticate("Jwt") {
         install(contributorOnly)
         post("add") {
             val request = call.receive<CommentsAddDTO>()
-            call.success {
-                comments.addComments(call.userId, request)
-                "评论成功"
-            }
+            blocking { comments.addComments(call.userId, request) }
+            call.success("评论成功")
         }.doc<String>("sendComments", "发送评论", "发送评论结果", body = typeOf<CommentsAddDTO>())
         post("delete") {
             val request = call.receive<CommentsDeleteDTO>()
-            call.success {
-                comments.deleteComments(call.userId, request.commentId)
-                "评论已删除"
-            }
+            blocking { comments.deleteComments(call.userId, request.commentId) }
+            call.success("评论已删除")
         }.doc<String>("deleteComments", "删除评论", "评论删除结果", body = typeOf<CommentsDeleteDTO>())
         get("status") {
             val params = call.request.queryParameters
-            call.success {
-                comments.notificationStatus(call.userId, params.getOrFail<Long>("id"), params.boolean("status"))
-                "success"
-            }
+            blocking { comments.notificationStatus(call.userId, params.getOrFail<Long>("id"), params.boolean("status")) }
+            call.success("success")
         }.doc<String>("modifyStatus_1", "设置通知接收状态") { statusParams() }
     }
 }

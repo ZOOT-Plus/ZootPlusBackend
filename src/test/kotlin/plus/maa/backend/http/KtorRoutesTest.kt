@@ -33,7 +33,7 @@ class KtorRoutesTest : RoutesContract() {
                         properties.jwt.header,
                         Services(
                             system, jwt, service, users, email, sets, comments, follows, messages,
-                            levels, v2, recommendations, levelTask, backup, webhookKey, blockingIo,
+                            levels, v2, recommendations, levelTask, backup, webhookKey, blockingIo, localCaches,
                         ),
                     )
                 }

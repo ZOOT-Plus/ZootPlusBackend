@@ -30,7 +30,7 @@ internal fun Route.userRoutes() {
         install(anonymousOnly)
         post("login") {
             val request = call.receive<LoginDTO>()
-            call.success("登陆成功") { users.login(request) }
+            call.success(blocking { users.login(request) }, "登陆成功")
         }.doc<MaaLoginRsp>(
             "login",
             "用户登录",
@@ -42,7 +42,7 @@ internal fun Route.userRoutes() {
         )
         post("register") {
             val request = call.receive<RegisterDTO>()
-            call.success { users.register(request) }
+            call.success(blocking { users.register(request) })
         }.doc<MaaUserInfo>(
             "register",
             "用户注册",
@@ -54,7 +54,7 @@ internal fun Route.userRoutes() {
         )
         post("sendRegistrationToken") {
             val request = call.receive<SendRegistrationTokenDTO>()
-            call.success { users.sendRegistrationToken(request) }
+            call.success(blocking { users.sendRegistrationToken(request) })
         }.doc<Unit>(
             "sendRegistrationToken",
             "注册时发送验证码",
@@ -67,7 +67,7 @@ internal fun Route.userRoutes() {
     authenticate("Jwt", optional = true) {
         get("info") {
             val id = call.request.queryParameters.getOrFail<Long>("userId")
-            call.success { users.getWithRelation(id, call.viewerId) }
+            call.success(blocking { users.getWithRelation(id, call.viewerId) })
         }.doc<MaaUserInfo>(
             "getUserInfo",
             "查询用户信息",
@@ -78,7 +78,7 @@ internal fun Route.userRoutes() {
 
     post("refresh") {
         val request = call.receive<RefreshReq>()
-        call.success { users.refreshToken(request.refreshToken) }
+        call.success(blocking { users.refreshToken(request.refreshToken) })
     }.doc<MaaLoginRsp>(
         "refresh",
         "刷新token",
@@ -89,10 +89,11 @@ internal fun Route.userRoutes() {
     )
     post("password/reset") {
         val request = call.receive<PasswordResetDTO>()
-        call.success {
+        val result = blocking {
             users.checkUserExistByEmail(request.email)
             users.modifyPasswordByActiveCode(request)
         }
+        call.success(result)
     }.doc<Unit>(
         "passwordReset",
         "重置密码",
@@ -103,10 +104,11 @@ internal fun Route.userRoutes() {
     )
     post("password/reset_request") {
         val request = call.receive<PasswordResetVCodeDTO>()
-        call.success {
+        val result = blocking {
             users.checkUserExistByEmail(request.email)
             email.sendVCode(request.email)
         }
+        call.success(result)
     }.doc<Unit>(
         "passwordResetRequest",
         "发送用于重置密码的验证码",
@@ -120,7 +122,7 @@ internal fun Route.userRoutes() {
         val page = params.getOrFail<Int?>("page") ?: 1
         val size = params.getOrFail<Int?>("size") ?: 10
         if (size > 50) throw RequestError("查询用户量不能超过50")
-        call.success { users.search(name, (page - 1) * size, size).map(::MaaUserInfo) }
+        call.success(blocking { users.search(name, (page - 1) * size, size).map(::MaaUserInfo) })
     }.doc<List<MaaUserInfo>>(
         "searchUsers",
         "用户模糊搜索",
@@ -134,7 +136,7 @@ internal fun Route.userRoutes() {
 
     authenticate("Jwt") {
         get("me") {
-            call.success { users.getMe(call.userId) }
+            call.success(blocking { users.getProfile(call.userId) })
         }.doc<MaaUserInfo>(
             "getMe",
             "获取当前登录用户信息",
@@ -144,7 +146,7 @@ internal fun Route.userRoutes() {
         get("batch") {
             val ids = call.request.queryParameters.ids("ids") ?: throw MissingRequestParameterException("ids")
             if (ids.size > 50) throw RequestError("单次查询用户量不能超过50")
-            call.success { users.getBatchUserInfos(ids, call.userId) }
+            call.success(blocking { users.getBatchUserInfos(ids, call.userId) })
         }.doc<List<MaaUserInfo>>(
             "getBatchUserInfo",
             "批量获取用户信息",
@@ -153,11 +155,11 @@ internal fun Route.userRoutes() {
         ) { param<List<Long>>("ids", required = true) }
         post("update/password") {
             val request = call.receive<PasswordUpdateDTO>()
-            call.success { users.modifyPassword(call.userId, request.newPassword, request.originalPassword) }
+            call.success(blocking { users.modifyPassword(call.userId, request.newPassword, request.originalPassword) })
         }.doc<Unit>("updatePassword", "修改当前用户密码", "修改密码结果", description = "根据原密码", body = typeOf<PasswordUpdateDTO>())
         post("update/info") {
             val request = call.receive<UserInfoUpdateDTO>()
-            call.success { users.updateUserInfo(call.userId, request) }
+            call.success(blocking { users.updateUserInfo(call.userId, request) })
         }.doc<Unit>(
             "updateInfo",
             "更新用户详细信息",

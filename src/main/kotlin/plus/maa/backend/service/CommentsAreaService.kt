@@ -1,5 +1,6 @@
 package plus.maa.backend.service
 
+import plus.maa.backend.cache.LocalCaches
 import plus.maa.backend.common.MaaResultException
 import plus.maa.backend.common.MaaStatusCode
 import plus.maa.backend.common.Page
@@ -11,17 +12,14 @@ import plus.maa.backend.controller.request.comments.CommentsToppingDTO
 import plus.maa.backend.controller.response.comments.CommentsAreaInfo
 import plus.maa.backend.controller.response.comments.CommentsInfo
 import plus.maa.backend.controller.response.comments.SubCommentsInfo
+import plus.maa.backend.repository.CommentsAreaRepository
+import plus.maa.backend.repository.CopilotRepository
 import plus.maa.backend.repository.entity.CommentsAreaEntity
 import plus.maa.backend.repository.entity.CopilotEntity
-import plus.maa.backend.repository.entity.MaaUser
-import plus.maa.backend.repository.entity.toMaaUser
-import plus.maa.backend.repository.ktorm.CommentsAreaRepository
-import plus.maa.backend.repository.ktorm.CopilotRepository
 import plus.maa.backend.service.model.CommentStatus
 import plus.maa.backend.service.model.RatingType
 import plus.maa.backend.service.sensitiveword.SensitiveWordService
 import java.time.LocalDateTime
-import plus.maa.backend.cache.InternalComposeCache as Cache
 
 class CommentsAreaService(
     private val commentsAreaRepository: CommentsAreaRepository,
@@ -30,11 +28,12 @@ class CommentsAreaService(
     private val userService: UserService,
     private val emailService: EmailService,
     private val sensitiveWordService: SensitiveWordService,
+    private val caches: LocalCaches,
 ) {
     fun addComments(userId: Long, commentsAddDTO: CommentsAddDTO) {
         sensitiveWordService.validate(commentsAddDTO.message)
         val copilotId = commentsAddDTO.copilotId
-        val copilot = copilotRepository.findByCopilotId(copilotId)
+        val copilot = copilotRepository.findById(copilotId)
             ?: throw MaaResultException(MaaStatusCode.COPILOT_NOT_FOUND)
 
         if (copilot.commentStatus == CommentStatus.DISABLED && userId != copilot.uploaderId) {
@@ -65,7 +64,7 @@ class CommentsAreaService(
             deleteTime = null,
         )
         commentsAreaRepository.insertEntity(comment)
-        Cache.invalidateCommentCountById(copilotId)
+        caches.commentCounts.invalidate(copilotId)
     }
 
     private fun notifyRelatedUser(replierId: Long, message: String, copilot: CopilotEntity, parentComment: CommentsAreaEntity?) {
@@ -73,16 +72,15 @@ class CommentsAreaService(
         val receiverId = parentComment?.uploaderId ?: copilot.uploaderId
         if (receiverId == replierId) return
 
-        val userMap = userService.findByUsersId(listOf(receiverId, replierId))
+        val userMap = userService.usersById(listOf(receiverId, replierId))
         val receiver = userMap[receiverId] ?: return
-        val replier = userMap.getOrDefault(replierId)
 
         val targetMsg = parentComment?.message ?: copilot.title
         emailService.sendCommentNotification(
             receiver.email,
             receiver.userName,
             targetMsg,
-            replier.userName,
+            userMap[replierId]?.userName ?: "未知用户:(",
             message,
             "?op=${copilot.copilotId}",
         )
@@ -90,7 +88,7 @@ class CommentsAreaService(
 
     fun deleteComments(userId: Long, commentsId: Long) {
         val commentsArea = requireCommentsAreaById(commentsId)
-        val copilot = copilotRepository.findByCopilotId(commentsArea.copilotId)
+        val copilot = copilotRepository.findById(commentsArea.copilotId)
         if (userId != copilot?.uploaderId && userId != commentsArea.uploaderId) {
             throw MaaResultException(MaaStatusCode.COMMENT_DELETE_DENIED)
         }
@@ -100,7 +98,7 @@ class CommentsAreaService(
             commentsAreaRepository.softDeleteByMainCommentId(commentsId, now)
         }
         commentsAreaRepository.softDelete(commentsId, now)
-        Cache.invalidateCommentCountById(commentsArea.copilotId)
+        caches.commentCounts.invalidate(commentsArea.copilotId)
     }
 
     fun rates(userId: String, commentsRatingDTO: CommentsRatingDTO) {
@@ -111,7 +109,7 @@ class CommentsAreaService(
 
     fun topping(userId: Long, commentsToppingDTO: CommentsToppingDTO) {
         val commentsArea = requireCommentsAreaById(commentsToppingDTO.commentId)
-        val copilot = copilotRepository.findByCopilotId(commentsArea.copilotId)
+        val copilot = copilotRepository.findById(commentsArea.copilotId)
         if (userId != copilot?.uploaderId) throw MaaResultException(MaaStatusCode.COMMENT_PIN_DENIED)
 
         commentsAreaRepository.updateTopping(commentsArea.id, commentsToppingDTO.topping)
@@ -135,25 +133,18 @@ class CommentsAreaService(
             )
         }
 
-        val mainCommentIds = mainCommentsPage.mapNotNull { it.id }
-        val subCommentsList = if (mainCommentIds.isNotEmpty()) {
-            commentsAreaRepository.findByMainCommentId(mainCommentIds).onEach {
-                // 保留已删除回复的位置，不返回原文。
-                if (it.delete) it.message = ""
-            }
-        } else {
-            emptyList()
+        val subCommentsList = commentsAreaRepository.findByMainCommentId(mainCommentsPage.map { it.id }).onEach {
+            // 保留已删除回复的位置，不返回原文。
+            if (it.delete) it.message = ""
         }
 
         val subCommentGroups = subCommentsList.groupBy { it.mainCommentId }
-        val userFetcher = { id: Long ->
-            userService.findByUserIdOrDefaultInCache(id).toMaaUser()
-        }
+        val names = userService.userNames(mainCommentsPage.map { it.uploaderId } + subCommentsList.map { it.uploaderId })
         val commentsInfos = mainCommentsPage.map { mainComment ->
-            val subCommentsInfos = (subCommentGroups[mainComment.id] ?: emptyList()).map { c ->
-                buildSubCommentsInfo(c, userFetcher(c.uploaderId))
+            val subCommentsInfos = subCommentGroups[mainComment.id].orEmpty().map { c ->
+                buildSubCommentsInfo(c, names[c.uploaderId] ?: UNKNOWN_USER_NAME)
             }
-            buildMainCommentsInfo(mainComment, userFetcher(mainComment.uploaderId), subCommentsInfos)
+            buildMainCommentsInfo(mainComment, names[mainComment.uploaderId] ?: UNKNOWN_USER_NAME, subCommentsInfos)
         }
 
         return CommentsAreaInfo(
@@ -164,9 +155,9 @@ class CommentsAreaService(
         )
     }
 
-    private fun buildSubCommentsInfo(c: CommentsAreaEntity, user: MaaUser) = SubCommentsInfo(
+    private fun buildSubCommentsInfo(c: CommentsAreaEntity, userName: String) = SubCommentsInfo(
         commentId = c.id,
-        uploader = user.userName,
+        uploader = userName,
         uploaderId = c.uploaderId.toString(),
         message = c.message,
         uploadTime = c.uploadTime,
@@ -177,9 +168,9 @@ class CommentsAreaService(
         deleted = c.delete,
     )
 
-    private fun buildMainCommentsInfo(c: CommentsAreaEntity, user: MaaUser, subList: List<SubCommentsInfo>) = CommentsInfo(
+    private fun buildMainCommentsInfo(c: CommentsAreaEntity, userName: String, subList: List<SubCommentsInfo>) = CommentsInfo(
         commentId = c.id,
-        uploader = user.userName,
+        uploader = userName,
         uploaderId = c.uploaderId.toString(),
         message = c.message,
         uploadTime = c.uploadTime,

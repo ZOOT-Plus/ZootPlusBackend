@@ -10,15 +10,16 @@ import org.junit.jupiter.api.Assertions.assertNull
 import org.junit.jupiter.api.Assertions.assertTrue
 import org.junit.jupiter.api.BeforeEach
 import org.junit.jupiter.api.Test
+import plus.maa.backend.cache.LocalCaches
 import plus.maa.backend.controller.request.comments.CommentsRatingDTO
 import plus.maa.backend.controller.request.comments.CommentsToppingDTO
+import plus.maa.backend.repository.CommentsAreaRepository
+import plus.maa.backend.repository.CopilotRepository
+import plus.maa.backend.repository.RatingRepository
 import plus.maa.backend.repository.TestDbSupport
 import plus.maa.backend.repository.entity.CommentsAreaEntity
 import plus.maa.backend.repository.entity.CopilotEntity
-import plus.maa.backend.repository.entity.Rating
-import plus.maa.backend.repository.ktorm.CommentsAreaRepository
-import plus.maa.backend.repository.ktorm.CopilotRepository
-import plus.maa.backend.repository.ktorm.RatingRepository
+import plus.maa.backend.repository.entity.RatingTarget
 import plus.maa.backend.service.model.RatingType
 import java.util.concurrent.Callable
 import java.util.concurrent.Executors
@@ -82,7 +83,7 @@ class RatingServiceTest : TestDbSupport() {
         val comments = CommentsAreaRepository(jdbi)
         val id = comments.insertEntity(CommentsAreaEntity(copilotId = 100, uploaderId = 7)).id
         val ratings = spyk(service)
-        val area = CommentsAreaService(comments, ratings, copilots, mockk(), mockk(), mockk())
+        val area = CommentsAreaService(comments, ratings, copilots, mockk(), mockk(), mockk(), LocalCaches())
         every { ratings.rateComment(any(), any(), any()) } answers {
             area.topping(9, CommentsToppingDTO(id))
             area.notificationStatus(7, id, true)
@@ -104,8 +105,8 @@ class RatingServiceTest : TestDbSupport() {
         service.rateCopilot(100L, "user-1", RatingType.DISLIKE)
 
         assertEquals(2L, ratingRepository.count())
-        val comment = ratingRepository.findByTypeAndKeyAndUserId(Rating.KeyType.COMMENT, "100", "user-1")!!
-        val copilot = ratingRepository.findByTypeAndKeyAndUserId(Rating.KeyType.COPILOT, "100", "user-1")!!
+        val comment = ratingRepository.findByTypeAndKeyAndUserId(RatingTarget.COMMENT, "100", "user-1")!!
+        val copilot = ratingRepository.findByTypeAndKeyAndUserId(RatingTarget.COPILOT, "100", "user-1")!!
         assertEquals(RatingType.LIKE, comment.rating)
         assertEquals(RatingType.DISLIKE, copilot.rating)
         assertNotEquals(comment.id, copilot.id)

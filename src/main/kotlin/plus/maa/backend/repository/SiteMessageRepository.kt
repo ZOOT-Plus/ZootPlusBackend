@@ -1,4 +1,4 @@
-package plus.maa.backend.repository.ktorm
+package plus.maa.backend.repository
 
 import org.jdbi.v3.core.Jdbi
 import org.jdbi.v3.sqlobject.customizer.AllowUnusedBindings
@@ -161,11 +161,11 @@ class SiteMessageRepository(
 
     fun markAllRead(receiverId: Long, readAt: LocalDateTime): Int = dao.markAllRead(receiverId, readAt)
 
-    fun findById(id: Any): SiteMessageEntity? = dao.findById(id as Long)
+    fun findById(id: Long): SiteMessageEntity? = dao.findById(id)
 
-    fun deleteById(id: Any): Boolean = dao.deleteById(id as Long) > 0
+    fun deleteById(id: Long): Boolean = dao.deleteById(id) > 0
 
-    fun existsById(id: Any): Boolean = dao.existsById(id as Long)
+    fun existsById(id: Long): Boolean = dao.existsById(id)
 
     fun count(): Long = dao.count()
 

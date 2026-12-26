@@ -35,6 +35,7 @@ import io.ktor.server.request.path
 import io.ktor.server.response.ApplicationSendPipeline
 import io.ktor.server.response.header
 import io.ktor.server.response.respond
+import io.ktor.server.routing.RoutingContext
 import io.ktor.server.routing.RoutingRoot
 import io.ktor.server.routing.get
 import io.ktor.server.routing.openapi.describe
@@ -46,6 +47,7 @@ import jakarta.validation.Validator
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CoroutineDispatcher
 import kotlinx.coroutines.withContext
+import plus.maa.backend.cache.LocalCaches
 import plus.maa.backend.common.MaaResultException
 import plus.maa.backend.common.serialization.httpJson
 import plus.maa.backend.common.utils.IpUtil
@@ -87,6 +89,7 @@ class Services(
     val backup: CopilotBackupTask,
     val apiKey: String,
     val blockingIo: CoroutineDispatcher,
+    val caches: LocalCaches,
 )
 
 private val servicesKey = AttributeKey<Services>("services")
@@ -111,9 +114,25 @@ internal fun <T : Any> ApplicationCall.validate(value: T): T {
     return value
 }
 
-internal suspend inline fun <reified T> ApplicationCall.success(message: String? = null, crossinline action: suspend Services.() -> T) {
-    val result = withContext(services.blockingIo) { services.action() }
-    respond(MaaResult.success<T>(message, result))
+internal suspend fun <T> RoutingContext.blocking(action: Services.() -> T): T {
+    val services = call.services
+    return withContext(services.blockingIo) { services.action() }
+}
+
+internal suspend inline fun <reified T> ApplicationCall.success(data: T, message: String? = null) =
+    respond(MaaResult.success<T>(message, data))
+
+internal class ResponseCache(val control: String, val version: String?)
+private val responseCacheKey = AttributeKey<ResponseCache>("responseCache")
+
+internal suspend inline fun <reified T> ApplicationCall.cachedSuccess(data: T, control: String, version: String? = null) {
+    attributes.put(responseCacheKey, ResponseCache(control, version))
+    try {
+        success(data)
+    } finally {
+        // 序列化失败后，StatusPages 会在同一个 call 上重新发送错误响应。
+        attributes.remove(responseCacheKey)
+    }
 }
 
 internal class Forbidden : Exception()
@@ -169,16 +188,26 @@ fun Application.installApi(jwtHeader: String, services: Services, compression: B
     }
     // gzip 与未压缩响应共用弱 ETag，须在压缩前计算。
     sendPipeline.intercept(ApplicationSendPipeline.ContentEncoding) {
-        val query = context.request.local.method == HttpMethod.Get && context.request.path() in listOf("/copilot/query", "/arknights/level")
         context.response.header("X-Content-Type-Options", "nosniff")
         context.response.header("X-Frame-Options", "DENY")
         context.response.header("X-XSS-Protection", "0")
         context.response.header(HttpHeaders.Vary, "Access-Control-Request-Method, Access-Control-Request-Headers")
-        if (!context.response.headers.contains(HttpHeaders.CacheControl)) {
-            context.response.header(HttpHeaders.CacheControl, if (query) "private, no-cache" else "no-store")
+        val cache = context.attributes.getOrNull(responseCacheKey)
+        val content = subject as? OutgoingContent.ByteArrayContent
+        if (cache == null || content == null) {
+            context.response.header(HttpHeaders.CacheControl, "no-store")
+            return@intercept
         }
-        if (!query) return@intercept
-        val content = subject as? OutgoingContent.ByteArrayContent ?: return@intercept
+        context.response.header(HttpHeaders.CacheControl, cache.control)
+        if (cache.version != null) {
+            context.response.header(HttpHeaders.ETag, "W/\"${cache.version}\"")
+            return@intercept
+        }
+        if (context.request.local.method != HttpMethod.Get ||
+            context.request.path() !in listOf("/copilot/query", "/arknights/level")
+        ) {
+            return@intercept
+        }
         val digest = MessageDigest.getInstance("MD5").digest(content.bytes()).toHexString()
         context.response.header(HttpHeaders.ETag, "W/\"$digest\"")
     }
@@ -226,7 +255,7 @@ internal fun Application.registerRoutes(jwtHeader: String): RoutingRoot {
         route("/arknights/level") { levelRoutes() }.describe { tag("ArkLevelController") }
         route("/webhook") { webhookRoutes() }.describe { tag("Webhook") }
         get("/version") {
-            call.respond(MaaResult.success(call.services.system))
+            call.success(call.services.system)
         }.doc<MaaSystemInfo>("getSystemVersion", "获取服务版本", "构建版本和 Git 提交信息", description = "获取服务版本")
             .describe { tag("System") }
         route("/comments") { commentRoutes() }.describe { tag("CommentArea") }

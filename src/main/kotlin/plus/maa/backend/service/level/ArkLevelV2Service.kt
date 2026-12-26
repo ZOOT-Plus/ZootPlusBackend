@@ -3,8 +3,8 @@ package plus.maa.backend.service.level
 import com.github.benmanes.caffeine.cache.Caffeine
 import plus.maa.backend.controller.response.copilot.ArkLevelInfoV2
 import plus.maa.backend.controller.response.copilot.LevelPayload
+import plus.maa.backend.repository.ArkLevelRepository
 import plus.maa.backend.repository.entity.ArkLevelEntity
-import plus.maa.backend.repository.ktorm.ArkLevelRepository
 import java.nio.charset.StandardCharsets
 import java.security.MessageDigest
 import java.time.Duration
@@ -31,7 +31,7 @@ class ArkLevelV2Service(private val arkLevelRepo: ArkLevelRepository) {
         LevelSnapshot(version = digest(rows), rows = rows)
     }
 
-    fun onArkLevelsChanged(event: ArkLevelsSyncedEvent) {
+    fun onArkLevelsChanged() {
         // 切换缓存实例，仍在计算的旧快照只能写回旧实例。
         snapshots = newSnapshotCache()
         snapshot(lite = false)
@@ -49,7 +49,7 @@ class ArkLevelV2Service(private val arkLevelRepo: ArkLevelRepository) {
             rows.forEach { row ->
                 md5.update(encode(row).toByteArray(StandardCharsets.UTF_8))
             }
-            return md5.digest().joinToString("") { "%02x".format(it) }
+            return md5.digest().toHexString()
         }
 
         /** 与 ArkLevelInfoV2 的字段及空值处理保持一致。两个尺寸选项共用版本号，因此宽高始终参与摘要。 */

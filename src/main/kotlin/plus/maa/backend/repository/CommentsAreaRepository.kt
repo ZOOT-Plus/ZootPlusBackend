@@ -1,4 +1,4 @@
-package plus.maa.backend.repository.ktorm
+package plus.maa.backend.repository
 
 import org.jdbi.v3.core.Jdbi
 import org.jdbi.v3.core.kotlin.mapTo
@@ -112,23 +112,6 @@ class CommentsAreaRepository(
 
     private fun mainCommentPredicate(exists: Boolean): String = if (exists) "main_comment_id IS NOT NULL" else "main_comment_id IS NULL"
 
-    fun findByMainCommentId(commentsId: Long): List<CommentsAreaEntity> {
-        return jdbi.withHandleUnchecked { handle ->
-            handle.createQuery(
-                """
-                SELECT id, copilot_id, from_comment_id, uploader_id, message, like_count,
-                       dislike_count, upload_time, topping, "delete", delete_time,
-                       main_comment_id, notification
-                FROM comments_area
-                WHERE main_comment_id = :mainCommentId
-                """.trimIndent(),
-            )
-                .bind("mainCommentId", commentsId)
-                .mapTo<CommentsAreaEntity>()
-                .list()
-        }
-    }
-
     /** exists 为 true 时查回复，为 false 时查主评论。 */
     fun findByCopilotIdAndDeleteAndMainCommentIdExists(
         copilotId: Long,
@@ -169,33 +152,25 @@ class CommentsAreaRepository(
         }
     }
 
-    fun findByCopilotId(copilotIds: Collection<Long>, delete: Boolean): List<CommentsAreaEntity> {
-        if (copilotIds.isEmpty()) {
-            return emptyList()
-        }
-        val placeholders = copilotIds.indices.joinToString(", ") { ":id$it" }
+    fun countByCopilotIds(copilotIds: Collection<Long>): Map<Long, Long> {
+        if (copilotIds.isEmpty()) return emptyMap()
         return jdbi.withHandleUnchecked { handle ->
             handle.createQuery(
                 """
-                SELECT id, copilot_id, from_comment_id, uploader_id, message, like_count,
-                       dislike_count, upload_time, topping, "delete", delete_time,
-                       main_comment_id, notification
+                SELECT copilot_id, COUNT(*) AS comment_count
                 FROM comments_area
-                WHERE copilot_id IN ($placeholders) AND "delete" = :delete
+                WHERE copilot_id IN (<copilotIds>) AND "delete" = FALSE
+                GROUP BY copilot_id
                 """.trimIndent(),
             )
-                .also { query -> copilotIds.forEachIndexed { index, value -> query.bind("id$index", value) } }
-                .bind("delete", delete)
-                .mapTo<CommentsAreaEntity>()
-                .list()
+                .bindList("copilotIds", copilotIds)
+                .map { row, _ -> row.getLong("copilot_id") to row.getLong("comment_count") }
+                .list().toMap()
         }
     }
 
     fun findByMainCommentId(ids: List<Long>): List<CommentsAreaEntity> {
-        if (ids.isEmpty()) {
-            return emptyList()
-        }
-        val placeholders = ids.indices.joinToString(", ") { ":id$it" }
+        if (ids.isEmpty()) return emptyList()
         return jdbi.withHandleUnchecked { handle ->
             handle.createQuery(
                 """
@@ -203,10 +178,10 @@ class CommentsAreaRepository(
                        dislike_count, upload_time, topping, "delete", delete_time,
                        main_comment_id, notification
                 FROM comments_area
-                WHERE main_comment_id IN ($placeholders)
+                WHERE main_comment_id IN (<ids>)
                 """.trimIndent(),
             )
-                .also { query -> ids.forEachIndexed { index, value -> query.bind("id$index", value) } }
+                .bindList("ids", ids)
                 .mapTo<CommentsAreaEntity>()
                 .list()
         }
@@ -214,7 +189,7 @@ class CommentsAreaRepository(
 
     fun countByCopilotId(copilotId: Long, delete: Boolean): Long = dao.countByCopilotId(copilotId, delete)
 
-    fun findById(id: Any): CommentsAreaEntity? {
+    fun findById(id: Long): CommentsAreaEntity? {
         return jdbi.withHandleUnchecked { handle ->
             handle.createQuery(
                 """
@@ -225,14 +200,14 @@ class CommentsAreaRepository(
                 WHERE id = :id
                 """.trimIndent(),
             )
-                .bind("id", id as Long)
+                .bind("id", id)
                 .mapTo<CommentsAreaEntity>()
                 .findFirst()
                 .orElse(null)
         }
     }
 
-    fun deleteById(id: Any): Boolean = dao.deleteById(id as Long) > 0
+    fun deleteById(id: Long): Boolean = dao.deleteById(id) > 0
 
     fun softDelete(id: Long, now: LocalDateTime) = dao.softDelete(id, now)
 
@@ -243,7 +218,7 @@ class CommentsAreaRepository(
     fun softDeleteByMainCommentId(mainCommentId: Long, deleteTime: LocalDateTime): Int =
         dao.softDeleteByMainCommentId(mainCommentId, true, deleteTime)
 
-    fun existsById(id: Any): Boolean = dao.existsById(id as Long)
+    fun existsById(id: Long): Boolean = dao.existsById(id)
 
     fun findAll(): List<CommentsAreaEntity> {
         return jdbi.withHandleUnchecked { handle ->

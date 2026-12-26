@@ -78,7 +78,7 @@ diff -ru -I '^inputSpec: /.*/build/docs/swagger\.json$' --exclude=openapi.yaml "
 
 - **生命周期**：`configureBackend` 校验配置，创建 Hikari，等 Flyway 迁移成功再装配仓库与服务。迁移失败中止启动并释放资源。空库启动、重启及数据可读性见 [FlywayWiringTest](../src/test/kotlin/plus/maa/backend/repository/FlywayWiringTest.kt)。
 - **任务**：请求工作归请求作用域，备份、关卡同步、推荐重建和异步通知归应用生命周期。用受监督的子任务隔离失败，保留防重入、失败重试和 finally 解锁。停机先停调度、排空请求，限时等待或取消后台任务，再关闭 HTTP 客户端、Valkey、Hikari，最后关闭 `blockingIo`。
-- **调度**：`BackgroundTasks.kt` 按 `Asia/Shanghai` 解析六字段 cron，`-` 表示停用。地图同步停用不等于停用启动修复与每日回填。保留整批成功才推进 SHA、`ArkLevelsSyncedEvent` 触发 V2 快照失效与预热、推荐构建失败沿用旧快照。验证取消、并发触发和重启。
+- **调度**：`BackgroundTasks.kt` 按 `Asia/Shanghai` 解析六字段 cron，`-` 表示停用。地图同步停用不等于停用启动修复与每日回填。保留整批成功才推进 SHA、关卡同步回调触发 V2 快照失效与预热、推荐构建失败沿用旧快照。验证取消、并发触发和重启。
 
 ## 上线前核对与回滚
 

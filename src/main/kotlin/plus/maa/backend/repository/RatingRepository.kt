@@ -1,4 +1,4 @@
-package plus.maa.backend.repository.ktorm
+package plus.maa.backend.repository
 
 import org.jdbi.v3.core.Jdbi
 import org.jdbi.v3.sqlobject.customizer.AllowUnusedBindings
@@ -9,8 +9,8 @@ import org.jdbi.v3.sqlobject.kotlin.RegisterKotlinMapper
 import org.jdbi.v3.sqlobject.statement.GetGeneratedKeys
 import org.jdbi.v3.sqlobject.statement.SqlQuery
 import org.jdbi.v3.sqlobject.statement.SqlUpdate
-import plus.maa.backend.repository.entity.Rating
 import plus.maa.backend.repository.entity.RatingEntity
+import plus.maa.backend.repository.entity.RatingTarget
 import plus.maa.backend.service.model.RatingCount
 import plus.maa.backend.service.model.RatingType
 import java.time.LocalDateTime
@@ -21,7 +21,7 @@ class RatingRepository(
     private val dao: RatingDao = jdbi.onDemand(RatingDao::class.java)
 
     /** 个人评分发生变化时，只把本次赞踩增量计入目标作业或评论。 */
-    fun rate(type: Rating.KeyType, id: Long, userId: String, rating: RatingType): Boolean {
+    fun rate(type: RatingTarget, id: Long, userId: String, rating: RatingType): Boolean {
         var changed = false
         jdbi.useTransaction<Exception> { handle ->
             val previous = handle.attach(RatingDao::class.java)
@@ -31,15 +31,15 @@ class RatingRepository(
             val likes = rating.countLike() - previous.countLike()
             val dislikes = rating.countDislike() - previous.countDislike()
             when (type) {
-                Rating.KeyType.COPILOT -> handle.attach(CopilotDao::class.java).adjustRating(id, likes, dislikes)
-                Rating.KeyType.COMMENT -> handle.attach(CommentsAreaDao::class.java).adjustRating(id, likes, dislikes)
+                RatingTarget.COPILOT -> handle.attach(CopilotDao::class.java).adjustRating(id, likes, dislikes)
+                RatingTarget.COMMENT -> handle.attach(CommentsAreaDao::class.java).adjustRating(id, likes, dislikes)
             }
             changed = true
         }
         return changed
     }
 
-    fun findByTypeAndKeyAndUserId(type: Rating.KeyType, key: String, userId: String): RatingEntity? =
+    fun findByTypeAndKeyAndUserId(type: RatingTarget, key: String, userId: String): RatingEntity? =
         dao.findByTypeAndKeyAndUserId(type, key, userId)?.attachSnapshot()
 
     fun getRatingCountAfter(after: LocalDateTime): List<RatingCount> = dao.getRatingCountAfter(after)
@@ -47,7 +47,7 @@ class RatingRepository(
     fun getAllRatingCount(): List<RatingCount> = dao.getAllRatingCount()
 
     fun countByTypeKeyInRatingAfter(
-        type: Rating.KeyType,
+        type: RatingTarget,
         keys: Collection<String>,
         rating: RatingType,
         startTime: LocalDateTime,
@@ -69,11 +69,11 @@ class RatingRepository(
         }
     }
 
-    fun findById(id: Any): RatingEntity? = dao.findById(id as Long)?.attachSnapshot()
+    fun findById(id: Long): RatingEntity? = dao.findById(id)?.attachSnapshot()
 
-    fun deleteById(id: Any): Boolean = dao.deleteById(id as Long) > 0
+    fun deleteById(id: Long): Boolean = dao.deleteById(id) > 0
 
-    fun existsById(id: Any): Boolean = dao.existsById(id as Long) > 0
+    fun existsById(id: Long): Boolean = dao.existsById(id) > 0
 
     fun count(): Long = dao.count()
 
@@ -139,7 +139,7 @@ interface RatingDao {
         """,
     )
     fun upsertRating(
-        @Bind("type") type: Rating.KeyType,
+        @Bind("type") type: RatingTarget,
         @Bind("key") key: String,
         @Bind("userId") userId: String,
         @Bind("rating") rating: RatingType,
@@ -156,7 +156,7 @@ interface RatingDao {
     )
     @RegisterKotlinMapper(RatingEntity::class)
     fun findByTypeAndKeyAndUserId(
-        @Bind("type") type: Rating.KeyType,
+        @Bind("type") type: RatingTarget,
         @Bind("key") key: String,
         @Bind("userId") userId: String,
     ): RatingEntity?
@@ -192,7 +192,7 @@ interface RatingDao {
     )
     @RegisterKotlinMapper(RatingCount::class)
     fun countByTypeKeyInRatingAfter(
-        @Bind("type") type: Rating.KeyType,
+        @Bind("type") type: RatingTarget,
         @BindList("keys") keys: Collection<String>,
         @Bind("rating") rating: RatingType,
         @Bind("startTime") startTime: LocalDateTime,

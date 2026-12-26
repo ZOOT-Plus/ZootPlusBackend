@@ -5,10 +5,10 @@ import io.mockk.mockk
 import kotlinx.coroutines.test.runTest
 import org.junit.jupiter.api.Assertions.assertEquals
 import org.junit.jupiter.api.Test
+import plus.maa.backend.repository.CopilotRepository
+import plus.maa.backend.repository.RatingRepository
 import plus.maa.backend.repository.RedisCache
 import plus.maa.backend.repository.TestDbSupport
-import plus.maa.backend.repository.ktorm.CopilotRepository
-import plus.maa.backend.repository.ktorm.RatingRepository
 import plus.maa.backend.service.level.ArkLevelService
 
 /** 数据量要跨过两次翻页，才能发现重复累加 offset 导致的跳页。 */

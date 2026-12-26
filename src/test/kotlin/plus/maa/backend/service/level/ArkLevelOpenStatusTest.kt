@@ -18,17 +18,16 @@ import org.junit.jupiter.api.Assertions.assertTrue
 import org.junit.jupiter.api.Test
 import plus.maa.backend.common.utils.converter.ArkLevelEntityConverter
 import plus.maa.backend.config.external.MaaCopilotProperties
+import plus.maa.backend.repository.ArkLevelRepository
+import plus.maa.backend.repository.CopilotRepository
+import plus.maa.backend.repository.RatingRepository
+import plus.maa.backend.repository.RecommendationSnapshotRepository
 import plus.maa.backend.repository.TestDbSupport
 import plus.maa.backend.repository.entity.ArkLevelEntity
 import plus.maa.backend.repository.entity.CopilotEntity
 import plus.maa.backend.repository.entity.gamedata.ArkCharacter
-import plus.maa.backend.repository.ktorm.ArkLevelRepository
-import plus.maa.backend.repository.ktorm.CopilotRepository
-import plus.maa.backend.repository.ktorm.RatingRepository
-import plus.maa.backend.repository.ktorm.RecommendationSnapshotRepository
 import plus.maa.backend.service.recommendation.OperatorRecommendationService
 import plus.maa.backend.service.recommendation.RecommendationQuery
-import java.util.concurrent.TimeUnit.SECONDS
 import kotlin.test.assertFailsWith
 
 class ArkLevelOpenStatusTest : TestDbSupport() {
@@ -68,11 +67,11 @@ class ArkLevelOpenStatusTest : TestDbSupport() {
         onLevelsSynced = v2::onArkLevelsChanged,
     )
 
-    private fun refreshRecommendations() {
+    private suspend fun refreshRecommendations() {
         jdbi.useHandle<Exception> {
             it.execute("UPDATE recommendation_snapshot SET generated_at = generated_at - INTERVAL '1 day'")
         }
-        recommendations.rebuild().get(5, SECONDS)
+        recommendations.rebuild().await()
     }
 
     @Test
@@ -104,7 +103,7 @@ class ArkLevelOpenStatusTest : TestDbSupport() {
             refreshRecommendations()
             assertTrue(recommendations.recommend(query).recommendations.isEmpty())
         }
-        verify(exactly = 0) { v2.onArkLevelsChanged(any()) }
+        verify(exactly = 0) { v2.onArkLevelsChanged() }
     }
 
     @Test
@@ -121,6 +120,6 @@ class ArkLevelOpenStatusTest : TestDbSupport() {
         }
         assertTrue(levels.findById(first.id)!!.isOpen!!)
         assertFalse(levels.findById(second.id)!!.isOpen!!)
-        verify(exactly = 0) { v2.onArkLevelsChanged(any()) }
+        verify(exactly = 0) { v2.onArkLevelsChanged() }
     }
 }

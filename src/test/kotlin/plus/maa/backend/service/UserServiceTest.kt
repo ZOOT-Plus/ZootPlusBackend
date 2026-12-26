@@ -1,8 +1,11 @@
 package plus.maa.backend.service
 
+import io.mockk.every
 import io.mockk.mockk
+import io.mockk.spyk
 import io.mockk.verify
 import org.junit.jupiter.api.Test
+import plus.maa.backend.cache.LocalCaches
 import plus.maa.backend.common.MaaResultException
 import plus.maa.backend.common.MaaStatusCode
 import plus.maa.backend.config.external.Jwt
@@ -10,9 +13,10 @@ import plus.maa.backend.config.external.MaaCopilotProperties
 import plus.maa.backend.controller.request.user.LoginDTO
 import plus.maa.backend.controller.request.user.PasswordResetDTO
 import plus.maa.backend.controller.request.user.RegisterDTO
+import plus.maa.backend.controller.request.user.UserInfoUpdateDTO
 import plus.maa.backend.repository.TestDbSupport
+import plus.maa.backend.repository.UserRepository
 import plus.maa.backend.repository.entity.UserEntity
-import plus.maa.backend.repository.ktorm.UserRepository
 import plus.maa.backend.service.jwt.JwtService
 import java.time.Instant
 import kotlin.test.assertEquals
@@ -23,7 +27,7 @@ class UserServiceTest : TestDbSupport() {
     private val users = UserRepository(jdbi)
     private val mail = mockk<EmailService>(relaxUnitFun = true)
     private val jwt = JwtService(MaaCopilotProperties(jwt = Jwt(secret = "test-key")))
-    private val service = UserService(users, mail, jwt)
+    private val service = UserService(users, mail, jwt, LocalCaches())
     private val email = "test@example.org"
 
     // Spring Security 7.2 BCryptPasswordEncoder 默认参数生成。
@@ -66,6 +70,33 @@ class UserServiceTest : TestDbSupport() {
         assertEquals(user.userId.toString(), service.login(LoginDTO(email, password)).userInfo.id)
         val wrong = assertFailsWith<MaaResultException> { service.login(LoginDTO(email, old)) }
         assertEquals(MaaStatusCode.INVALID_CREDENTIALS, wrong.status)
+    }
+
+    @Test
+    fun renamePreservesConcurrentPasswordReset() {
+        val user = users.insertEntity(UserEntity(email = email, pwdUpdateTime = Instant.EPOCH))
+        val resetAt = Instant.parse("2025-01-01T00:00:00Z")
+        val renaming = spyk(users)
+        every { renaming.existsByUserName("renamed") } answers {
+            users.updatePassword(user.userId, oldHash, resetAt)
+            callOriginal()
+        }
+
+        UserService(renaming, mail, jwt, LocalCaches()).updateUserInfo(user.userId, UserInfoUpdateDTO("renamed"))
+        assertEquals(user.copy(userName = "renamed", password = oldHash, pwdUpdateTime = resetAt), users.findById(user.userId))
+    }
+
+    @Test
+    fun passwordResetPreservesConcurrentRename() {
+        val user = users.insertEntity(UserEntity(email = email, status = 1, pwdUpdateTime = Instant.EPOCH))
+        val resetting = spyk(users)
+        every { resetting.findByEmail(email) } answers {
+            callOriginal().also { service.updateUserInfo(user.userId, UserInfoUpdateDTO("renamed")) }
+        }
+
+        UserService(resetting, mail, jwt, LocalCaches()).modifyPasswordByActiveCode(PasswordResetDTO(email, "ABC123", "new-password"))
+        assertEquals("renamed", service.login(LoginDTO(email, "new-password")).userInfo.userName)
+        assertTrue(users.findById(user.userId)!!.pwdUpdateTime > Instant.EPOCH)
     }
 
     @Test

@@ -4,10 +4,10 @@ import io.github.oshai.kotlinlogging.KotlinLogging
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.currentCoroutineContext
 import kotlinx.coroutines.ensureActive
+import plus.maa.backend.repository.CopilotRepository
+import plus.maa.backend.repository.CopilotSetRepository
 import plus.maa.backend.repository.entity.CopilotEntity
 import plus.maa.backend.repository.entity.CopilotSetEntity
-import plus.maa.backend.repository.ktorm.CopilotRepository
-import plus.maa.backend.repository.ktorm.CopilotSetRepository
 import java.time.LocalDateTime
 import java.time.temporal.ChronoUnit
 import kotlin.math.ln

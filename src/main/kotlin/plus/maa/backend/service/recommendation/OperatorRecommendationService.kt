@@ -5,21 +5,21 @@ import io.github.oshai.kotlinlogging.KotlinLogging
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CoroutineDispatcher
 import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.Deferred
+import kotlinx.coroutines.async
 import kotlinx.coroutines.ensureActive
-import kotlinx.coroutines.future.future
 import kotlinx.coroutines.withContext
 import plus.maa.backend.common.MaaResultException
 import plus.maa.backend.common.MaaStatusCode
-import plus.maa.backend.repository.ktorm.ArkLevelRepository
-import plus.maa.backend.repository.ktorm.CopilotRepository
-import plus.maa.backend.repository.ktorm.RatingRepository
-import plus.maa.backend.repository.ktorm.RecommendationSnapshotRepository
+import plus.maa.backend.repository.ArkLevelRepository
+import plus.maa.backend.repository.CopilotRepository
+import plus.maa.backend.repository.RatingRepository
+import plus.maa.backend.repository.RecommendationSnapshotRepository
 import plus.maa.backend.service.level.ArkGameDataHolder
 import plus.maa.backend.service.level.ArkLevelService
 import java.time.Duration
 import java.time.LocalDateTime
 import java.time.ZoneId
-import java.util.concurrent.CompletableFuture
 import java.util.concurrent.Semaphore
 
 class OperatorRecommendationService(
@@ -31,11 +31,11 @@ class OperatorRecommendationService(
     private val scope: CoroutineScope,
     private val blockingIo: CoroutineDispatcher,
 ) {
-    private data class Version(val time: LocalDateTime?, val rebuild: CompletableFuture<Unit>?)
+    private data class Version(val time: LocalDateTime?, val rebuild: Deferred<Unit>?)
     private data class ResultKey(val time: LocalDateTime, val query: RecommendationQuery)
 
     private val log = KotlinLogging.logger { }
-    private var building: CompletableFuture<Unit>? = null
+    private var building: Deferred<Unit>? = null
     private val versions = Caffeine.newBuilder().maximumSize(1).expireAfterWrite(Duration.ofMinutes(1)).build<Int, Version> {
         val time = snapshots.generatedAt()
         Version(time, if (time == null || time.toLocalDate() < now().toLocalDate()) rebuild() else null)
@@ -45,7 +45,7 @@ class OperatorRecommendationService(
     private val catalogs = Caffeine.newBuilder().maximumSize(1).build<LocalDateTime, List<EvidenceStage>?>()
     private val calculations = Semaphore(2, true)
 
-    fun recommend(query: RecommendationQuery): RecommendationResult {
+    suspend fun recommend(query: RecommendationQuery): RecommendationResult = withContext(blockingIo) {
         if (!query.isWindowSupported || !query.isCoverageSupported || !query.isCountSupported) {
             throw MaaResultException(MaaStatusCode.INVALID_RECOMMENDATION_FILTER, "请选择支持的推荐预设")
         }
@@ -53,7 +53,7 @@ class OperatorRecommendationService(
             val version = versions.get(0)
             val time = version.time
             if (time == null) {
-                version.rebuild!!.join()
+                version.rebuild!!.await()
             } else {
                 val stages = catalogs.get(time) { snapshots.loadStages(time) }
                 if (stages == null) {
@@ -62,7 +62,7 @@ class OperatorRecommendationService(
                 }
                 val normalized = normalize(query, stages)
                 val result = results.get(ResultKey(time, normalized)) { calculate(time, normalized) }
-                if (result != null) return result
+                if (result != null) return@withContext result
             }
             // A daily replacement may occur between the lightweight version read and evidence load.
             versions.invalidateAll()
@@ -111,9 +111,9 @@ class OperatorRecommendationService(
     }
 
     @Synchronized
-    internal fun rebuild(): CompletableFuture<Unit> {
-        building?.takeUnless { it.isDone }?.let { return it }
-        return scope.future {
+    internal fun rebuild(): Deferred<Unit> {
+        building?.takeUnless { it.isCompleted }?.let { return it }
+        return scope.async {
             try {
                 val data = levelService.gameData()
                 withContext(blockingIo) {

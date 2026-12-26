@@ -1,4 +1,4 @@
-package plus.maa.backend.repository.ktorm
+package plus.maa.backend.repository
 
 import io.mockk.every
 import io.mockk.mockk
@@ -11,7 +11,6 @@ import plus.maa.backend.common.Constants.ME
 import plus.maa.backend.controller.request.copilotset.CopilotSetQuery
 import plus.maa.backend.repository.TestDbSupport
 import plus.maa.backend.repository.entity.CopilotSetEntity
-import plus.maa.backend.repository.entity.UserEntity
 import plus.maa.backend.service.CopilotSetService
 import plus.maa.backend.service.model.CopilotSetStatus
 import java.time.LocalDateTime
@@ -23,7 +22,7 @@ class CopilotSetRepositoryTest : TestDbSupport() {
             repository,
             mockk(),
             mockk {
-                every { findByUserIdOrDefaultInCache(any()) } returns UserEntity.UNKNOWN
+                every { userNames(any()) } returns emptyMap()
             },
             Runnable::run,
         )
@@ -100,12 +99,17 @@ class CopilotSetRepositoryTest : TestDbSupport() {
 
         val first = page(1)
         assertEquals(4L, first.total)
+        assertEquals(2, first.page)
         assertTrue(first.hasNext)
         assertEquals(ids.reversed().take(2), first.data.map { it.id })
         val last = page(2)
         assertEquals(ids.reversed().takeLast(2), last.data.map { it.id })
         assertFalse(last.hasNext)
-        assertTrue(page(3).data.isEmpty())
+        val beyond = page(Int.MAX_VALUE)
+        assertTrue(beyond.data.isEmpty())
+        assertFalse(beyond.hasNext)
+        assertEquals(2, beyond.page)
+        assertEquals(4L, beyond.total)
     }
 
     @Test

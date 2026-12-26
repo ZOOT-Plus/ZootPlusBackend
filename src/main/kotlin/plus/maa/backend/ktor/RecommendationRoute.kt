@@ -1,10 +1,8 @@
 package plus.maa.backend.ktor
 
-import io.ktor.http.HttpHeaders
 import io.ktor.openapi.GenericElement
 import io.ktor.openapi.JsonSchema
 import io.ktor.openapi.JsonType
-import io.ktor.server.response.header
 import io.ktor.server.routing.Route
 import io.ktor.server.routing.get
 import io.ktor.server.util.getOrFail
@@ -30,8 +28,7 @@ internal fun Route.recommendationRoute() {
             coverage = params.getOrFail<Double?>("coverage") ?: defaults.coverage,
         )
         call.validate(query)
-        call.response.header(HttpHeaders.CacheControl, "no-store")
-        call.success { recommendations.recommend(query) }
+        call.success(call.services.recommendations.recommend(query))
     }.doc<RecommendationResult>("recommendations", "基于公开自动作业推荐干员养成") {
         query("days") { schema = JsonSchema(type = JsonType.INTEGER, format = "int32", enum = options(0, 90, 180, 365)) }
         query("scope") {
