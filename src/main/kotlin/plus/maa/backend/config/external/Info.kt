@@ -4,8 +4,7 @@ import kotlinx.serialization.Serializable
 
 @Serializable
 data class Info(
-    var title: String = "ZOOT Plus Backend API",
-    var description: String = "ZOOT Plus Backend API",
-    var domain: String = "https://prts.maa.plus",
-    var frontendDomain: String = "https://prts.plus",
+    val title: String = "ZOOT Plus Backend API",
+    val description: String = "ZOOT Plus Backend API",
+    val frontendDomain: String = "https://prts.plus",
 )

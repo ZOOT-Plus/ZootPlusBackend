@@ -7,6 +7,7 @@ import io.ktor.openapi.JsonType
 import io.ktor.server.response.header
 import io.ktor.server.routing.Route
 import io.ktor.server.routing.get
+import io.ktor.server.util.getOrFail
 import kotlinx.serialization.serializer
 import plus.maa.backend.service.recommendation.RecommendationQuery
 import plus.maa.backend.service.recommendation.RecommendationResult
@@ -14,27 +15,24 @@ import plus.maa.backend.service.recommendation.RecommendationScope
 
 internal fun Route.recommendationRoute() {
     get("recommendations") {
-        val params = call.request.queryValues()
-        fun value(name: String) = params[name]?.first()
+        val params = call.request.queryParameters
         val defaults = RecommendationQuery()
         val query = defaults.copy(
-            days = params["days"]?.intValue() ?: defaults.days,
-            scope = value("scope")?.enumValue<RecommendationScope>() ?: defaults.scope,
-            stageId = value("stageId"),
-            category = value("category"),
-            activity = value("activity"),
-            minOperationCount = params["minOperationCount"]?.intValue() ?: defaults.minOperationCount,
-            includeClosed = value("includeClosed")?.booleanValue() ?: defaults.includeClosed,
-            includeAlternatives = value("includeAlternatives")?.booleanValue() ?: defaults.includeAlternatives,
-            includeUncertain = value("includeUncertain")?.booleanValue() ?: defaults.includeUncertain,
-            coverage = value("coverage")?.let {
-                it.toDoubleOrNull() ?: conversionFailure("double", "For input string: \"$it\"")
-            } ?: defaults.coverage,
+            days = params.getOrFail<Int?>("days") ?: defaults.days,
+            scope = params.getOrFail<RecommendationScope?>("scope") ?: defaults.scope,
+            stageId = params["stageId"],
+            category = params["category"],
+            activity = params["activity"],
+            minOperationCount = params.getOrFail<Int?>("minOperationCount") ?: defaults.minOperationCount,
+            includeClosed = params.boolean("includeClosed", defaults.includeClosed),
+            includeAlternatives = params.boolean("includeAlternatives", defaults.includeAlternatives),
+            includeUncertain = params.boolean("includeUncertain", defaults.includeUncertain),
+            coverage = params.getOrFail<Double?>("coverage") ?: defaults.coverage,
         )
         call.validate(query)
         call.response.header(HttpHeaders.CacheControl, "no-store")
         call.success { recommendations.recommend(query) }
-    }.doc<RecommendationResult>("recommendations", "基于公开自动作业推荐干员养成", status = 200) {
+    }.doc<RecommendationResult>("recommendations", "基于公开自动作业推荐干员养成") {
         query("days") { schema = JsonSchema(type = JsonType.INTEGER, format = "int32", enum = options(0, 90, 180, 365)) }
         query("scope") {
             schema = JsonSchema(type = JsonType.STRING, enum = options(*RecommendationScope.entries.map { it.name }.toTypedArray()))

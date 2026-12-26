@@ -5,6 +5,7 @@ import io.ktor.server.request.receive
 import io.ktor.server.routing.Route
 import io.ktor.server.routing.get
 import io.ktor.server.routing.post
+import io.ktor.server.util.getOrFail
 import plus.maa.backend.common.controller.PagedDTO
 import plus.maa.backend.controller.request.CommonIdReq
 import plus.maa.backend.controller.request.copilotset.CopilotSetCreateReq
@@ -22,7 +23,7 @@ internal fun Route.setRoutes() {
             call.success { sets.query(request, call.viewerId) }
         }.doc<PagedDTO<CopilotSetListRes>>("querySets", "查询作业集列表", "作业集id", body = typeOf<CopilotSetQuery>())
         get("get") {
-            val id = call.params.long("id")
+            val id = call.request.queryParameters.getOrFail<Long>("id")
             call.success { sets.get(id, call.viewerOrIp) }
         }.doc<CopilotSetRes>("getSet", "查询作业集详情", "作业集详情") { param<Long>("id", required = true, description = "作业集id") }
     }
@@ -34,18 +35,18 @@ internal fun Route.setRoutes() {
         post("add") {
             val request = call.receive<CopilotSetModCopilotsReq>()
             call.success { sets.addCopilotIds(request, call.userId) }
-        }.doc<Unit>("addCopilotIds", "添加作业集作业列表", status = 200, body = typeOf<CopilotSetModCopilotsReq>())
+        }.doc<Unit>("addCopilotIds", "添加作业集作业列表", body = typeOf<CopilotSetModCopilotsReq>())
         post("remove") {
             val request = call.receive<CopilotSetModCopilotsReq>()
             call.success { sets.removeCopilotIds(request, call.userId) }
-        }.doc<Unit>("removeCopilotIds", "添加作业集作业列表", status = 200, body = typeOf<CopilotSetModCopilotsReq>())
+        }.doc<Unit>("removeCopilotIds", "添加作业集作业列表", body = typeOf<CopilotSetModCopilotsReq>())
         post("update") {
             val request = call.receive<CopilotSetUpdateReq>()
             call.success { sets.update(request, call.userId) }
-        }.doc<Unit>("updateCopilotSet", "更新作业集信息", status = 200, body = typeOf<CopilotSetUpdateReq>())
+        }.doc<Unit>("updateCopilotSet", "更新作业集信息", body = typeOf<CopilotSetUpdateReq>())
         post("delete") {
             val request = call.receive<CommonIdReq<Long>>()
             call.success { sets.delete(request.id, call.userId) }
-        }.doc<Unit>("deleteCopilotSet", "删除作业集", status = 200, body = typeOf<CommonIdReq<Long>>())
+        }.doc<Unit>("deleteCopilotSet", "删除作业集", body = typeOf<CommonIdReq<Long>>())
     }
 }

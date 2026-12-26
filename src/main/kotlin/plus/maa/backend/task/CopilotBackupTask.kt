@@ -5,7 +5,7 @@ import kotlinx.coroutines.CoroutineDispatcher
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.ensureActive
 import kotlinx.coroutines.withContext
-import plus.maa.backend.config.external.MaaCopilotProperties
+import plus.maa.backend.config.external.CopilotBackup
 import plus.maa.backend.repository.GithubBackup
 import plus.maa.backend.repository.GithubRepository
 import plus.maa.backend.repository.ktorm.CopilotRepository
@@ -17,7 +17,7 @@ import kotlin.time.TimeSource
 private val log = KotlinLogging.logger { }
 
 class CopilotBackupTask(
-    private val config: MaaCopilotProperties,
+    private val backup: CopilotBackup,
     private val copilotRepository: CopilotRepository,
     private val levelService: ArkLevelService,
     private val github: GithubRepository,
@@ -27,7 +27,6 @@ class CopilotBackupTask(
     private val backupTask = BackgroundTask(scope, "作业备份", ::runBackup)
 
     fun backupCopilots(): Boolean {
-        val backup = config.backup
         if (backup.disabled) return false
         if (backup.token.isBlank() || backup.repository == null || backup.branch.isBlank()) {
             log.warn { "Copilot backup requires a GitHub repository, branch and dedicated token" }
@@ -40,7 +39,6 @@ class CopilotBackupTask(
         val start = TimeSource.Monotonic.markNow()
         val files = backupFiles()
         if (files.isEmpty()) return
-        val backup = config.backup
         val result = GithubBackup(github, backup).publish(files) ?: return
         log.info {
             "作业备份成功：${backup.repository}:${backup.branch}，${result.changeCount} 项变更，" +

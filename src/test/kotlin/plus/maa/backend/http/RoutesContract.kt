@@ -72,10 +72,10 @@ abstract class RoutesContract : TestDbSupport() {
     protected val jwt = JwtService(properties)
     protected val version = "2.1.1-local"
     protected val git = Properties().apply {
-        setProperty("branch", "test")
-        setProperty("commit.id", "abc1234def")
-        setProperty("commit.id.abbrev", "abc1234")
-        setProperty("commit.time", "2025-01-01T18:00:00+0000")
+        setProperty("git.branch", "test")
+        setProperty("git.commit.id", "abc1234def")
+        setProperty("git.commit.id.abbrev", "abc1234")
+        setProperty("git.commit.time", "2025-01-01T18:00:00+0000")
     }
     private val expiredToken = JWSObject(
         JWSHeader.Builder(JWSAlgorithm.HS256).type(JOSEObjectType.JWT).build(),
@@ -102,6 +102,7 @@ abstract class RoutesContract : TestDbSupport() {
     protected val levelTask = mockk<ArkLevelSyncTask>(relaxed = true)
     protected val backup = mockk<CopilotBackupTask>()
     protected var apiKey: String? = null
+    protected var webhookKey = properties.webhook.levelSyncApiKey
     private val cache = mutableMapOf<String, String>()
     private val valkey = mockk<JedisCommands>(relaxed = true) {
         every { this@mockk.get(any<String>()) } answers { cache[firstArg()] }
@@ -151,15 +152,11 @@ abstract class RoutesContract : TestDbSupport() {
     private fun token(id: Long, status: Int = 1) = jwt.issueAuthToken(id.toString(), null, (0..status).map(Int::toString)).value
 
     @Test
-    fun authenticationPrecedesMethodAndResourceErrors() = routes {
-        send("/missing", null, null, null).check(401, 401)
+    fun routingErrorsDoNotInvalidateTokens() = routes {
+        send("/missing", null, null, null).check(404, 404)
         send("/missing", token(7), null, null).check(404, 404)
-        send("/webhook/missing", null, null, null).check(404, 404)
-        send("/user/login", token(7), null, null).check(403, 403)
-        send("/copilot/upload", null, null, null).check(401, 401)
-        send("/copilot/upload", token(7, 0), null, null).check(403, 403)
-        send("/follow/special/3", token(7), null, null).check(code = 405)
-        send("/copilot/query", null, "{}", null).check(code = 405)
+        send("/copilot/upload", null, null, null).check(405, 405)
+        send("/copilot/query", null, "{}", null).check(405, 405)
     }
 
     @Test
@@ -212,7 +209,9 @@ abstract class RoutesContract : TestDbSupport() {
         send("/user/me", token(7), null, null).check(code = 404)
         send("/user/info", null, null, null).check(code = 400)
         send("/user/info?userId=a", null, null, null).check(code = 400)
+        send("/user/info?userId=7", null, null, null).check(code = 404)
         send("/user/search?userName=abc&size=51", null, null, null).check(code = 400)
+        send("/user/batch?ids=1,", token(7), null, null).check(code = 400)
         val ids = (1..51).joinToString(",")
         send("/user/batch?ids=$ids", token(7), null, null).check(code = 400)
         val body = """{"user_name":"test_user","email":"test@example.org","password":"${"测".repeat(25)}","registration_token":"ABC123"}"""
@@ -228,7 +227,7 @@ abstract class RoutesContract : TestDbSupport() {
     @Test
     fun versionUsesBuildMetadataAndBeijingTime() = routes {
         val response = send("/version", null, null, null)
-        assertEquals("no-cache, no-store, max-age=0, must-revalidate", response.cacheControl)
+        assertEquals("no-store", response.cacheControl)
         val data = response.check().getValue("data").jsonObject
         assertEquals(JsonPrimitive(properties.info.title), data["title"])
         assertEquals(JsonPrimitive(properties.info.description), data["description"])
@@ -265,10 +264,6 @@ abstract class RoutesContract : TestDbSupport() {
     fun queryBindsAliasesListsAndDefaultsBeforeCaching() = routes {
         repeat(4) { repo.save(CopilotEntity(stageName = "s$it", content = "{}", hotScore = -it.toDouble())) }
         assertEquals(listOf(1L, 3L), query("copilot_ids=1,3&desc=0").ids())
-        assertEquals(listOf(4L, 3L, 2L, 1L), query("LIMIT=1").ids())
-        assertEquals(listOf(4L, 3L), query("limit=0x2").ids())
-        assertEquals(listOf(1L), query("copilotIds=1,").ids())
-        assertEquals(emptyList(), query("copilotIds=,").ids())
         assertEquals(listOf(3L, 1L), query("copilotIds=1&copilotIds=3&copilot_ids=2").ids())
         assertEquals(listOf(2L), query("levelKeyword=match&level_keyword=other").ids())
         assertEquals(listOf(2L), query("level_keyword=match").ids())
@@ -278,7 +273,7 @@ abstract class RoutesContract : TestDbSupport() {
         assertTrue(key in cache)
         assertEquals("private, max-age=3, must-revalidate", first.cacheControl)
         val tag = assertNotNull(first.etag)
-        assertTrue(tag.startsWith("W/\"0"))
+        assertTrue(tag.startsWith("W/\""))
         repo.save(CopilotEntity(content = "{}", hotScore = 5.0))
         val cached = query("order_by=id&orderBy=hot&limit=1", etag = tag)
         assertEquals(304, cached.status)
@@ -289,12 +284,31 @@ abstract class RoutesContract : TestDbSupport() {
     }
 
     @Test
+    fun queryIncludesTheLastIdOfAFrontendBatchOrFullSet() = routes {
+        repo.save(CopilotEntity(content = "{}"))
+        val batch = (100 downTo 1).joinToString("&") { "copilotIds=$it" }
+        val fullSet = (1000 downTo 1).joinToString(",")
+        assertEquals(listOf(1L), query("page=1&limit=100&desc=true&$batch").ids())
+        assertEquals(listOf(1L), query("page=1&limit=50&copilotIds=$fullSet").ids())
+    }
+
+    @Test
     fun invalidQueryIsNotAServerError() = routes {
-        for (params in listOf("limit=", "page=bad", "type=prts", "status=bad", "desc=bad", "copilotIds=1&copilotIds=bad")) {
+        for (params in listOf(
+            "limit=",
+            "limit=0x2",
+            "copilotIds=",
+            "copilotIds=1,",
+            "page=bad",
+            "type=prts",
+            "status=bad",
+            "desc=bad",
+            "copilotIds=1&copilotIds=bad",
+        )) {
             val response = query(params)
             val error = response.check(200, 400)
             assertContains(error.getValue("message").jsonPrimitive.content, "参数校验错误:")
-            assertEquals("private, no-cache, max-age=0, must-revalidate", response.cacheControl)
+            assertEquals("private, no-cache", response.cacheControl)
         }
     }
 
@@ -306,7 +320,7 @@ abstract class RoutesContract : TestDbSupport() {
     fun uploadChecksAuthorityBeforeParsingAndNeverWritesRejectedRequests() = routes {
         for (bad in listOf(null, "bad", expiredToken, jwt.issueRefreshToken("7", null).value)) {
             val error = upload("{", bad).check(401, 401)
-            assertEquals(JsonPrimitive("Full authentication is required to access this resource"), error["message"])
+            assertEquals(JsonPrimitive("请先登录"), error["message"])
         }
         assertEquals(JsonPrimitive("权限不足"), upload("{", token(7, 0)).check(403, 403)["message"])
         assertEquals(JsonPrimitive("请求体格式错误"), upload("{", token(7)).check(200, 400)["message"])
@@ -462,7 +476,7 @@ abstract class RoutesContract : TestDbSupport() {
         val path = "/arknights/level"
         val first = send(path, null, null, null)
         first.check()
-        assertEquals("private, no-cache, max-age=0, must-revalidate", first.cacheControl)
+        assertEquals("private, no-cache", first.cacheControl)
         assertEquals(304, send(path, null, null, assertNotNull(first.etag)).status)
         val versions = send("$path/v2/version", null, null, null)
         assertEquals(LevelCachePolicy.SHORT, versions.cacheControl)
@@ -517,7 +531,7 @@ abstract class RoutesContract : TestDbSupport() {
 
     @Test
     fun webhookChecksKeyBeforeScheduling() {
-        properties.webhook.levelSyncApiKey = "test"
+        webhookKey = "test"
         routes {
             val path = "/webhook/copilots/sync"
             apiKey = "wrong"

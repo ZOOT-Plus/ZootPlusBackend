@@ -17,7 +17,6 @@ import kotlinx.serialization.json.JsonArray
 import kotlinx.serialization.json.JsonNamingStrategy
 import kotlinx.serialization.json.JsonObject
 import kotlinx.serialization.json.JsonObjectBuilder
-import kotlinx.serialization.json.JsonPrimitive
 import kotlinx.serialization.json.buildJsonObject
 import kotlinx.serialization.json.encodeToJsonElement
 import kotlinx.serialization.json.put
@@ -33,7 +32,6 @@ import kotlin.reflect.full.primaryConstructor
 import kotlin.reflect.full.superclasses
 import kotlin.reflect.full.withNullability
 import kotlin.reflect.jvm.javaField
-import kotlin.reflect.jvm.javaGetter
 import kotlin.reflect.jvm.jvmErasure
 import kotlin.reflect.typeOf
 
@@ -67,8 +65,7 @@ internal class ApiModels {
 
             List::class -> {
                 typed("array")
-                // 旧契约只保留列表本身的可空性。
-                put("items", schema(type.arguments.single().type!!.withNullability(false)))
+                put("items", schema(type.arguments.single().type!!))
             }
 
             Map::class -> {
@@ -108,8 +105,8 @@ internal class ApiModels {
         val parent = klass.superclasses.firstOrNull { it.isSealed }
         val inherited = parent?.memberProperties.orEmpty().associateBy { it.name }
         val parameters = klass.primaryConstructor?.parameters.orEmpty().associateBy { it.name }
-        val methods = klass.java.declaredMethods
-        val fields = klass.memberProperties.sortedBy { parameters[it.name]?.index ?: methods.indexOf(it.javaGetter) }
+        // C# 生成器按位置调用父类构造器，接口字段不能依赖 JVM 的方法顺序。
+        val fields = klass.memberProperties.sortedWith(compareBy({ parameters[it.name]?.index }, { it.name }))
         val required = sortedSetOf<String>()
         val properties = buildJsonObject {
             for (property in fields) {
@@ -125,17 +122,9 @@ internal class ApiModels {
                 }
                 if (mandatory) required.add(name)
 
-                val key = snakeCase(name)
-                val field = buildJsonObject {
+                putJsonObject(snakeCase(name)) {
                     describe(fieldType, meta)
                     constraints(annotations, fieldType)
-                }
-                // 旧文档把 isRead 构造参数和布尔 getter 识别为两个属性。
-                if (fieldType.jvmErasure == Boolean::class && key.startsWith("is_")) {
-                    put(key, JsonObject(field + ("writeOnly" to JsonPrimitive(true))))
-                    put(key.removePrefix("is_"), field)
-                } else {
-                    put(key, field)
                 }
             }
             if (klass.isSealed) {

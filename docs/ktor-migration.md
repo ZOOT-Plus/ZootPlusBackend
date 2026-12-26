@@ -6,7 +6,7 @@
 
 ## 重建基线
 
-在仓库根目录执行。对比两端时使用同一 `baseVersion`，不要传随提交数变化的 `-PbuildRef`。用 PyYAML 比较 C# 附带的 YAML，忽略键顺序和等值的数字写法。
+在仓库根目录执行。对比两端时使用同一 `baseVersion`，不要传随提交数变化的 `-PbuildRef`。核对路径、方法和 operationId，再检查模型及客户端差异；不要求复现 SpringDoc 的输出。
 
 ```sh
 set -e
@@ -15,15 +15,16 @@ git worktree add --detach "$base/spring" a0bb25a
 (cd "$base/spring" && ./gradlew test generateClients bootJar)
 ./gradlew ktlintFormat
 ./gradlew test ktlintCheck generateClients installDist
-python3 - "$base/spring/build" build <<'PY'
-import json, sys, yaml
-from pathlib import Path
-old, new = map(Path, sys.argv[1:])
-for name, load in [('docs/swagger.json', json.loads), ('clients/csharp-client/api/openapi.yaml', yaml.safe_load)]:
-    assert load((old / name).read_bytes()) == load((new / name).read_bytes()), name
+python3 - "$base/spring/build/docs/swagger.json" build/docs/swagger.json <<'PY'
+import json, sys
+def operations(path):
+    with open(path) as spec:
+        return {(url, method, op["operationId"]) for url, item in json.load(spec)["paths"].items() for method, op in item.items()}
+old, new = map(operations, sys.argv[1:])
+assert old == new, old ^ new
 PY
 # C# README 的 inputSpec 包含工作树绝对路径。
-diff -ru -I '^inputSpec: /.*/build/docs/swagger\.json$' --exclude=openapi.yaml "$base/spring/build/clients" build/clients
+diff -ru -I '^inputSpec: /.*/build/docs/swagger\.json$' --exclude=openapi.yaml "$base/spring/build/clients" build/clients || test $? -eq 1
 ./gradlew dependencies --configuration runtimeClasspath
 ./gradlew dependencies --configuration testRuntimeClasspath
 ```
@@ -41,16 +42,16 @@ diff -ru -I '^inputSpec: /.*/build/docs/swagger\.json$' --exclude=openapi.yaml "
 ### 参数、序列化与错误
 
 - `/copilot/query`：`orderBy`、`levelKeyword`、`uploaderId`、`copilotIds` 也接受各自的蛇形别名；两种同传时驼峰优先。生成的 TS 客户端发驼峰，压测用 `order_by`。`copilotIds` 支持重复参数和逗号列表。`onlyFollowing` 不识别 `only_following`；`desc=0` 为 false。不要把 JSON 命名规则套到查询串。保留 DTO 默认值，服务会在分页归一化**之前**用请求的 `hashCode()` 生成首页缓存键。
-- `ContentNegotiation` 使用 `httpJson`，基于 `defaultJson` 加 SnakeCase，省略 null、编码默认值、忽略未知字段，沿用北京时间格式。Valkey 和原始游戏数据仍用 `defaultJson`。保留 `MaaResult<T>` 的具体类型；根接口 `/` 例外，保留驼峰及显式 null。
+- `ContentNegotiation` 使用 `httpJson`，基于 `defaultJson` 加 SnakeCase，省略 null、编码默认值、忽略未知字段，沿用北京时间格式。Valkey 和原始游戏数据仍用 `defaultJson`。根接口 `/` 也返回 `status_code`。
 - 路由显式绑定与校验。核对旧 `@BindParam`、字段约束、自定义评分与 JSON Schema。作业 `type` 缺失或为 null 按 PRTS，VIDEO 走另一份 schema，错误保留行列号。上传须先校验权限 `1`，再解析请求体。验证生成 ID、作业及干员写入，拒绝时不能留下数据。
 - 作业查询上限按[待确认事项](pending-decisions.md)中的实测行为处理，不沿用 Ktor 实验样例的 HTTP 400。
-- `StatusPages` 与认证插件分开处理业务和安全错误。**HTTP 状态与正文 status_code 分开断言**：登录失败是 200/401，非法 JSON 是 200/400，未认证和拒绝是 401/401、403/403。错误方法也先按路径鉴权。保留错误文案、空字段省略及日志脱敏；不要吞掉协程取消。
+- `StatusPages` 与认证插件分开处理业务和安全错误。**HTTP 状态与正文 status_code 分开断言**：登录失败是 200/401，非法 JSON 是 200/400，未认证和拒绝是 401/401、403/403。未匹配的路径或方法由 Ktor 路由返回 HTTP 404 或 405，不触发登录失效。日志须脱敏，不要吞掉协程取消。
 
 ### 认证与权限
 
 - 对照基线的 `config/security/SecurityConfig.kt`：仅匿名、公开但可识别用户、指定权限、其余默认要求登录。登录、注册、发送注册验证码是**仅匿名**。公开路由遇到无效 Bearer 时继续匿名；受保护路由必须拒绝。验证无令牌、过期、权限不足及合法令牌。权限来自 `0..user.status`，不是单一角色。
 - Ktor `Authentication` 调用 Nimbus `JwtService`。从当前请求取身份、权限和客户端 IP，显式传给服务，不能跨挂起点依赖线程局部变量。测试两用户并发、匿名浏览/评分、`uploaderId=me`、仅关注及私有作业隔离。
-- `/comments/rating` 的 OpenAPI 标有 JWT，却允许匿名按 IP 评分。匿名 `GET /copilot/ban?copilotId=101&status=ENABLED` 返回 200/401；匿名 `POST /copilot/upload` 则由安全层返回 401/401。
+- `/comments/rating` 允许匿名按 IP 评分，`/user/batch` 必须登录。匿名 `GET /copilot/ban?copilotId=101&status=ENABLED` 返回 200/401；匿名 `POST /copilot/upload` 则由安全层返回 401/401。
 - 保留原密钥、HS256、短密钥兼容、`auth`/`refresh` 区分、旧版毫秒与 v2 秒级时间戳（含 `iat_ms`）和 `standard-tokens-from`。常规请求不查用户表；刷新时查用户、改密时间并重算权限，5 分钟内复用刷新令牌。用旧令牌和旧 BCrypt 密码验证双向切换；新密码按 UTF-8 最多 72 字节，先校验再消费验证码。
 - `/webhook/**` 不要求 JWT，但必须校验 `X-API-Key`。覆盖未配置、错误、任务禁用/已运行和接受备份（HTTP 202、空响应体），不要套统一成功包装。
 

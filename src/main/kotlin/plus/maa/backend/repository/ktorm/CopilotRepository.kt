@@ -368,7 +368,7 @@ data class CopilotQueryRequest(
     val stageNames: List<String>? = null,
     val documentKeyword: String? = null,
     val inUserIds: List<Long>? = null,
-    val inCopilotIds: List<Long?>? = null,
+    val inCopilotIds: List<Long>? = null,
     val onlyFollowingUserId: Long? = null,
     val includeOps: List<String>? = null,
     val notIncludeOps: List<String>? = null,

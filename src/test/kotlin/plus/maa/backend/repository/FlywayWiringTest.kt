@@ -45,6 +45,14 @@ class FlywayWiringTest {
                 environment { config = settings }
                 application { configureBackend() }
                 val spec = Json.parseToJsonElement(client.get("/v3/api-docs").bodyAsText()).jsonObject
+                val paths = spec.getValue("paths").jsonObject
+                fun security(path: String, method: String) =
+                    paths.getValue(path).jsonObject.getValue(method).jsonObject["security"]?.jsonArray?.map { it.jsonObject.keys }?.toSet()
+                val jwt = setOf("Jwt")
+                assertEquals(null, security("/user/login", "post"))
+                assertEquals(setOf(jwt), security("/user/batch", "get"))
+                assertEquals(setOf(jwt), security("/copilot/ban", "get"))
+                assertEquals(setOf(jwt, emptySet()), security("/comments/rating", "post"))
                 val schemas = spec.getValue("components").jsonObject.getValue("schemas").jsonObject
                 fun required(name: String) =
                     schemas.getValue(name).jsonObject.getValue("required").jsonArray.map { it.jsonPrimitive.content }
@@ -52,7 +60,9 @@ class FlywayWiringTest {
                 assertEquals(listOf("status_code"), required("MaaResultString"))
                 assertTrue(required("ArkLevelInfo").containsAll(listOf("width", "height")))
                 assertTrue(required("ArkLevelInfoV2").none { it == "width" || it == "height" })
-                val discriminator = schemas.getValue("CopilotCUDRequest").jsonObject.getValue("discriminator").jsonObject
+                val upload = schemas.getValue("CopilotCUDRequest").jsonObject
+                assertEquals(listOf("content", "id", "status", "type"), upload.getValue("properties").jsonObject.keys.toList())
+                val discriminator = upload.getValue("discriminator").jsonObject
                 assertEquals("type", discriminator.getValue("propertyName").jsonPrimitive.content)
                 assertEquals(
                     mapOf("PRTS" to "#/components/schemas/PrtsCUDRequest", "VIDEO" to "#/components/schemas/VideoCUDRequest"),

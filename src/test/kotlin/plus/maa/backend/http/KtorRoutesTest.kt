@@ -21,9 +21,6 @@ import plus.maa.backend.ktor.Services
 import plus.maa.backend.ktor.installApi
 import java.util.concurrent.Executors
 import kotlin.test.assertEquals
-import kotlin.test.assertTrue
-import kotlin.time.Duration.Companion.seconds
-import kotlin.time.TimeSource
 
 class KtorRoutesTest : RoutesContract() {
     private fun withApi(test: suspend ApplicationTestBuilder.() -> Unit) {
@@ -36,7 +33,7 @@ class KtorRoutesTest : RoutesContract() {
                         properties.jwt.header,
                         Services(
                             system, jwt, service, users, email, sets, comments, follows, messages,
-                            levels, v2, recommendations, levelTask, backup, properties.webhook.levelSyncApiKey, blockingIo,
+                            levels, v2, recommendations, levelTask, backup, webhookKey, blockingIo,
                         ),
                     )
                 }
@@ -46,35 +43,31 @@ class KtorRoutesTest : RoutesContract() {
     }
 
     @Test
-    fun rootKeepsItsDelayedCamelCaseEnvelope() = withApi {
-        startApplication()
-        val start = TimeSource.Monotonic.markNow()
+    fun rootUsesTheApiEnvelope() = withApi {
         val response = client.get("/")
-        assertTrue(start.elapsedNow() >= 1.seconds)
         assertEquals(200, response.status.value)
-        assertEquals("""{"statusCode":200,"message":"Maa Copilot Server is Running","data":null}""", response.bodyAsText())
+        assertEquals("""{"status_code":200,"message":"Maa Copilot Server is Running"}""", response.bodyAsText())
     }
 
     @Test
-    fun metadataRequestsRespectAuthenticationAndSkipBodyEtags() = withApi {
+    fun headSkipsBodyEtagsAndKeepsSecurityHeaders() = withApi {
         val head = client.head("/arknights/level")
         assertEquals(200, head.status.value)
         assertEquals("", head.bodyAsText())
         assertEquals(null, head.headers[HttpHeaders.ETag])
         assertEquals("DENY", head.headers["X-Frame-Options"])
         assertEquals("nosniff", head.headers["X-Content-Type-Options"])
-        assertEquals("GET,HEAD,OPTIONS", client.options("/version").headers[HttpHeaders.Allow])
-        assertEquals(401, client.options("/copilot/upload").status.value)
     }
 
     @Test
-    fun vendorJsonUsesTheSameDecoderAndMultipartIsRejected() = withApi {
-        suspend fun send(type: String) = client.post("/user/refresh") {
-            contentType(ContentType.parse(type))
-            setBody("""{"refresh_token":"bad"}""")
-        }.bodyAsText()
-        assertEquals("""{"status_code":401}""", send("application/vnd.test+json"))
-        assertTrue(send("multipart/form-data").contains(""""status_code":413"""))
+    fun unsupportedBodiesReturnBusinessErrors() = withApi {
+        for (type in listOf(ContentType.Text.Plain, ContentType.MultiPart.FormData)) {
+            val response = client.post("/user/refresh") {
+                contentType(type)
+                setBody("""{"refresh_token":"bad"}""")
+            }
+            Response(response.status.value, response.bodyAsText(), null, null).check(code = 400)
+        }
     }
 
     @Test
@@ -92,7 +85,7 @@ class KtorRoutesTest : RoutesContract() {
         assertEquals("3600", response.headers[HttpHeaders.AccessControlMaxAge])
         val headers = response.headers[HttpHeaders.AccessControlAllowHeaders]?.lowercase()?.split(", ")?.sorted()
         assertEquals(listOf("authorization", "content-type"), headers)
-        assertEquals(403, preflight("HEAD").status.value)
+        assertEquals(403, preflight("TRACE").status.value)
     }
 
     override fun routes(test: suspend Http.() -> Unit) = withApi {

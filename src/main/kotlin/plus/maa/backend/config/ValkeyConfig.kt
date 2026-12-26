@@ -11,17 +11,17 @@ import java.time.Duration
 import javax.net.ssl.SSLParameters
 
 @Serializable
-class ValkeyConfig {
-    var host = "localhost"
-    var port = 6379
-    var username: String? = null
-    var password: String? = null
-    var database = 0
-    var url: String? = null
-    var timeout: Int = 2000
-    var connectTimeout: Int = 2000
-    var ssl = false
-
+class ValkeyConfig(
+    val host: String = "localhost",
+    val port: Int = 6379,
+    val username: String? = null,
+    val password: String? = null,
+    val database: Int = 0,
+    val url: String? = null,
+    val timeout: Int = 2000,
+    val connectTimeout: Int = 2000,
+    val ssl: Boolean = false,
+) {
     fun valkey(): JedisPooled {
         val uri = url?.takeIf(String::isNotBlank)?.let {
             val parsed = runCatching { URI(it) }.getOrNull()

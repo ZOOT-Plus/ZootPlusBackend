@@ -22,11 +22,10 @@ internal inline fun <reified T> Route.doc(
     id: String,
     title: String?,
     responseText: String = "OK",
-    status: Int? = null,
+    status: Int = 200,
     description: String? = null,
     body: KType? = null,
     bodyDescription: String? = null,
-    notFound: Boolean = false,
     jwt: Boolean? = null,
     result: KType? = typeOf<MaaResult<T>>(),
     crossinline params: Parameters.Builder.() -> Unit = {},
@@ -37,10 +36,7 @@ internal inline fun <reified T> Route.doc(
         summary = title
         this.description = description
         parameters { params() }
-        responses {
-            if (status == null) default { this.description = responseText } else response(status) { this.description = responseText }
-            if (notFound) response(404) { this.description = "Not Found" }
-        }
+        responses { response(status) { this.description = responseText } }
     }
 }
 

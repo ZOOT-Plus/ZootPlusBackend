@@ -1,10 +1,11 @@
 package plus.maa.backend.ktor
 
-import io.ktor.openapi.Parameters
+import io.ktor.http.Parameters
 import io.ktor.server.auth.authenticate
 import io.ktor.server.routing.Route
 import io.ktor.server.routing.get
 import io.ktor.server.routing.post
+import io.ktor.server.util.getOrFail
 import plus.maa.backend.common.MaaResultException
 import plus.maa.backend.common.MaaStatusCode
 import plus.maa.backend.common.PageRequest
@@ -14,15 +15,16 @@ import plus.maa.backend.controller.response.message.SiteMessageInfo
 import plus.maa.backend.controller.response.message.UnreadMessageCountInfo
 import plus.maa.backend.controller.response.user.FollowStatusInfo
 import plus.maa.backend.controller.response.user.MaaUserInfo
+import io.ktor.openapi.Parameters as ApiParameters
 
-private fun Params.followPage(): PageRequest {
-    val page = int("page", 1)
-    val size = int("size", 10)
+private fun Parameters.followPage(): PageRequest {
+    val page = getOrFail<Int?>("page") ?: 1
+    val size = getOrFail<Int?>("size") ?: 10
     if (size <= 0) throw MaaResultException(MaaStatusCode.INVALID_PAGE_SIZE)
     return PageRequest(page.coerceAtLeast(1) - 1, size)
 }
 
-private fun Parameters.Builder.pagination() {
+private fun ApiParameters.Builder.pagination() {
     param<Int>("page")
     param<Int>("size")
 }
@@ -36,7 +38,9 @@ internal fun Route.followRoutes() {
             call.success { follows.unfollow(call.userId, call.pathId("followUserId")) }
         }.doc<Unit>("unfollow", "取消关注", "取消关注结果") { pathId("followUserId") }
         post("special/{followUserId}") {
-            call.success { follows.setSpecialFollow(call.userId, call.pathId("followUserId"), call.params.boolean("status")) }
+            call.success {
+                follows.setSpecialFollow(call.userId, call.pathId("followUserId"), call.request.queryParameters.boolean("status"))
+            }
         }.doc<Unit>("specialFollow", "设置特别关注", "设置特别关注结果") {
             pathId("followUserId")
             param<Boolean>("status", required = true)
@@ -45,10 +49,10 @@ internal fun Route.followRoutes() {
             call.success { follows.getStatus(call.userId, call.pathId("followUserId")) }
         }.doc<FollowStatusInfo>("getStatus", "查询关注状态", "关注状态") { pathId("followUserId") }
         get("followingList") {
-            call.success { follows.getFollowingList(call.userId, call.params.followPage()).toDto() }
+            call.success { follows.getFollowingList(call.userId, call.request.queryParameters.followPage()).toDto() }
         }.doc<PagedDTO<MaaUserInfo>>("getFollowingList", "获取关注列表", "关注列表") { pagination() }
         get("fansList") {
-            call.success { follows.getFansList(call.userId, call.params.followPage()).toDto() }
+            call.success { follows.getFansList(call.userId, call.request.queryParameters.followPage()).toDto() }
         }.doc<PagedDTO<MaaUserInfo>>("getFansList", "获取粉丝列表", "粉丝列表") { pagination() }
     }
 }
@@ -56,8 +60,15 @@ internal fun Route.followRoutes() {
 internal fun Route.messageRoutes() {
     authenticate("Jwt") {
         get("list") {
-            val params = call.params
-            call.success { messages.list(call.userId, params.int("page", 1), params.int("size", 10), params.boolean("unread_only", false)) }
+            val params = call.request.queryParameters
+            call.success {
+                messages.list(
+                    call.userId,
+                    params.getOrFail<Int?>("page") ?: 1,
+                    params.getOrFail<Int?>("size") ?: 10,
+                    params.boolean("unread_only", false),
+                )
+            }
         }.doc<PagedDTO<SiteMessageInfo>>("list", "分页查询站内信", "站内信列表") {
             pagination()
             param<Boolean>("unread_only")

@@ -7,6 +7,7 @@ import io.ktor.server.response.header
 import io.ktor.server.routing.Route
 import io.ktor.server.routing.get
 import io.ktor.server.routing.post
+import io.ktor.server.util.getOrFail
 import plus.maa.backend.controller.request.copilot.CopilotCUDRequest
 import plus.maa.backend.controller.request.copilot.CopilotDeleteRequest
 import plus.maa.backend.controller.request.copilot.CopilotRatingReq
@@ -37,14 +38,14 @@ internal fun Route.copilotRoutes() {
             }
         }.doc<String>("ratesCopilotOperation", "为作业评分", "评分结果", body = typeOf<CopilotRatingReq>())
         get("ban") {
-            val params = call.params
-            val id = params.long("copilotId")
-            val status = params.commentStatus()
+            val params = call.request.queryParameters
+            val id = params.getOrFail<Long>("copilotId")
+            val status = params.getOrFail<CommentStatus>("status")
             call.success {
                 copilots.commentStatus(call.userId, id, status)
                 "success"
             }
-        }.doc<String>("banComments", "禁用评论区/开启评论区", status = 200, jwt = true) {
+        }.doc<String>("banComments", "禁用评论区/开启评论区", jwt = true) {
             param<Long>("copilotId", required = true)
             param<CommentStatus>("status", required = true)
         }
@@ -64,9 +65,9 @@ internal fun Route.copilotRoutes() {
             call.success { copilots.delete(call.userId, request.id) }
         }.doc<Unit>("deleteCopilot", "删除作业", "删除作业结果", body = typeOf<CopilotDeleteRequest>())
         get("status") {
-            val params = call.params
+            val params = call.request.queryParameters
             call.success {
-                copilots.notificationStatus(call.userId, params.long("id"), params.boolean("status"))
+                copilots.notificationStatus(call.userId, params.getOrFail<Long>("id"), params.boolean("status"))
                 "success"
             }
         }.doc<String>("modifyStatus", "修改通知状态", "success") { statusParams() }

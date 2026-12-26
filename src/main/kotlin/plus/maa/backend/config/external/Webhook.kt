@@ -4,7 +4,7 @@ import kotlinx.serialization.Serializable
 
 @Serializable
 data class Webhook(
-    var levelSyncApiKey: String = MISSING,
+    val levelSyncApiKey: String = MISSING,
 ) {
     companion object {
         const val MISSING = "MISSING"

@@ -4,6 +4,6 @@ import kotlinx.serialization.Serializable
 
 @Serializable
 data class TaskCron(
-    var arkLevel: String = "-",
-    var copilotUpdate: String = "-",
+    val arkLevel: String = "-",
+    val copilotUpdate: String = "-",
 )

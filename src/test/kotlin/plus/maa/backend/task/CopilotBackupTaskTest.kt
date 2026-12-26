@@ -18,7 +18,7 @@ import kotlinx.serialization.json.jsonObject
 import org.junit.jupiter.api.AfterEach
 import org.junit.jupiter.api.Test
 import plus.maa.backend.common.serialization.httpJson
-import plus.maa.backend.config.external.MaaCopilotProperties
+import plus.maa.backend.config.external.CopilotBackup
 import plus.maa.backend.repository.GithubRepository
 import plus.maa.backend.repository.entity.ArkLevel
 import plus.maa.backend.repository.entity.CopilotEntity
@@ -39,12 +39,19 @@ import kotlin.test.assertTrue
 class CopilotBackupTaskTest {
     private val server = HttpServer.create(InetSocketAddress("127.0.0.1", 0), 0)
     private val github = GithubRepository(httpJson, "http://127.0.0.1:${server.address.port}")
-    private val config = MaaCopilotProperties().apply { backup.token = "backup-only" }
     private val repository = mockk<CopilotRepository>()
     private val levels = mockk<ArkLevelService>()
     private val scope = CoroutineScope(SupervisorJob() + Dispatchers.Default)
     private val blockingIo = Executors.newVirtualThreadPerTaskExecutor().asCoroutineDispatcher()
-    private val task = CopilotBackupTask(config, repository, levels, github, scope, blockingIo)
+    private fun task(disabled: Boolean = false) = CopilotBackupTask(
+        CopilotBackup(disabled = disabled, token = "backup-only", username = "custom-bot", email = "bot@example.com"),
+        repository,
+        levels,
+        github,
+        scope,
+        blockingIo,
+    )
+    private val task = task()
     private val requests = ConcurrentLinkedQueue<Pair<String, String>>()
 
     private fun serve(tree: String, patchStatus: Int = 200, newHead: String = "next", truncated: Boolean = false, treeStatus: Int = 200) {
@@ -110,9 +117,7 @@ class CopilotBackupTaskTest {
 
     @Test
     fun concurrentTriggersShareOneSlotAndFailureAllowsRetry() = runBlocking {
-        config.backup.disabled = true
-        assertFalse(task.backupCopilots())
-        config.backup.disabled = false
+        assertFalse(task(disabled = true).backupCopilots())
         val entered = CountDownLatch(1)
         val release = CountDownLatch(1)
         every { repository.findAllByUploadTimeAfterOrDeleteTimeAfter(any(), any()) } answers {
@@ -147,8 +152,6 @@ class CopilotBackupTaskTest {
 
     @Test
     fun pureDeletionUsesCompleteTreeAndChecksUncertainPush() = runBlocking {
-        config.backup.username = "custom-bot"
-        config.backup.email = "bot@example.com"
         given(CopilotEntity(1, delete = true), CopilotEntity(2, status = CopilotSetStatus.PRIVATE))
         serve(blob("1.json") + "," + blob("2.json"), patchStatus = 502, truncated = true)
         task.runBackup()

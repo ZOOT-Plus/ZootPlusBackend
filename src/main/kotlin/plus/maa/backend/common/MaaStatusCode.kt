@@ -11,12 +11,10 @@ enum class MaaStatusCode(
     MAA_USER_EXISTS(10004, "用户已存在"),
     MAA_REGISTRATION_CODE_NOT_FOUND(10011, "注册验证码错误"),
 
-    AUTHENTICATION_REQUIRED(401),
-    ACCESS_DENIED(403, "权限不足"),
     INVALID_CREDENTIALS(401, "用户不存在或者密码错误"),
     INVALID_REFRESH_TOKEN(401),
     EXPIRED_REFRESH_TOKEN(401),
-    USER_PROFILE_NOT_FOUND(404),
+    USER_PROFILE_NOT_FOUND(404, "找不到用户"),
     INVALID_USERNAME(400, "用户名长度应在4-24位之间"),
     USERNAME_TAKEN(400, "用户名已存在，请重新取个名字吧"),
     ORIGINAL_PASSWORD_REQUIRED(400, "请输入原密码"),
@@ -29,7 +27,7 @@ enum class MaaStatusCode(
     TEMPLATE_LOAD_FAILED(500, "获取freemarker模板失败"),
     TEMPLATE_RENDER_FAILED(500, "freemarker模板处理失败"),
 
-    INVALID_PAGE_SIZE(400, "Page size must not be less than one"),
+    INVALID_PAGE_SIZE(400, "每页数量必须大于零"),
     SELF_FOLLOW(400, "不能关注自己哦～"),
     FOLLOW_TARGET_NOT_FOUND(400, "关注的用户不存在哦～"),
     FOLLOW_REQUIRED(400, "请先关注该用户哦～"),

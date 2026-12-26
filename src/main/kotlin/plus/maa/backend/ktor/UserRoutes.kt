@@ -3,10 +3,12 @@ package plus.maa.backend.ktor
 import io.ktor.server.application.createRouteScopedPlugin
 import io.ktor.server.auth.AuthenticationChecked
 import io.ktor.server.auth.authenticate
+import io.ktor.server.plugins.MissingRequestParameterException
 import io.ktor.server.request.receive
 import io.ktor.server.routing.Route
 import io.ktor.server.routing.get
 import io.ktor.server.routing.post
+import io.ktor.server.util.getOrFail
 import plus.maa.backend.controller.request.user.LoginDTO
 import plus.maa.backend.controller.request.user.PasswordResetDTO
 import plus.maa.backend.controller.request.user.PasswordResetVCodeDTO
@@ -34,6 +36,7 @@ internal fun Route.userRoutes() {
             "用户登录",
             "登录结果",
             description = "登录成功后返回访问令牌、刷新令牌和用户信息。",
+            jwt = false,
             body = typeOf<LoginDTO>(),
             bodyDescription = "邮箱和密码",
         )
@@ -45,6 +48,7 @@ internal fun Route.userRoutes() {
             "用户注册",
             "注册结果",
             description = "用户名去除首尾空白后长度须为 4 至 24 个字符。",
+            jwt = false,
             body = typeOf<RegisterDTO>(),
             bodyDescription = "用户名、邮箱、密码和注册验证码",
         )
@@ -55,23 +59,20 @@ internal fun Route.userRoutes() {
             "sendRegistrationToken",
             "注册时发送验证码",
             "发送验证码结果",
-            status = 204,
             description = "仅向未注册的邮箱发送验证码。",
+            jwt = false,
             body = typeOf<SendRegistrationTokenDTO>(),
         )
     }
     authenticate("Jwt", optional = true) {
         get("info") {
-            val id = call.params.required("userId").toLongOrNull()
-                ?: throw RequestError("400 BAD_REQUEST \"Invalid user ID\"")
+            val id = call.request.queryParameters.getOrFail<Long>("userId")
             call.success { users.getWithRelation(id, call.viewerId) }
         }.doc<MaaUserInfo>(
             "getUserInfo",
             "查询用户信息",
             "用户详情信息",
-            status = 200,
-            description = "登录后查询会附带关注关系和特别关注状态。",
-            notFound = true,
+            description = "登录后查询会附带关注关系和特别关注状态。用户不存在时，响应体中的 status_code 为 404。",
         ) { param<String>("userId", required = true) }
     }
 
@@ -114,11 +115,11 @@ internal fun Route.userRoutes() {
         body = typeOf<PasswordResetVCodeDTO>(),
     )
     get("search") {
-        val params = call.params
-        val name = params.required("userName")
-        val page = params.int("page", 1)
-        val size = params.int("size", 10)
-        if (size > 50) throw RequestError("searchUsers.size: 查询用户量不能超过50")
+        val params = call.request.queryParameters
+        val name = params.getOrFail("userName")
+        val page = params.getOrFail<Int?>("page") ?: 1
+        val size = params.getOrFail<Int?>("size") ?: 10
+        if (size > 50) throw RequestError("查询用户量不能超过50")
         call.success { users.search(name, (page - 1) * size, size).map(::MaaUserInfo) }
     }.doc<List<MaaUserInfo>>(
         "searchUsers",
@@ -141,14 +142,13 @@ internal fun Route.userRoutes() {
             description = "需登录。用户不存在时，响应体中的 status_code 为 404。",
         )
         get("batch") {
-            val ids = call.params.ids()
-            if (ids.size > 50) throw RequestError("400 BAD_REQUEST \"单次查询用户量不能超过50\"")
+            val ids = call.request.queryParameters.ids("ids") ?: throw MissingRequestParameterException("ids")
+            if (ids.size > 50) throw RequestError("单次查询用户量不能超过50")
             call.success { users.getBatchUserInfos(ids, call.userId) }
         }.doc<List<MaaUserInfo>>(
             "getBatchUserInfo",
             "批量获取用户信息",
             "用户信息列表",
-            jwt = false,
             description = "每次最多查询 50 个 ID，按传入顺序返回，跳过不存在的用户。",
         ) { param<List<Long>>("ids", required = true) }
         post("update/password") {

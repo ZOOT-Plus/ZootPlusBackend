@@ -19,10 +19,10 @@ internal fun Route.levelRoutes() {
         call.success { levels.arkLevelInfos }
     }.doc<List<ArkLevelInfo>>("getLevels", "获取关卡数据", "关卡数据")
     get("v2") {
-        val params = call.params
-        val lite = params.boolean("lite", false, emptyAsDefault = true)
-        val withSize = params.boolean("withSize", false, emptyAsDefault = true)
-        val version = call.request.queryParameters["v"]
+        val params = call.request.queryParameters
+        val lite = params.boolean("lite", false)
+        val withSize = params.boolean("withSize", false)
+        val version = params["v"]
         call.success {
             val snapshot = v2.snapshot(lite)
             val policy = LevelCachePolicy.cacheControl(version, snapshot.version, call.request.queryString(), lite, withSize)

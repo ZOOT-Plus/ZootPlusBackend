@@ -46,10 +46,10 @@ data class MaaSystemInfo(
         description,
         version,
         GitInfo(
-            branch = git.getProperty("branch") ?: "unknown",
-            commitId = git.getProperty("commit.id") ?: "unknown",
-            shortCommitId = git.getProperty("commit.id.abbrev") ?: "unknown",
-            commitTime = git.getProperty("commit.time")?.let {
+            branch = git.getProperty("git.branch") ?: "unknown",
+            commitId = git.getProperty("git.commit.id") ?: "unknown",
+            shortCommitId = git.getProperty("git.commit.id.abbrev") ?: "unknown",
+            commitTime = git.getProperty("git.commit.time")?.let {
                 Instant.from(DateTimeFormatter.ofPattern("yyyy-MM-dd'T'HH:mm:ssZ").parse(it))
             } ?: Instant.now(),
         ),

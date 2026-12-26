@@ -5,5 +5,5 @@ import kotlinx.serialization.Serializable
 @Serializable
 data class Vcode(
     /** 验证码有效期（秒）。 */
-    var expire: Long = 600,
+    val expire: Long = 600,
 )

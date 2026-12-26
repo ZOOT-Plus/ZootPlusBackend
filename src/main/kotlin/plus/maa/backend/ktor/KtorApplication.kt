@@ -65,8 +65,7 @@ fun Application.configureBackend() {
     val properties = config.properties
     val jwt = JwtService(properties)
     val info = properties.info
-    val version = buildInfo("META-INF/build-info.properties", "build.").getProperty("version")
-    val system = MaaSystemInfo(info.title, info.description, checkNotNull(version), buildInfo("git.properties", "git."))
+    val system = MaaSystemInfo(info.title, info.description, buildVersion(), buildInfo("git.properties"))
 
     val resources = ArrayDeque<AutoCloseable>()
     fun <T : AutoCloseable> T.managed(): T = also { resources.addFirst(it) }
@@ -129,7 +128,7 @@ fun Application.configureBackend() {
     val setRepo = CopilotSetRepository(db)
     val sets = CopilotSetService(setRepo, cache, userService, executor)
     val levelTask = ArkLevelSyncTask(levels, background)
-    val backup = CopilotBackupTask(properties, copilotRepo, levels, github, background, blockingIo)
+    val backup = CopilotBackupTask(properties.backup, copilotRepo, levels, github, background, blockingIo)
     val routes = installApi(
         properties.jwt.header,
         Services(
@@ -152,10 +151,8 @@ fun Application.configureBackend() {
     monitor.subscribe(ApplicationStopPreparing) { timers.cancel() }
 }
 
-internal fun buildInfo(path: String, prefix: String): Properties {
-    val values = Properties()
-    checkNotNull(BackendConfig::class.java.classLoader.getResourceAsStream(path)) { "缺少 $path" }.use { values.load(it) }
-    return Properties().apply {
-        for (key in values.stringPropertyNames()) setProperty(key.removePrefix(prefix), values.getProperty(key))
-    }
+internal fun buildVersion(): String = checkNotNull(buildInfo("META-INF/build-info.properties").getProperty("build.version"))
+
+private fun buildInfo(path: String) = Properties().apply {
+    checkNotNull(BackendConfig::class.java.classLoader.getResourceAsStream(path)) { "缺少 $path" }.use { load(it) }
 }

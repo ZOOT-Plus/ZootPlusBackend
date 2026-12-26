@@ -21,11 +21,11 @@ data class CopilotSetQuery(
     @field:Schema(title = "创建者id")
     val creatorId: String? = null,
     @field:Schema(title = "仅查询关注者的作业集")
-    var onlyFollowing: Boolean = false,
+    val onlyFollowing: Boolean = false,
     @field:Schema(title = "需要包含的作业id列表")
     val copilotIds: List<Long>? = null,
     @field:Schema(title = "降序排列")
     val desc: Boolean = true,
     @field:Schema(title = "排序字段")
-    var orderBy: String? = null,
+    val orderBy: String? = null,
 )

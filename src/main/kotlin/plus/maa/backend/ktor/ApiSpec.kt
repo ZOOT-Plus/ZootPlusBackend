@@ -9,7 +9,6 @@ import kotlinx.serialization.json.JsonObject
 import kotlinx.serialization.json.JsonPrimitive
 import kotlinx.serialization.json.buildJsonObject
 import kotlinx.serialization.json.encodeToJsonElement
-import kotlinx.serialization.json.jsonArray
 import kotlinx.serialization.json.jsonObject
 import kotlinx.serialization.json.jsonPrimitive
 import kotlinx.serialization.json.put
@@ -101,17 +100,8 @@ internal fun RoutingRoot.apiSpec(properties: MaaCopilotProperties, version: Stri
 private fun JsonObject.withTypes(endpoint: Endpoint, models: ApiModels): JsonObject {
     val operation = toMutableMap()
     operation.remove("summary", JsonPrimitive(""))
-    if (endpoint.jwt == false || operation["security"]?.jsonArray?.any { it.jsonObject.isEmpty() } == true) {
-        operation.remove("security")
-    }
+    if (endpoint.jwt == false) operation.remove("security")
     if (endpoint.jwt == true) operation["security"] = JsonArray(listOf(buildJsonObject { putJsonArray("Jwt") {} }))
-    operation["parameters"]?.let { parameters ->
-        operation["parameters"] = JsonArray(
-            parameters.jsonArray.map {
-                JsonObject(mapOf("required" to JsonPrimitive(false)) + it.jsonObject)
-            },
-        )
-    }
     endpoint.body?.let { type ->
         operation["requestBody"] = buildJsonObject {
             endpoint.bodyDescription?.let { put("description", it) }
@@ -122,15 +112,9 @@ private fun JsonObject.withTypes(endpoint: Endpoint, models: ApiModels): JsonObj
         }
     }
     endpoint.result?.let { type ->
+        val content = buildJsonObject { putJsonObject("application/json") { put("schema", models.schema(type)) } }
         operation["responses"] = JsonObject(
-            getValue("responses").jsonObject.mapValues { (code, response) ->
-                if (code == "404") {
-                    response
-                } else {
-                    val content = buildJsonObject { putJsonObject("*/*") { put("schema", models.schema(type)) } }
-                    JsonObject(response.jsonObject + ("content" to content))
-                }
-            },
+            getValue("responses").jsonObject.mapValues { (_, response) -> JsonObject(response.jsonObject + ("content" to content)) },
         )
     }
     return JsonObject(operation)
