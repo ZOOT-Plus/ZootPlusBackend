@@ -121,17 +121,40 @@ class ArkLevelServiceTest : TestDbSupport() {
         assertNull(cache.getCache<String>("level:commit"))
     }
 
-    @Test
-    fun openStageOpensTheWholeActivity() = runTest {
-        levels.insertEntity(ArkLevelEntity(stageId = "act5d0_01", catOne = ArkLevelType.ACTIVITIES.display, isOpen = false))
+    private fun stubOpenStages() {
         coEvery { github.getContents(any(), "resource") } returns listOf(
             GithubContent("stages.json", "resource/stages.json", "sha", 42, "file", "https://example.org/stages.json", "", ""),
         )
         files["stages.json"] = """[{"code":"CB-EX8","stageId":"act5d0_ex08"}]"""
+    }
+
+    @Test
+    fun failedOrCancelledActivityWritesDoNotAdvanceStageSha() = runTest {
+        stubOpenStages()
+        levels.insertEntity(ArkLevelEntity(stageId = "act5d0_01", catOne = ArkLevelType.ACTIVITIES.display, isOpen = false))
+        val repository = spyk(levels)
+        val refresh = serviceWith(repository)
+
+        every { repository.updateOpenStatus(any()) } throws IllegalStateException("write failed")
+        refresh.updateActivitiesOpenStatus()
+        assertNull(cache.getCache<String>("level:stages:sha"))
+
+        every { repository.updateOpenStatus(any()) } throws CancellationException()
+        assertFailsWith<CancellationException> { refresh.updateActivitiesOpenStatus() }
+        assertNull(cache.getCache<String>("level:stages:sha"))
+    }
+
+    @Test
+    fun openStageOpensTheWholeActivity() = runTest {
+        stubOpenStages()
+        val closed = ArkLevelEntity(stageId = "act5d0_01", catOne = ArkLevelType.ACTIVITIES.display, isOpen = false)
+        levels.insertEntity(closed.copy(closeTime = LocalDateTime.of(2025, 1, 1, 0, 0)))
 
         service.updateActivitiesOpenStatus()
 
-        assertEquals(true, levels.findByStageId("act5d0_01")?.isOpen)
+        val reopened = levels.findByStageId("act5d0_01")!!
+        assertEquals(true, reopened.isOpen)
+        assertNull(reopened.closeTime)
     }
 
     @Test
@@ -208,10 +231,7 @@ class ArkLevelServiceTest : TestDbSupport() {
 
     @Test
     fun unchangedStageFileStillAppliesToNewActivityRows() = runTest {
-        coEvery { github.getContents(any(), "resource") } returns listOf(
-            GithubContent("stages.json", "resource/stages.json", "sha", 42, "file", "https://example.org/stages.json", "", ""),
-        )
-        files["stages.json"] = """[{"code":"CB-EX8","stageId":"act5d0_ex08"}]"""
+        stubOpenStages()
         service.updateActivitiesOpenStatus()
         levels.insertEntity(ArkLevelEntity(stageId = "act5d0_01", catOne = ArkLevelType.ACTIVITIES.display))
         levels.insertEntity(ArkLevelEntity(stageId = "act6d0_01", catOne = ArkLevelType.ACTIVITIES.display))

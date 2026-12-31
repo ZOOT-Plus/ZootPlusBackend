@@ -8,9 +8,18 @@ import plus.maa.backend.controller.response.user.FollowStatusInfo
 import plus.maa.backend.controller.response.user.MaaUserInfo
 import plus.maa.backend.controller.response.user.RelationType
 import plus.maa.backend.repository.UserRepository
+import plus.maa.backend.repository.UserWithRelation
 import plus.maa.backend.repository.entity.toMaaUserInfo
 import java.time.LocalDateTime
 import java.time.ZoneId
+
+internal fun relationType(following: Boolean, followedBy: Boolean, self: Boolean = false): RelationType = when {
+    self -> RelationType.SELF
+    following && followedBy -> RelationType.MUTUAL
+    following -> RelationType.FOLLOWING
+    followedBy -> RelationType.FOLLOWED_BY
+    else -> RelationType.NONE
+}
 
 class UserFollowService(
     private val userRepository: UserRepository,
@@ -30,41 +39,18 @@ class UserFollowService(
         userRepository.unfollow(userId, followUserId)
     }
 
-    fun getFollowingList(userId: Long, request: PageRequest): Page<MaaUserInfo> {
-        val users = userRepository.follows(userId, request)
-        val targetIds = users.map { it.userId }
-        val updatedAtMap = userRepository.getFollowUpdatedAtMap(userId, targetIds)
-        val specialFollowIds = userRepository.getSpecialFollowedTargetIds(userId, targetIds)
-        val mutualIds = userRepository.getFollowerTargetIds(targetIds, userId)
-        return users.mapItems { user ->
-            val info = user.toMaaUserInfo()
-            val relation = if (user.userId in mutualIds) RelationType.MUTUAL else RelationType.FOLLOWING
-            val followedAt = updatedAtMap[user.userId]?.atZone(ZoneId.systemDefault())?.toInstant()
-            info.copy(
-                relation = relation,
-                specialFollow = user.userId in specialFollowIds,
-                followedAt = followedAt,
-            )
-        }
-    }
+    fun getFollowingList(userId: Long, request: PageRequest): Page<MaaUserInfo> =
+        userRepository.followPage(userId, request, fans = false).mapItems(::toListInfo)
 
-    fun getFansList(userId: Long, request: PageRequest): Page<MaaUserInfo> {
-        val users = userRepository.fans(userId, request)
-        val fanIds = users.map { it.userId }
-        val fanUpdatedAtMap = userRepository.getFansUpdatedAtMap(fanIds, userId)
-        val specialFollowIds = userRepository.getSpecialFollowedTargetIds(userId, fanIds)
-        val iFollowBackIds = userRepository.getFollowedTargetIds(userId, fanIds)
-        return users.mapItems { user ->
-            val info = user.toMaaUserInfo()
-            val relation = if (user.userId in iFollowBackIds) RelationType.MUTUAL else RelationType.FOLLOWED_BY
-            val followedAt = fanUpdatedAtMap[user.userId]?.atZone(ZoneId.systemDefault())?.toInstant()
-            info.copy(
-                relation = relation,
-                specialFollow = user.userId in specialFollowIds,
-                followedAt = followedAt,
-            )
-        }
-    }
+    fun getFansList(userId: Long, request: PageRequest): Page<MaaUserInfo> =
+        userRepository.followPage(userId, request, fans = true).mapItems(::toListInfo)
+
+    // 列表沿用 activated = false，只有用户资料按 status 设置。
+    private fun toListInfo(row: UserWithRelation) = row.user.toMaaUserInfo().copy(
+        relation = relationType(row.following, row.followedBy),
+        specialFollow = row.specialFollow,
+        followedAt = row.followedAt.toInstantOrNull(),
+    )
 
     fun setSpecialFollow(userId: Long, followUserId: Long, status: Boolean) {
         if (!status && userRepository.findFollow(userId, followUserId) == null) {
@@ -79,17 +65,10 @@ class UserFollowService(
     fun getStatus(userId: Long, followUserId: Long): FollowStatusInfo {
         val follow = userRepository.findFollow(userId, followUserId)
         val theyFollowMe = userRepository.isFollowing(followUserId, userId)
-        val relation = when {
-            userId == followUserId -> RelationType.SELF
-            follow != null && theyFollowMe -> RelationType.MUTUAL
-            follow != null -> RelationType.FOLLOWING
-            theyFollowMe -> RelationType.FOLLOWED_BY
-            else -> RelationType.NONE
-        }
         return FollowStatusInfo(
             following = follow != null,
             specialFollow = follow?.specialFollow ?: false,
-            relation = relation,
+            relation = relationType(follow != null, theyFollowMe, self = userId == followUserId),
             followedAt = follow?.updatedAt.toInstantOrNull(),
         )
     }

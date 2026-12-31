@@ -130,12 +130,6 @@ class SiteMessageRepository(
     fun findByReceiverId(receiverId: Long, unreadOnly: Boolean, request: PageRequest): Page<SiteMessageEntity> {
         val unreadClause = if (unreadOnly) " AND read_at IS NULL" else ""
         return jdbi.withHandle<Page<SiteMessageEntity>, Exception> { handle ->
-            val total = handle.createQuery(
-                "SELECT COUNT(*) FROM site_message WHERE receiver_id = :receiverId$unreadClause",
-            )
-                .bind("receiverId", receiverId)
-                .mapTo(Long::class.java)
-                .one()
             val data = handle.createQuery(
                 """
                 SELECT id, receiver_id, sender_id, sender_name, type, title, content, copilot_id, read_at, created_at
@@ -150,7 +144,12 @@ class SiteMessageRepository(
                 .bind("offset", request.offset)
                 .mapTo(SiteMessageEntity::class.java)
                 .list()
-            Page(data, total, request)
+            Page(data, request) {
+                handle.createQuery("SELECT COUNT(*) FROM site_message WHERE receiver_id = :receiverId$unreadClause")
+                    .bind("receiverId", receiverId)
+                    .mapTo(Long::class.java)
+                    .one()
+            }
         }
     }
 

@@ -28,7 +28,16 @@ import java.lang.reflect.ParameterizedType
 import java.lang.reflect.WildcardType
 import java.sql.ResultSet
 import java.sql.Types
+import java.time.LocalDateTime
 import java.util.Optional
+
+data class CopilotSetScoreRow(
+    val id: Long,
+    val copilotIds: List<Long>,
+    val views: Long,
+    val hotScore: Double,
+    val createTime: LocalDateTime,
+)
 
 class CopilotIdsArgumentFactory : AbstractArgumentFactory<List<Long>>(Types.OTHER) {
     override fun build(value: List<Long>, config: ConfigRegistry): Argument {
@@ -164,22 +173,17 @@ interface CopilotSetDao {
     @SqlQuery("SELECT COUNT(*) FROM copilot_set")
     fun countAll(): Long
 
-    @SqlQuery("SELECT COUNT(*) FROM copilot_set WHERE \"delete\" = false")
-    fun countNotDeleted(): Long
-
-    /** 热度刷新会边翻页边写回，必须固定行序。 */
     @SqlQuery(
         """
-        SELECT id, name, description, copilot_ids, views, hot_score, creator_id,
-               create_time, update_time, status, "delete"
+        SELECT id, copilot_ids, views, hot_score, create_time
         FROM copilot_set
-        WHERE "delete" = false
+        WHERE "delete" = false AND id >= :fromId
         ORDER BY id
-        LIMIT :limit OFFSET :offset
+        LIMIT :limit
         """,
     )
-    @RegisterKotlinMapper(CopilotSetEntity::class)
-    fun findNotDeletedPage(offset: Int, limit: Int): List<CopilotSetEntity>
+    @RegisterKotlinMapper(CopilotSetScoreRow::class)
+    fun findScorePage(fromId: Long, limit: Int): List<CopilotSetScoreRow>
 
     @SqlQuery(
         """
@@ -271,14 +275,12 @@ class CopilotSetRepository(
 
     fun count(): Long = dao.countAll()
 
-    fun countNotDeleted(): Long = dao.countNotDeleted()
-
-    fun findNotDeletedPage(offset: Int, limit: Int): List<CopilotSetEntity> = dao.findNotDeletedPage(offset, limit)
+    fun findScorePage(fromId: Long, limit: Int): List<CopilotSetScoreRow> = dao.findScorePage(fromId, limit)
 
     fun batchUpdateHotScores(scoreMap: Map<Long, Double>) {
         if (scoreMap.isEmpty()) return
         jdbi.useHandle<Exception> { handle ->
-            val batch = handle.prepareBatch("UPDATE copilot_set SET hot_score = :score WHERE id = :id")
+            val batch = handle.prepareBatch("""UPDATE copilot_set SET hot_score = :score WHERE id = :id AND "delete" = false""")
             scoreMap.forEach { (id, score) ->
                 batch.bind("id", id).bind("score", score).add()
             }
@@ -296,8 +298,9 @@ class CopilotSetRepository(
     ): Page<CopilotSetEntity> {
         val copilotIdsJson = copilotIds?.let { defaultJson.encodeToString(it) }
         val sets = dao.querySets(userId, onlyFollowing, creatorId, keyword, copilotIdsJson, request.size, request.offset)
-        val total = dao.countSets(userId, onlyFollowing, creatorId, keyword, copilotIdsJson)
-        return Page(sets, total, request)
+        return Page(sets, request) {
+            dao.countSets(userId, onlyFollowing, creatorId, keyword, copilotIdsJson)
+        }
     }
 
     private fun isNewEntity(entity: CopilotSetEntity): Boolean {

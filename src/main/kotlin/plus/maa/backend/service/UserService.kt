@@ -14,7 +14,9 @@ import plus.maa.backend.controller.response.user.MaaLoginRsp
 import plus.maa.backend.controller.response.user.MaaUserInfo
 import plus.maa.backend.controller.response.user.RelationType
 import plus.maa.backend.repository.UserRepository
+import plus.maa.backend.repository.UserWithRelation
 import plus.maa.backend.repository.entity.UserEntity
+import plus.maa.backend.service.follow.relationType
 import plus.maa.backend.service.jwt.JwtExpiredException
 import plus.maa.backend.service.jwt.JwtInvalidException
 import plus.maa.backend.service.jwt.JwtService
@@ -168,53 +170,26 @@ class UserService(
     }
 
     fun getWithRelation(targetId: Long, currentUserId: Long?): MaaUserInfo {
-        val base = getProfile(targetId)
-        if (currentUserId == null) return base
-        val relation = resolveRelation(currentUserId, targetId)
-        return base.copy(
-            relation = relation,
-            specialFollow = currentUserId != targetId && userRepository.isSpecialFollowing(currentUserId, targetId),
-        )
+        if (currentUserId == null) return getProfile(targetId)
+        if (currentUserId == targetId) return getProfile(targetId).copy(relation = RelationType.SELF)
+        return userRepository.findWithRelations(currentUserId, listOf(targetId)).singleOrNull()?.toProfile(currentUserId)
+            ?: throw MaaResultException(MaaStatusCode.USER_PROFILE_NOT_FOUND)
     }
 
     fun getBatchUserInfos(ids: List<Long>, currentUserId: Long?): List<MaaUserInfo> {
         if (ids.isEmpty()) return emptyList()
-        val userMap = usersById(ids)
         if (currentUserId == null) {
-            return ids.mapNotNull { userMap[it]?.let(::MaaUserInfo) }
+            val users = usersById(ids)
+            return ids.mapNotNull { users[it]?.let(::MaaUserInfo) }
         }
-        val iFollowIds = userRepository.getFollowedTargetIds(currentUserId, ids)
-        val theyFollowMeIds = userRepository.getFollowerTargetIds(ids, currentUserId)
-        val specialFollowIds = userRepository.getSpecialFollowedTargetIds(currentUserId, ids)
-        return ids.mapNotNull { userMap[it] }.map { user ->
-            val uid = user.userId
-            val iFollow = uid in iFollowIds
-            val theyFollow = uid in theyFollowMeIds
-            val relation = when {
-                uid == currentUserId -> RelationType.SELF
-                iFollow && theyFollow -> RelationType.MUTUAL
-                iFollow -> RelationType.FOLLOWING
-                theyFollow -> RelationType.FOLLOWED_BY
-                else -> RelationType.NONE
-            }
-            MaaUserInfo(user).copy(
-                relation = relation,
-                specialFollow = uid in specialFollowIds,
-            )
-        }
+        val users = userRepository.findWithRelations(currentUserId, ids).associateBy { it.user.userId }
+        return ids.mapNotNull { users[it]?.toProfile(currentUserId) }
     }
 
-    private fun resolveRelation(currentUserId: Long, targetUserId: Long): RelationType {
-        if (currentUserId == targetUserId) return RelationType.SELF
-        val iFollow = userRepository.isFollowing(currentUserId, targetUserId)
-        val theyFollow = userRepository.isFollowing(targetUserId, currentUserId)
-        return when {
-            iFollow && theyFollow -> RelationType.MUTUAL
-            iFollow -> RelationType.FOLLOWING
-            theyFollow -> RelationType.FOLLOWED_BY
-            else -> RelationType.NONE
-        }
-    }
+    private fun UserWithRelation.toProfile(currentUserId: Long) = MaaUserInfo(user).copy(
+        relation = relationType(following, followedBy, self = user.userId == currentUserId),
+        specialFollow = specialFollow,
+    )
 }
 
 private object Passwords {

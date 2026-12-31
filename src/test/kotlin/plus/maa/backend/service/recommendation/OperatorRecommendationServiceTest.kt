@@ -28,7 +28,6 @@ import plus.maa.backend.common.MaaResultException
 import plus.maa.backend.common.MaaStatusCode
 import plus.maa.backend.repository.ArkLevelRepository
 import plus.maa.backend.repository.CopilotRepository
-import plus.maa.backend.repository.RatingRepository
 import plus.maa.backend.repository.RecommendationSnapshotRepository
 import plus.maa.backend.repository.entity.ArkLevelEntity
 import plus.maa.backend.repository.entity.CopilotEntity
@@ -46,7 +45,6 @@ import kotlin.test.assertFailsWith
 
 class OperatorRecommendationServiceTest {
     private val copilot = mockk<CopilotRepository>()
-    private val ratings = mockk<RatingRepository>()
     private val levels = mockk<ArkLevelRepository>()
     private val scope = CoroutineScope(SupervisorJob() + Dispatchers.Default)
     private val levelService = mockk<ArkLevelService> {
@@ -71,7 +69,7 @@ class OperatorRecommendationServiceTest {
     fun stop() = scope.cancel()
 
     private fun service(blockingIo: CoroutineDispatcher = Dispatchers.IO) =
-        OperatorRecommendationService(copilot, ratings, levels, levelService, snapshots, scope, blockingIo)
+        OperatorRecommendationService(copilot, levels, levelService, snapshots, scope, blockingIo)
 
     private fun persisted(at: LocalDateTime = time) {
         every { snapshots.generatedAt() } returns at
@@ -188,9 +186,8 @@ class OperatorRecommendationServiceTest {
     @Test
     fun `first build publishes compact evidence from public operations`() = runTest {
         every { snapshots.loadStages(any()) } returns evidence.stages
-        every { copilot.findPublicRecommendationPage(0, 1000) } returns listOf(row)
+        every { copilot.findPublicRecommendationPage(0, 1000) } returns listOf(RecommendationInput(row))
         every { copilot.findPublicRecommendationPage(1, 1000) } returns emptyList()
-        every { ratings.latestPositiveCopilotTimes(any()) } returns emptyMap()
         every { levels.findAllOrdered() } returns catalog
         coEvery { levelService.gameData() } returns ArkGameDataHolder(
             emptyMap(),

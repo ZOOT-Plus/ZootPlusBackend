@@ -14,11 +14,17 @@ import plus.maa.backend.common.MaaResultException
 import plus.maa.backend.common.MaaStatusCode
 import plus.maa.backend.common.PageRequest
 import plus.maa.backend.controller.request.user.RegisterDTO
-import plus.maa.backend.repository.TestDbSupport
+import plus.maa.backend.controller.response.user.MaaUserInfo
+import plus.maa.backend.controller.response.user.RelationType
 import plus.maa.backend.repository.entity.UserEntity
 import plus.maa.backend.service.UserService
+import plus.maa.backend.service.follow.UserFollowService
 import java.time.Instant
 import java.time.LocalDateTime
+import java.time.ZoneId
+import java.util.concurrent.CyclicBarrier
+import java.util.concurrent.Executors
+import java.util.concurrent.TimeUnit
 
 class UserRepositoryTest : TestDbSupport() {
     private val repository = UserRepository(jdbi)
@@ -94,15 +100,47 @@ class UserRepositoryTest : TestDbSupport() {
     fun repeatedFollowAndUnfollowChangeBothCountersOnlyOnce() {
         val a = addUser("a").userId
         val b = addUser("b").userId
-        repeat(2) { repository.follow(a, b) }
+        assertSqlCount(3) { repository.follow(a, b) }
         assertFalse(repository.findFollow(a, b)!!.specialFollow)
+        repository.setSpecialFollow(a, b, true)
+        val original = repository.findFollow(a, b)
+        assertSqlCount(1) { repository.follow(a, b) }
+        assertEquals(original, repository.findFollow(a, b))
         assertEquals(1, repository.findById(a)!!.followingCount)
         assertEquals(1, repository.findById(b)!!.fansCount)
 
-        repeat(2) { repository.unfollow(a, b) }
+        assertSqlCount(3) { repository.unfollow(a, b) }
+        assertSqlCount(1) { repository.unfollow(a, b) }
         assertNull(repository.findFollow(a, b))
         assertEquals(0, repository.findById(a)!!.followingCount)
         assertEquals(0, repository.findById(b)!!.fansCount)
+    }
+
+    @Test
+    fun concurrentDuplicatesInBothDirectionsChangeEachCounterOnce() {
+        val a = addUser("a")
+        val b = addUser("b")
+
+        fun runBothWays(change: (Long, Long) -> Unit) {
+            val ready = CyclicBarrier(4)
+            Executors.newVirtualThreadPerTaskExecutor().use { pool ->
+                List(4) { i ->
+                    pool.submit {
+                        jdbi.useHandle<Exception> {
+                            ready.await(10, TimeUnit.SECONDS)
+                            if (i % 2 == 0) change(a.userId, b.userId) else change(b.userId, a.userId)
+                        }
+                    }
+                }.forEach { it.get(15, TimeUnit.SECONDS) }
+            }
+        }
+
+        runBothWays(repository::follow)
+        assertEquals(a.copy(followingCount = 1, fansCount = 1), repository.findById(a.userId))
+        assertEquals(b.copy(followingCount = 1, fansCount = 1), repository.findById(b.userId))
+        runBothWays(repository::unfollow)
+        assertEquals(a, repository.findById(a.userId))
+        assertEquals(b, repository.findById(b.userId))
     }
 
     @Test
@@ -119,51 +157,85 @@ class UserRepositoryTest : TestDbSupport() {
     }
 
     @Test
-    fun followPagesIncludeSpecialFollowsButOmitDeletedUsers() {
-        val a = addUser("a")
-        val b = addUser("b")
-        val c = addUser("c")
-        insertFollow(a.userId, c.userId, specialFollow = true)
-        insertFollow(a.userId, b.userId)
-        insertFollow(b.userId, c.userId)
-        val first = repository.follows(a.userId, PageRequest(0, 1))
+    fun followPagesUseTheListedDirectionForTimeButTheViewersDirectionForSpecialFollow() {
+        val service = UserFollowService(repository)
+        val me = addUser("viewer").userId
+        val mutual = addUser("mutual", followingCount = 3, fansCount = 4).userId
+        val inactive = addUser("inactive", status = 0).userId
+        val fan = addUser("fan").userId
+        val outgoing = LocalDateTime.of(2025, 5, 1, 10, 0, 0, 123_000_000)
+        val incoming = outgoing.plusDays(1)
+        val zone = ZoneId.systemDefault()
+        insertFollow(me, inactive, updatedAt = outgoing)
+        insertFollow(me, mutual, specialFollow = true, updatedAt = outgoing)
+        insertFollow(fan, me, specialFollow = true, updatedAt = incoming)
+        insertFollow(mutual, me, updatedAt = incoming)
+
+        val first = assertSqlCount(2) { service.getFollowingList(me, PageRequest(0, 1)) }
+        val expected = MaaUserInfo(
+            mutual.toString(),
+            "mutual",
+            followingCount = 3,
+            fansCount = 4,
+            relation = RelationType.MUTUAL,
+            specialFollow = true,
+            followedAt = outgoing.atZone(zone).toInstant(),
+        )
         assertEquals(2L, first.total)
-        assertEquals(listOf(b), first.items)
-        assertEquals(listOf(c), repository.follows(a.userId, PageRequest(1, 1)).items)
-        assertEquals(listOf(a, b), repository.fans(c.userId, PageRequest(0, 10)).items)
+        assertEquals(listOf(expected), first.items)
+        val next = service.getFollowingList(me, PageRequest(1, 1))
+        assertEquals(listOf(inactive.toString()), next.items.map { it.id })
+        assertEquals(RelationType.FOLLOWING, next.items.single().relation)
 
-        repository.deleteById(b.userId)
-        val remaining = repository.follows(a.userId, PageRequest(0, 10))
+        val fans = assertSqlCount(1) { service.getFansList(me, PageRequest(0, 10)) }
+        val since = incoming.atZone(zone).toInstant()
+        assertEquals(
+            listOf(
+                expected.copy(followedAt = since),
+                MaaUserInfo(fan.toString(), "fan", relation = RelationType.FOLLOWED_BY, followedAt = since),
+            ),
+            fans.items,
+        )
+
+        repository.deleteById(mutual)
+        val remaining = service.getFollowingList(me, PageRequest(0, 1))
         assertEquals(1L, remaining.total)
-        assertEquals(listOf(c), remaining.items)
+        assertEquals(next.items, remaining.items)
+        assertEquals(1L, service.getFansList(me, PageRequest(1, 1)).total)
     }
 
     @Test
-    fun relationQueriesRespectDirectionTargetsAndSpecialStatus() {
-        val date = LocalDateTime.of(2025, 5, 1, 10, 0, 0, 123_000_000)
-        insertFollow(1, 2, specialFollow = true, updatedAt = date)
-        insertFollow(1, 3)
-        insertFollow(1, 4, specialFollow = true)
-        insertFollow(5, 1, updatedAt = date.plusDays(1))
-        insertFollow(6, 1, specialFollow = true)
+    fun profilesResolveBothDirectionsInOneQueryAndPreserveBatchOrder() {
+        val me = addUser("viewer")
+        val mutual = addUser("mutual", followingCount = 3, fansCount = 4)
+        val inactive = addUser("inactive", status = 0)
+        val fan = addUser("fan")
+        val stranger = addUser("stranger")
+        insertFollow(me.userId, mutual.userId, specialFollow = true)
+        insertFollow(mutual.userId, me.userId)
+        insertFollow(me.userId, inactive.userId)
+        insertFollow(fan.userId, me.userId, specialFollow = true)
 
-        val targets = listOf(2L, 3L, 5L, 9L)
-        assertEquals(setOf(2L, 3L), repository.getFollowedTargetIds(1, targets))
-        assertEquals(setOf(2L), repository.getSpecialFollowedTargetIds(1, targets))
-        assertEquals(setOf(5L), repository.getFollowerTargetIds(targets, 1))
-        assertEquals(listOf(6L), repository.getSpecialFollowerIds(1))
-        assertEquals(mapOf(2L to date), repository.getFollowUpdatedAtMap(1, listOf(2, 5)))
-        assertEquals(mapOf(5L to date.plusDays(1)), repository.getFansUpdatedAtMap(targets, 1))
-    }
-
-    @Test
-    fun emptyTargetsNeverMatchAnyFollow() {
-        insertFollow(1, 2, specialFollow = true)
-        assertTrue(repository.getFollowedTargetIds(1, emptyList()).isEmpty())
-        assertTrue(repository.getSpecialFollowedTargetIds(1, emptyList()).isEmpty())
-        assertTrue(repository.getFollowerTargetIds(emptyList(), 2).isEmpty())
-        assertTrue(repository.getFollowUpdatedAtMap(1, emptyList()).isEmpty())
-        assertTrue(repository.getFansUpdatedAtMap(emptyList(), 2).isEmpty())
+        val expected = MaaUserInfo(mutual).copy(relation = RelationType.MUTUAL, specialFollow = true)
+        assertEquals(expected, assertSqlCount(1) { userService.getWithRelation(mutual.userId, me.userId) })
+        val ids = listOf(fan.userId, mutual.userId, 999L, me.userId, inactive.userId, stranger.userId, mutual.userId)
+        val batch = assertSqlCount(1) { userService.getBatchUserInfos(ids, me.userId) }
+        assertEquals(
+            listOf(
+                MaaUserInfo(fan).copy(relation = RelationType.FOLLOWED_BY),
+                expected,
+                MaaUserInfo(me).copy(relation = RelationType.SELF),
+                MaaUserInfo(inactive).copy(relation = RelationType.FOLLOWING),
+                MaaUserInfo(stranger).copy(relation = RelationType.NONE),
+                expected,
+            ),
+            batch,
+        )
+        assertEquals(MaaUserInfo(mutual), userService.getWithRelation(mutual.userId, null))
+        assertEquals(listOf(MaaUserInfo(fan)), userService.getBatchUserInfos(listOf(999L, fan.userId), null))
+        assertTrue(assertSqlCount(0) { userService.getBatchUserInfos(emptyList(), me.userId) }.isEmpty())
+        val error = assertThrows(MaaResultException::class.java) { userService.getWithRelation(999, me.userId) }
+        assertEquals(MaaStatusCode.USER_PROFILE_NOT_FOUND, error.status)
     }
 
     @Test
@@ -171,11 +243,10 @@ class UserRepositoryTest : TestDbSupport() {
         insertFollow(1, 2)
         assertTrue(repository.isFollowing(1, 2))
         assertFalse(repository.isFollowing(2, 1))
-        assertFalse(repository.isSpecialFollowing(1, 2))
         assertTrue(repository.setSpecialFollow(1, 2, true))
-        assertTrue(repository.isSpecialFollowing(1, 2))
+        assertEquals(listOf(1L), repository.getSpecialFollowerIds(2))
         assertTrue(repository.setSpecialFollow(1, 2, false))
-        assertFalse(repository.isSpecialFollowing(1, 2))
+        assertFalse(repository.findFollow(1, 2)!!.specialFollow)
         assertFalse(repository.setSpecialFollow(2, 1, true))
     }
 

@@ -4,8 +4,11 @@ import io.zonky.test.db.postgres.embedded.EmbeddedPostgres
 import org.flywaydb.core.Flyway
 import org.jdbi.v3.core.Jdbi
 import org.jdbi.v3.core.kotlin.KotlinPlugin
+import org.jdbi.v3.core.statement.SqlLogger
+import org.jdbi.v3.core.statement.StatementContext
 import org.jdbi.v3.postgres.PostgresPlugin
 import org.jdbi.v3.sqlobject.SqlObjectPlugin
+import org.junit.jupiter.api.Assertions.assertEquals
 import org.junit.jupiter.api.BeforeEach
 import java.time.LocalDateTime
 
@@ -17,6 +20,18 @@ abstract class TestDbSupport {
     @BeforeEach
     fun truncateAll() {
         jdbi.useHandle<Exception> { it.execute(TRUNCATE_ALL_SQL) }
+    }
+
+    protected fun <T> assertSqlCount(expected: Int, action: () -> T): T = jdbi.withHandle<T, Exception> { handle ->
+        var count = 0
+        handle.setSqlLogger(
+            object : SqlLogger {
+                override fun logBeforeExecution(context: StatementContext) {
+                    count++
+                }
+            },
+        )
+        action().also { assertEquals(expected, count) }
     }
 
     protected fun insertFollow(

@@ -7,9 +7,12 @@ import org.junit.jupiter.api.Assertions.assertTrue
 import org.junit.jupiter.api.Test
 import plus.maa.backend.repository.TestDbSupport
 import plus.maa.backend.repository.entity.CopilotEntity
+import plus.maa.backend.repository.entity.RatingEntity
+import plus.maa.backend.repository.entity.RatingTarget
 import plus.maa.backend.service.model.CommentStatus
 import plus.maa.backend.service.model.CopilotSetStatus
 import plus.maa.backend.service.model.CopilotType
+import plus.maa.backend.service.model.RatingType
 import java.time.LocalDateTime
 
 class CopilotRepositoryTest : TestDbSupport() {
@@ -92,10 +95,25 @@ class CopilotRepositoryTest : TestDbSupport() {
         assertEquals(first, repo.findNotDeletedCopilotId(first.copilotId))
         assertEquals(setOf(first, last), repo.getNotDeletedQuery().toSet())
         assertEquals(2L, repo.countNotDeleted())
-        assertEquals(listOf(first), repo.findNotDeletedPage(0, 1))
-        assertEquals(listOf(last), repo.findNotDeletedPage(1, 1))
-        assertEquals(listOf(first), repo.findByIdsAndNotDeleted(listOf(first.copilotId, deleted.copilotId, 999)))
-        assertTrue(repo.findByIdsAndNotDeleted(emptyList()).isEmpty())
+        assertEquals(first.copilotId, repo.findScorePage(0, 1).single().copilotId)
+        assertEquals(last.copilotId, repo.findScorePage(first.copilotId + 1, 10).single().copilotId)
+        val ids = listOf(first.copilotId, deleted.copilotId, 999)
+        assertEquals(first.copilotId, repo.findScoreInputs(ids).single().copilotId)
+        assertEquals(mapOf(first.copilotId to first.hotScore), repo.findHotScores(ids))
+        assertTrue(repo.findScoreInputs(emptyList()).isEmpty())
+    }
+
+    @Test
+    fun scorePageDefaultsLegacyNullUploadTimesToNow() {
+        val id = repo.insertEntity(copilot.copy()).copilotId
+        jdbi.useHandle<Exception> {
+            it.execute("UPDATE copilot SET upload_time = NULL, first_upload_time = NULL WHERE copilot_id = ?", id)
+        }
+        val started = LocalDateTime.now()
+        val score = repo.findScorePage(0, 10).single()
+        val window = started..LocalDateTime.now()
+        assertTrue(score.uploadTime in window)
+        assertTrue(score.firstUploadTime in window)
     }
 
     @Test
@@ -106,7 +124,21 @@ class CopilotRepositoryTest : TestDbSupport() {
         repo.insertEntity(copilot.copy(type = CopilotType.VIDEO))
         val next = repo.insertEntity(copilot.copy())
 
-        val projected = repo.findPublicRecommendationPage(0, 1).single()
+        val ratings = RatingRepository(jdbi)
+        val vote = RatingEntity(
+            type = RatingTarget.COPILOT,
+            key = first.copilotId.toString(),
+            userId = "u1",
+            rating = RatingType.LIKE,
+            rateTime = time,
+        )
+        ratings.insertEntity(vote.copy())
+        ratings.insertEntity(vote.copy(userId = "u2", rateTime = time.minusDays(1)))
+        ratings.insertEntity(vote.copy(userId = "u3", rating = RatingType.DISLIKE, rateTime = time.plusDays(1)))
+        ratings.insertEntity(vote.copy(type = RatingTarget.COMMENT, rateTime = time.plusDays(2)))
+
+        val (projected, latestPositiveAt) = repo.findPublicRecommendationPage(0, 1).single()
+        assertEquals(time, latestPositiveAt)
         assertEquals(first.copilotId, projected.copilotId)
         assertEquals(first.stageName, projected.stageName)
         assertEquals(first.title, projected.title)
@@ -116,7 +148,9 @@ class CopilotRepositoryTest : TestDbSupport() {
         assertEquals(first.likeCount, projected.likeCount)
         assertEquals(first.dislikeCount, projected.dislikeCount)
         assertNull(projected.details)
-        assertEquals(next.copilotId, repo.findPublicRecommendationPage(first.copilotId, 1).single().copilotId)
+        val other = repo.findPublicRecommendationPage(first.copilotId, 1).single()
+        assertEquals(next.copilotId, other.entity.copilotId)
+        assertNull(other.latestPositiveAt)
         assertTrue(repo.findPublicRecommendationPage(next.copilotId, 1).isEmpty())
     }
 
@@ -131,14 +165,13 @@ class CopilotRepositoryTest : TestDbSupport() {
 
     @Test
     fun replacingOperatorsRemovesOldNamesAndCanClearTheList() {
-        val id = repo.insertEntity(copilot).copilotId
-        fun matches(name: String) = repo.queryCopilots(CopilotQueryRequest(includeOps = listOf(name))).first
-        repo.insertOperators(id, listOf("Eyjafjalla", "SilverAsh"))
-        assertEquals(listOf(copilot), matches("SilverAsh"))
-        repo.replaceOperators(id, listOf("Skadi"))
+        val id = repo.insertEntity(copilot, listOf("Eyjafjalla", "SilverAsh")).copilotId
+        fun matches(name: String) = repo.queryCopilots(CopilotQueryRequest(includeOps = listOf(name))).first.map { it.copilotId }
+        assertEquals(listOf(id), matches("SilverAsh"))
+        repo.updateContent(id, "1-7", "{}", null, null, null, listOf("Skadi"))
         assertTrue(matches("SilverAsh").isEmpty())
-        assertEquals(listOf(copilot), matches("Skadi"))
-        repo.replaceOperators(id, emptyList())
+        assertEquals(listOf(id), matches("Skadi"))
+        repo.updateContent(id, "1-7", "{}", null, null, null, emptyList())
         assertTrue(matches("Skadi").isEmpty())
     }
 
@@ -175,13 +208,11 @@ class CopilotRepositoryTest : TestDbSupport() {
 
     @Test
     fun operatorInclusionAndExclusionApplyToResultsAndCount() {
-        val first = repo.insertEntity(copilot.copy())
-        val second = repo.insertEntity(copilot.copy())
+        repo.insertEntity(copilot.copy(), listOf("Eyjafjalla", "SilverAsh"))
+        val second = repo.insertEntity(copilot.copy(), listOf("Eyjafjalla"))
         repo.insertEntity(copilot.copy())
-        repo.insertOperators(first.copilotId, listOf("Eyjafjalla", "SilverAsh"))
-        repo.insertOperators(second.copilotId, listOf("Eyjafjalla"))
 
-        val query = CopilotQueryRequest(includeOps = listOf("Eyjafjalla"), notIncludeOps = listOf("SilverAsh"))
+        val query = CopilotQueryRequest(includeOps = listOf("Eyjafjalla"), notIncludeOps = listOf("SilverAsh"), limit = 1)
         assertEquals(listOf(second) to 1L, repo.queryCopilots(query))
     }
 
@@ -191,9 +222,12 @@ class CopilotRepositoryTest : TestDbSupport() {
         val b = repo.insertEntity(copilot.copy(views = 30, hotScore = 3.0))
         val c = repo.insertEntity(copilot.copy(views = 10, hotScore = 1.0))
         val query = CopilotQueryRequest(orderBy = "hot", limit = 2)
-        assertEquals(listOf(b, a) to 3L, repo.queryCopilots(query))
-        assertEquals(listOf(c) to 3L, repo.queryCopilots(query.copy(page = 2)))
-        assertEquals(emptyList<CopilotEntity>() to 3L, repo.queryCopilots(query.copy(page = 3)))
+        assertEquals(listOf(b, a) to 3L, assertSqlCount(2) { repo.queryCopilots(query) })
+        assertEquals(listOf(c) to 3L, assertSqlCount(1) { repo.queryCopilots(query.copy(page = 2)) })
+        assertEquals(emptyList<CopilotEntity>() to 3L, assertSqlCount(2) { repo.queryCopilots(query.copy(page = 3)) })
+        val exact = query.copy(inCopilotIds = listOf(a.copilotId, b.copilotId))
+        assertEquals(listOf(b, a) to 2L, assertSqlCount(1) { repo.queryCopilots(exact) })
+        assertEquals(0L, assertSqlCount(1) { repo.queryCopilots(query.copy(inCopilotIds = listOf(999))) }.second)
         assertEquals(listOf(c, a, b), repo.queryCopilots(CopilotQueryRequest(orderBy = "views", desc = false)).first)
         assertEquals(listOf(a, b, c), repo.queryCopilots(CopilotQueryRequest(orderBy = "unknown", desc = false)).first)
     }

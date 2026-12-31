@@ -119,25 +119,15 @@ class CommentsAreaRepository(
         exists: Boolean,
         request: PageRequest,
     ): Page<CommentsAreaEntity> {
-        val predicate = mainCommentPredicate(exists)
+        val predicate = """copilot_id = :copilotId AND "delete" = :delete AND ${mainCommentPredicate(exists)}"""
         return jdbi.withHandleUnchecked { handle ->
-            val total = handle.createQuery(
-                """
-                SELECT COUNT(*) FROM comments_area
-                WHERE copilot_id = :copilotId AND "delete" = :delete AND $predicate
-                """.trimIndent(),
-            )
-                .bind("copilotId", copilotId)
-                .bind("delete", delete)
-                .mapTo(Long::class.java)
-                .one()
             val content = handle.createQuery(
                 """
                 SELECT id, copilot_id, from_comment_id, uploader_id, message, like_count,
                        dislike_count, upload_time, topping, "delete", delete_time,
                        main_comment_id, notification
                 FROM comments_area
-                WHERE copilot_id = :copilotId AND "delete" = :delete AND $predicate
+                WHERE $predicate
                 ORDER BY id
                 LIMIT :limit OFFSET :offset
                 """.trimIndent(),
@@ -148,7 +138,13 @@ class CommentsAreaRepository(
                 .bind("offset", request.offset)
                 .mapTo<CommentsAreaEntity>()
                 .list()
-            Page(content, total, request)
+            Page(content, request) {
+                handle.createQuery("SELECT COUNT(*) FROM comments_area WHERE $predicate")
+                    .bind("copilotId", copilotId)
+                    .bind("delete", delete)
+                    .mapTo(Long::class.java)
+                    .one()
+            }
         }
     }
 

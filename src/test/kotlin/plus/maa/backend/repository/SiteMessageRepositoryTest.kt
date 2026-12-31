@@ -48,8 +48,8 @@ class SiteMessageRepositoryTest : TestDbSupport() {
         fun page(index: Int, unreadOnly: Boolean = false) = repository.findByReceiverId(10, unreadOnly, PageRequest(index, 2))
 
         assertEquals(listOf(newest, last), page(0).items)
-        assertEquals(listOf(first), page(1).items)
-        val beyond = page(2)
+        assertEquals(listOf(first), assertSqlCount(1) { page(1) }.items)
+        val beyond = assertSqlCount(2) { page(2) }
         assertEquals(3L, beyond.total)
         assertTrue(beyond.items.isEmpty())
         val unread = page(0, unreadOnly = true)

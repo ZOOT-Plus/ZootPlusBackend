@@ -40,10 +40,7 @@ import plus.maa.backend.service.model.CopilotType
 import plus.maa.backend.service.model.RatingType
 import plus.maa.backend.service.sensitiveword.SensitiveWordService
 import java.time.LocalDateTime
-import java.time.temporal.ChronoUnit
 import java.util.concurrent.Executor
-import kotlin.math.ln
-import kotlin.math.max
 import kotlin.time.Duration.Companion.hours
 import kotlin.time.Duration.Companion.seconds
 
@@ -124,12 +121,8 @@ class CopilotService(
             deleteTime = null,
             notification = false,
         )
-        copilotRepository.insertEntity(entity)
+        copilotRepository.insertEntity(entity, dto.opers.orEmpty().map { it.name })
         val copilotId = entity.copilotId
-        val opers = dto.opers
-        if (!opers.isNullOrEmpty()) {
-            copilotRepository.insertOperators(copilotId, opers.map { it.name })
-        }
         if (entity.status == CopilotSetStatus.PUBLIC) {
             try {
                 siteMessageService.notifyCopilotPublished(loginUserId, copilotId, entity.title)
@@ -265,7 +258,7 @@ class CopilotService(
             request.operator.isNullOrBlank() &&
             request.copilotIds.isNullOrEmpty()
         ) {
-            count > (page * limit)
+            count > page.toLong() * limit
         } else {
             // 沿用满页即有下一页的约定，即使末页刚好填满。
             copilots.size >= limit
@@ -311,9 +304,16 @@ class CopilotService(
 
         val id = copilot.copilotId
         val visibilityChange = request.status?.takeIf { it != copilot.status }
-        copilotRepository.updateContent(id, dto.stageName, request.content, dto.doc?.title, dto.doc?.details, visibilityChange)
+        copilotRepository.updateContent(
+            id,
+            dto.stageName,
+            request.content,
+            dto.doc?.title,
+            dto.doc?.details,
+            visibilityChange,
+            dto.opers.orEmpty().map { it.name },
+        )
         caches.copilots.invalidate(id)
-        copilotRepository.replaceOperators(id, dto.opers?.map { it.name }.orEmpty())
         if (visibilityChange == CopilotSetStatus.PRIVATE) deleteCacheWhenMatchCopilotId(id)
     }
 
@@ -394,23 +394,5 @@ class CopilotService(
             "views" to 3600L,
             "id" to 300L,
         )
-
-        @JvmStatic
-        fun getHotScore(copilot: CopilotEntity, lastWeekLike: Long, lastWeekDislike: Long): Double {
-            val now = LocalDateTime.now()
-            val uploadTime = copilot.uploadTime
-            var base = 6.0
-            val pastedWeeks = ChronoUnit.WEEKS.between(uploadTime, now) + 1
-            base /= ln((pastedWeeks + 1).toDouble())
-            val ups = max(lastWeekLike.toDouble(), 1.0).toLong()
-            val downs = max(lastWeekDislike.toDouble(), 0.0).toLong()
-            val greatRate = ups.toDouble() / (ups + downs)
-            if ((ups + downs) >= 5 && downs >= ups) {
-                base *= greatRate
-            }
-            val s = (greatRate * (copilot.views / 10.0) * max((ups + downs) / 10.0, 1.0)) / pastedWeeks
-            val order = ln(max(s, 1.0))
-            return order + s / 1000.0 + base
-        }
     }
 }

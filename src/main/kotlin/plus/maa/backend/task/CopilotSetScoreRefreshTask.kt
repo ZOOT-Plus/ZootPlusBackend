@@ -6,8 +6,7 @@ import kotlinx.coroutines.currentCoroutineContext
 import kotlinx.coroutines.ensureActive
 import plus.maa.backend.repository.CopilotRepository
 import plus.maa.backend.repository.CopilotSetRepository
-import plus.maa.backend.repository.entity.CopilotEntity
-import plus.maa.backend.repository.entity.CopilotSetEntity
+import plus.maa.backend.repository.CopilotSetScoreRow
 import java.time.LocalDateTime
 import java.time.temporal.ChronoUnit
 import kotlin.math.ln
@@ -21,54 +20,46 @@ class CopilotSetScoreRefreshTask(
     private val log = KotlinLogging.logger {}
 
     suspend fun refresh() {
-        val total = copilotSetRepository.countNotDeleted()
-        if (total == 0L) {
-            log.info { "没有需要更新的作业集" }
-            return
-        }
-
         val pageSize = 1000
-        var offset = 0
-
-        while (offset.toLong() < total) {
+        var fromId = Long.MIN_VALUE
+        while (true) {
             currentCoroutineContext().ensureActive()
+            val page = copilotSetRepository.findScorePage(fromId, pageSize)
+            if (page.isEmpty()) return
+            val lastId = page.last().id
             try {
-                val copilotSets = copilotSetRepository.findNotDeletedPage(offset, pageSize)
-
-                if (copilotSets.isEmpty()) break
-
-                val scoreMap = mutableMapOf<Long, Double>()
-                copilotSets.forEach { s ->
-                    currentCoroutineContext().ensureActive()
-                    try {
-                        val copilots = if (s.copilotIds.isEmpty()) {
-                            emptyList()
-                        } else {
-                            copilotRepository.findByIdsAndNotDeleted(s.copilotIds)
-                        }
-
-                        scoreMap[s.id] = score(s, copilots)
-                    } catch (e: CancellationException) {
-                        throw e
-                    } catch (e: Exception) {
-                        log.error(e) { "计算作业集 ${s.id} 热度分数失败" }
-                    }
-                }
-
-                if (scoreMap.isNotEmpty()) {
-                    copilotSetRepository.batchUpdateHotScores(scoreMap)
-                }
+                refreshPage(page)
             } catch (e: CancellationException) {
                 throw e
             } catch (e: Exception) {
-                log.error(e) { "处理第 ${offset / pageSize + 1} 页时出错" }
-            } finally {
-                offset += pageSize
+                log.error(e) { "刷新作业集 ${page.first().id}..$lastId 热度失败" }
             }
+            if (page.size < pageSize || lastId == Long.MAX_VALUE) return
+            fromId = lastId + 1
         }
     }
 
-    private fun score(copilotSet: CopilotSetEntity, copilots: List<CopilotEntity>): Double {
+    private suspend fun refreshPage(page: List<CopilotSetScoreRow>) {
+        val context = currentCoroutineContext()
+        val ids = page.flatMapTo(HashSet<Long>()) {
+            context.ensureActive()
+            it.copilotIds
+        }
+        context.ensureActive()
+        val hotScores = if (ids.isEmpty()) emptyMap() else copilotRepository.findHotScores(ids)
+        val changed = mutableMapOf<Long, Double>()
+        for (set in page) {
+            context.ensureActive()
+            // 原 SQL IN 对同一作业只计一次，缺失或已删除的作业不计入分母。
+            val scores = set.copilotIds.toSet().mapNotNull(hotScores::get)
+            val score = score(set, scores)
+            if (score != set.hotScore) changed[set.id] = score
+        }
+        context.ensureActive()
+        if (changed.isNotEmpty()) copilotSetRepository.batchUpdateHotScores(changed)
+    }
+
+    private fun score(copilotSet: CopilotSetScoreRow, scores: List<Double>): Double {
         val now = LocalDateTime.now()
         val createTime = copilotSet.createTime
 
@@ -77,14 +68,10 @@ class CopilotSetScoreRefreshTask(
         val pastedWeeks = ChronoUnit.WEEKS.between(createTime, now) + 1
         base /= ln((pastedWeeks + 1).toDouble())
 
-        val avgCopilotScore = if (copilots.isNotEmpty()) {
-            copilots.map { it.hotScore }.average()
-        } else {
-            0.0
-        }
+        val avgCopilotScore = if (scores.isEmpty()) 0.0 else scores.average()
 
         // 作业数量加成（但有上限，避免无意义堆积）
-        val copilotCountBonus = min(copilots.size.toDouble() / 10.0, 2.0)
+        val copilotCountBonus = min(scores.size.toDouble() / 10.0, 2.0)
 
         val viewsFactor = copilotSet.views / 100.0
 

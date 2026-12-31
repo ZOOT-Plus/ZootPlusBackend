@@ -4,6 +4,7 @@ import io.mockk.every
 import io.mockk.mockk
 import io.mockk.spyk
 import io.mockk.verify
+import org.jdbi.v3.core.statement.UnableToExecuteStatementException
 import org.junit.jupiter.api.Test
 import plus.maa.backend.cache.LocalCaches
 import plus.maa.backend.common.MaaResultException
@@ -14,6 +15,7 @@ import plus.maa.backend.controller.request.copilot.CopilotQueriesRequest
 import plus.maa.backend.controller.request.copilot.CopilotRatingReq
 import plus.maa.backend.controller.request.copilot.PrtsCUDRequest
 import plus.maa.backend.repository.CommentsAreaRepository
+import plus.maa.backend.repository.CopilotQueryRequest
 import plus.maa.backend.repository.CopilotRepository
 import plus.maa.backend.repository.RatingRepository
 import plus.maa.backend.repository.RedisCache
@@ -72,6 +74,23 @@ class CopilotWriteTest : TestDbSupport() {
 
         service.update(7, PrtsCUDRequest(changed, id, CopilotSetStatus.PUBLIC))
         assertEquals(CopilotSetStatus.PUBLIC, repo.findById(id)!!.status)
+    }
+
+    @Test
+    fun operatorInsertFailureRollsBackUploadAndEdit() {
+        // JSON 可以保存转义的 NUL，解码后的干员名不能写入 PostgreSQL text。
+        val invalid = content.replace(""""opers":[]""", """"opers":[{"name":"\u0000"}]""")
+        assertFailsWith<UnableToExecuteStatementException> { service.upload(7, PrtsCUDRequest(invalid)) }
+        assertEquals(0, repo.count())
+
+        val original = content.replace(""""opers":[]""", """"opers":[{"name":"能天使"}]""")
+        val id = service.upload(7, PrtsCUDRequest(original))
+        assertFailsWith<UnableToExecuteStatementException> {
+            service.update(7, PrtsCUDRequest(invalid, id, CopilotSetStatus.PRIVATE))
+        }
+        val unchanged = repo.queryCopilots(CopilotQueryRequest(includeOps = listOf("能天使"))).first.single()
+        assertEquals(original, unchanged.content)
+        assertEquals(CopilotSetStatus.PUBLIC, unchanged.status)
     }
 
     @Test

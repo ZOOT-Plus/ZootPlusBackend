@@ -105,6 +105,11 @@ class CopilotSetRepositoryTest : TestDbSupport() {
         val last = page(2)
         assertEquals(ids.reversed().takeLast(2), last.data.map { it.id })
         assertFalse(last.hasNext)
+        val shortLast = assertSqlCount(1) { service.query(CopilotSetQuery(page = 2, limit = 3), null) }
+        assertEquals(ids.first(), shortLast.data.single().id)
+        assertEquals(4L, shortLast.total)
+        assertEquals(2, shortLast.page)
+        assertFalse(shortLast.hasNext)
         val beyond = page(Int.MAX_VALUE)
         assertTrue(beyond.data.isEmpty())
         assertFalse(beyond.hasNext)
@@ -113,15 +118,14 @@ class CopilotSetRepositoryTest : TestDbSupport() {
     }
 
     @Test
-    fun scoreRefreshPagesSkipDeletedSetsAndBatchWritesOnlyTargetIds() {
-        val first = repository.insertEntity(collection.copy())
+    fun scoreRefreshUsesAnInclusiveIdCursorAndSkipsDeletedSetsEvenOnWrite() {
+        val first = repository.insertEntity(collection.copy(status = CopilotSetStatus.PRIVATE))
         val deleted = repository.insertEntity(collection.copy(delete = true))
-        val last = repository.insertEntity(collection.copy())
+        val last = repository.save(collection.copy(id = Long.MAX_VALUE))
 
-        assertEquals(2L, repository.countNotDeleted())
-        assertEquals(listOf(first), repository.findNotDeletedPage(0, 1))
-        assertEquals(listOf(last), repository.findNotDeletedPage(1, 1))
-        repository.batchUpdateHotScores(mapOf(first.id to 10.0, last.id to 20.0))
+        assertEquals(first.id, repository.findScorePage(first.id, 1).single().id)
+        assertEquals(last.id, repository.findScorePage(first.id + 1, 1).single().id)
+        repository.batchUpdateHotScores(mapOf(first.id to 10.0, deleted.id to 15.0, last.id to 20.0))
         repeat(2) { repository.incrViews(first.id) }
         assertEquals(first.copy(hotScore = 10.0, views = 2), repository.findById(first.id))
         assertEquals(last.copy(hotScore = 20.0), repository.findById(last.id))

@@ -114,7 +114,6 @@ fun Application.configureBackend() {
     val ratings = RatingService(ratingRepo)
     val recommendations = OperatorRecommendationService(
         copilotRepo,
-        ratingRepo,
         levelRepo,
         levels,
         RecommendationSnapshotRepository(db),

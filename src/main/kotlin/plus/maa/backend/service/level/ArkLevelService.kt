@@ -12,7 +12,6 @@ import kotlinx.coroutines.sync.Semaphore
 import kotlinx.coroutines.sync.withLock
 import kotlinx.coroutines.sync.withPermit
 import kotlinx.coroutines.withContext
-import plus.maa.backend.common.PageRequest
 import plus.maa.backend.common.extensions.traceRun
 import plus.maa.backend.common.utils.converter.ArkLevelEntityConverter
 import plus.maa.backend.common.utils.converter.toArkLevelInfo
@@ -382,18 +381,21 @@ class ArkLevelService(
         return "$stageId-${levelId.replace('/', '-')}.json"
     }
 
-    suspend fun updateLevelsOfTypeInBatch(
-        catOne: ArkLevelType,
-        batchSize: Int = 1000,
-        block: (plus.maa.backend.repository.entity.ArkLevelEntity) -> Unit,
-    ) {
-        var index = 0
-        do {
-            val request = PageRequest(index++, batchSize)
-            val page = withContext(blockingIo) { arkLevelRepo.findAllByCatOne(catOne.display, request) }
-            page.forEach(block)
-            withContext(blockingIo) { arkLevelRepo.saveAll(page.items) }
-        } while (page.hasNext)
+    suspend fun updateLevelsOfTypeInBatch(catOne: ArkLevelType, batchSize: Int = 1000, block: (ArkLevelRepository.OpenStatusRow) -> Unit) {
+        require(batchSize > 0) { "Page size must not be less than one" }
+        var afterId: Long? = null
+        while (true) {
+            val page = withContext(blockingIo) { arkLevelRepo.findOpenStatusPage(catOne.display, afterId, batchSize) }
+            val changes = page.filter { row ->
+                val wasOpen = row.isOpen
+                val previousCloseTime = row.closeTime
+                block(row)
+                row.isOpen != wasOpen || row.closeTime != previousCloseTime
+            }
+            if (changes.isNotEmpty()) withContext(blockingIo) { arkLevelRepo.updateOpenStatus(changes) }
+            if (page.size < batchSize) return
+            afterId = page.last().id
+        }
     }
 
     /** 返回是否执行过同步；只有整批完成才推进 SHA，失败项下次重试。 */

@@ -4,8 +4,6 @@ import org.junit.jupiter.api.Assertions.assertEquals
 import org.junit.jupiter.api.Assertions.assertNull
 import org.junit.jupiter.api.Assertions.assertTrue
 import org.junit.jupiter.api.Test
-import plus.maa.backend.common.PageRequest
-import plus.maa.backend.repository.TestDbSupport
 import plus.maa.backend.repository.entity.ArkLevelEntity
 import java.time.LocalDateTime
 
@@ -54,17 +52,24 @@ class ArkLevelRepositoryTest : TestDbSupport() {
     }
 
     @Test
-    fun categoryPagesHaveStableOrderAndFilteredTotal() {
-        val first = repository.insertEntity(level.copy())
+    fun openStatusRefreshPreservesConcurrentBackfillsAndSkipsDeletedOrUnchangedRows() {
+        val pending = repository.insertEntity(level.copy(catTwo = null, updatedAt = null, isOpen = null, closeTime = null))
         repository.insertEntity(level.copy(catOne = "主题曲"))
-        val last = repository.insertEntity(level.copy(levelId = "lv-b"))
-        fun page(index: Int) = repository.findAllByCatOne("活动关卡", PageRequest(index, 1))
+        val removed = repository.insertEntity(level.copy(levelId = "lv-b"))
+        val rows = repository.findOpenStatusPage("活动关卡", afterId = null, limit = 2)
+        assertEquals(listOf(pending.id, removed.id), rows.map { it.id })
 
-        assertEquals(listOf(first), page(0).items)
-        assertEquals(listOf(last), page(1).items)
-        val beyond = page(2)
-        assertTrue(beyond.items.isEmpty())
-        assertEquals(2L, beyond.total)
+        repository.updateCatTwoByIds(listOf(pending.id to "活动名"))
+        repository.updateUpdatedAtByIds(listOf(pending.id to time))
+        repository.deleteById(removed.id)
+
+        // close_time 只保留毫秒，重试不应因亚毫秒差异重写。
+        val updates = rows.map { it.copy(isOpen = false, closeTime = time.plusNanos(100_000)) }
+        assertEquals(1, repository.updateOpenStatus(updates))
+        assertEquals(0, repository.updateOpenStatus(updates))
+        val expected = pending.copy(catTwo = "活动名", updatedAt = time, isOpen = false, closeTime = time)
+        assertEquals(expected, repository.findById(pending.id))
+        assertNull(repository.findById(removed.id))
     }
 
     @Test

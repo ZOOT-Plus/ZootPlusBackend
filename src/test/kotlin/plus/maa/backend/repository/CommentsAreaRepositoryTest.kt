@@ -87,7 +87,12 @@ class CommentsAreaRepositoryTest : TestDbSupport() {
         fun page(index: Int = 0, replies: Boolean = false, deleted: Boolean = false) =
             repository.findByCopilotIdAndDeleteAndMainCommentIdExists(1, deleted, replies, PageRequest(index, 1))
 
-        assertEquals(listOf(first), page().items)
+        val short = assertSqlCount(1) {
+            repository.findByCopilotIdAndDeleteAndMainCommentIdExists(1, false, false, PageRequest(0, 50))
+        }
+        assertEquals(listOf(first, last), short.items)
+        assertEquals(2L, short.total)
+        assertEquals(listOf(first), assertSqlCount(2) { page() }.items)
         assertEquals(listOf(last), page(1).items)
         val beyond = page(2)
         assertTrue(beyond.items.isEmpty())

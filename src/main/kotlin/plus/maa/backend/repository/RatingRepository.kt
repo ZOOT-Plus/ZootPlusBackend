@@ -1,11 +1,12 @@
 package plus.maa.backend.repository
 
 import org.jdbi.v3.core.Jdbi
+import org.jdbi.v3.freemarker.UseFreemarkerEngine
 import org.jdbi.v3.sqlobject.config.KeyColumn
 import org.jdbi.v3.sqlobject.config.ValueColumn
 import org.jdbi.v3.sqlobject.customizer.AllowUnusedBindings
 import org.jdbi.v3.sqlobject.customizer.Bind
-import org.jdbi.v3.sqlobject.customizer.BindList
+import org.jdbi.v3.sqlobject.customizer.Define
 import org.jdbi.v3.sqlobject.kotlin.BindKotlin
 import org.jdbi.v3.sqlobject.kotlin.RegisterKotlinMapper
 import org.jdbi.v3.sqlobject.statement.GetGeneratedKeys
@@ -16,6 +17,8 @@ import plus.maa.backend.repository.entity.RatingTarget
 import plus.maa.backend.service.model.RatingCount
 import plus.maa.backend.service.model.RatingType
 import java.time.LocalDateTime
+
+data class CopilotRatingCounts(val key: String, val likes: Long, val dislikes: Long)
 
 class RatingRepository(
     private val jdbi: Jdbi,
@@ -53,27 +56,9 @@ class RatingRepository(
 
     fun getAllRatingCount(): List<RatingCount> = dao.getAllRatingCount()
 
-    fun countByTypeKeyInRatingAfter(
-        type: RatingTarget,
-        keys: Collection<String>,
-        rating: RatingType,
-        startTime: LocalDateTime,
-    ): List<RatingCount> {
-        if (keys.isEmpty()) return emptyList()
-        return dao.countByTypeKeyInRatingAfter(type, keys, rating, startTime)
-    }
-
-    /** 最近点赞只作为近期使用的证据，不代表实际执行记录。 */
-    fun latestPositiveCopilotTimes(keys: List<String>): Map<String, LocalDateTime> {
-        if (keys.isEmpty()) return emptyMap()
-        return jdbi.withHandle<Map<String, LocalDateTime>, Exception> { handle ->
-            handle.createQuery(
-                "SELECT key, MAX(rate_time) AS latest FROM rating WHERE type = 'COPILOT' AND rating = 'LIKE' AND key IN (<keys>) GROUP BY key",
-            )
-                .bindList("keys", keys)
-                .map { row, _ -> row.getString("key") to row.getTimestamp("latest").toLocalDateTime() }
-                .list().toMap()
-        }
+    fun copilotRatingCountsSince(startTime: LocalDateTime, keys: List<String>? = null): Map<String, CopilotRatingCounts> {
+        if (keys != null && keys.isEmpty()) return emptyMap()
+        return dao.copilotRatingCountsSince(startTime, keys?.toTypedArray()).associateBy { it.key }
     }
 
     fun findById(id: Long): RatingEntity? = dao.findById(id)?.attachSnapshot()
@@ -196,19 +181,22 @@ interface RatingDao {
 
     @SqlQuery(
         """
-        SELECT key, COUNT(id) AS count
+        SELECT key, COUNT(*) FILTER (WHERE rating = 'LIKE') AS likes,
+               COUNT(*) FILTER (WHERE rating = 'DISLIKE') AS dislikes
         FROM rating
-        WHERE type = :type AND key IN (<keys>) AND rating = :rating AND rate_time >= :startTime
+        WHERE type = 'COPILOT' AND rating IN ('LIKE', 'DISLIKE') AND rate_time >= :startTime
+        <#if keys??>
+          AND key = ANY(:keys)
+        </#if>
         GROUP BY key
         """,
     )
-    @RegisterKotlinMapper(RatingCount::class)
-    fun countByTypeKeyInRatingAfter(
-        @Bind("type") type: RatingTarget,
-        @BindList("keys") keys: Collection<String>,
-        @Bind("rating") rating: RatingType,
+    @UseFreemarkerEngine
+    @AllowUnusedBindings
+    fun copilotRatingCountsSince(
         @Bind("startTime") startTime: LocalDateTime,
-    ): List<RatingCount>
+        @Define("keys") @Bind("keys") keys: Array<String>?,
+    ): List<CopilotRatingCounts>
 
     @SqlQuery(
         """

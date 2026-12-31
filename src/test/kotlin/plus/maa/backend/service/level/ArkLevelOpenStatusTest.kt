@@ -20,7 +20,6 @@ import plus.maa.backend.common.utils.converter.ArkLevelEntityConverter
 import plus.maa.backend.config.external.MaaCopilotProperties
 import plus.maa.backend.repository.ArkLevelRepository
 import plus.maa.backend.repository.CopilotRepository
-import plus.maa.backend.repository.RatingRepository
 import plus.maa.backend.repository.RecommendationSnapshotRepository
 import plus.maa.backend.repository.TestDbSupport
 import plus.maa.backend.repository.entity.ArkLevelEntity
@@ -28,6 +27,7 @@ import plus.maa.backend.repository.entity.CopilotEntity
 import plus.maa.backend.repository.entity.gamedata.ArkCharacter
 import plus.maa.backend.service.recommendation.OperatorRecommendationService
 import plus.maa.backend.service.recommendation.RecommendationQuery
+import java.time.LocalDateTime
 import kotlin.test.assertFailsWith
 
 class ArkLevelOpenStatusTest : TestDbSupport() {
@@ -37,7 +37,6 @@ class ArkLevelOpenStatusTest : TestDbSupport() {
     private val scope = CoroutineScope(SupervisorJob() + Dispatchers.Default)
     private val recommendations = OperatorRecommendationService(
         copilot,
-        RatingRepository(jdbi),
         levels,
         mockk<ArkLevelService> {
             coEvery { gameData() } returns ArkGameDataHolder(
@@ -83,7 +82,7 @@ class ArkLevelOpenStatusTest : TestDbSupport() {
             copilot.insertEntity(
                 CopilotEntity(
                     stageName = stageId,
-                    firstUploadTime = java.time.LocalDateTime.now().minusDays(10),
+                    firstUploadTime = LocalDateTime.now().minusDays(10),
                     likeCount = 90,
                     dislikeCount = 10,
                     content = """{"stage_name":"$stageId","opers":[{"name":"能天使","skill":3}]}""",
@@ -107,14 +106,28 @@ class ArkLevelOpenStatusTest : TestDbSupport() {
     }
 
     @Test
+    fun `unchanged pages preserve concurrent edits and do not hide later close time changes`() = runTest {
+        val type = ArkLevelType.ACTIVITIES
+        val closedAt = LocalDateTime.of(2025, 1, 1, 0, 0)
+        val first = levels.insertEntity(ArkLevelEntity(catOne = type.display, isOpen = false, closeTime = closedAt))
+        val second = levels.insertEntity(ArkLevelEntity(catOne = type.display, isOpen = false))
+
+        service().updateLevelsOfTypeInBatch(type, batchSize = 1) { row ->
+            if (row.id == first.id) levels.save(first.copy(isOpen = true, closeTime = null))
+            row.closeTime = closedAt
+        }
+
+        assertTrue(levels.findById(first.id)!!.isOpen!!)
+        assertEquals(closedAt, levels.findById(second.id)!!.closeTime)
+    }
+
+    @Test
     fun `completed pages remain persisted if a later page fails`() = runTest {
         val first = levels.insertEntity(ArkLevelEntity(catOne = ArkLevelType.ACTIVITIES.display, isOpen = false))
         val second = levels.insertEntity(ArkLevelEntity(catOne = ArkLevelType.ACTIVITIES.display, isOpen = false))
         val repository = spyk(levels)
-        every { repository.saveAll(any()) } answers {
-            check(firstArg<List<ArkLevelEntity>>().first().id != second.id) { "write failed" }
-            callOriginal()
-        }
+        every { repository.updateOpenStatus(match { rows -> rows.any { it.id == second.id } }) } throws
+            IllegalStateException("write failed")
         assertFailsWith<IllegalStateException> {
             service(repository).updateLevelsOfTypeInBatch(ArkLevelType.ACTIVITIES, batchSize = 1) { it.isOpen = true }
         }

@@ -1,6 +1,8 @@
 package plus.maa.backend.repository
 
+import org.jdbi.v3.core.Handle
 import org.jdbi.v3.core.Jdbi
+import org.jdbi.v3.core.mapper.Nested
 import org.jdbi.v3.core.statement.UnableToExecuteStatementException
 import org.postgresql.util.PSQLException
 import plus.maa.backend.common.MaaResultException
@@ -11,6 +13,22 @@ import plus.maa.backend.repository.entity.UserEntity
 import plus.maa.backend.repository.entity.UserFollowEntity
 import java.time.Instant
 import java.time.LocalDateTime
+
+internal data class UserWithRelation(
+    @param:Nested val user: UserEntity,
+    val following: Boolean,
+    val followedBy: Boolean,
+    val specialFollow: Boolean,
+    val followedAt: LocalDateTime? = null,
+)
+
+private const val RELATION_COLUMNS = """
+    u.user_id, u.user_name, u.status, u.following_count, u.fans_count,
+    outgoing.user_id IS NOT NULL AS following, incoming.user_id IS NOT NULL AS followed_by,
+    COALESCE(outgoing.special_follow, FALSE) AS special_follow
+"""
+private const val OUTGOING = "user_follow outgoing ON outgoing.user_id = :userId AND outgoing.follow_user_id = u.user_id"
+private const val INCOMING = "user_follow incoming ON incoming.user_id = u.user_id AND incoming.follow_user_id = :userId"
 
 class UserRepository(
     private val jdbi: Jdbi,
@@ -197,131 +215,90 @@ class UserRepository(
 
     fun follow(userId: Long, followUserId: Long) {
         jdbi.useTransaction<Exception> { handle ->
-            val exists = handle.createQuery(
-                "SELECT user_id FROM user_follow WHERE user_id = :userId AND follow_user_id = :followUserId LIMIT 1",
-            )
-                .bind("userId", userId)
-                .bind("followUserId", followUserId)
-                .mapTo(Long::class.java)
-                .findFirst()
-                .isPresent
-            if (exists) {
-                return@useTransaction
-            }
-            handle.createUpdate(
+            val inserted = handle.execute(
                 """
                 INSERT INTO user_follow (user_id, follow_user_id, special_follow, updated_at)
-                VALUES (:userId, :followUserId, false, :updatedAt)
+                VALUES (?, ?, false, ?)
+                ON CONFLICT (user_id, follow_user_id) DO NOTHING
                 """.trimIndent(),
+                userId,
+                followUserId,
+                LocalDateTime.now(),
             )
-                .bind("userId", userId)
-                .bind("followUserId", followUserId)
-                .bind("updatedAt", LocalDateTime.now())
-                .execute()
-            handle.createUpdate(
-                "UPDATE \"user\" SET following_count = following_count + 1 WHERE user_id = :userId",
-            )
-                .bind("userId", userId)
-                .execute()
-            handle.createUpdate(
-                "UPDATE \"user\" SET fans_count = fans_count + 1 WHERE user_id = :userId",
-            )
-                .bind("userId", followUserId)
-                .execute()
+            if (inserted > 0) handle.updateFollowCounts(userId, followUserId, 1)
         }
     }
 
     fun unfollow(userId: Long, followUserId: Long) {
         jdbi.useTransaction<Exception> { handle ->
-            val exists = handle.createQuery(
-                "SELECT user_id FROM user_follow WHERE user_id = :userId AND follow_user_id = :followUserId LIMIT 1",
+            val deleted = handle.execute(
+                "DELETE FROM user_follow WHERE user_id = ? AND follow_user_id = ?",
+                userId,
+                followUserId,
+            )
+            if (deleted > 0) handle.updateFollowCounts(userId, followUserId, -1)
+        }
+    }
+
+    private fun Handle.updateFollowCounts(userId: Long, followUserId: Long, delta: Int) {
+        fun updateFollowing() = execute("""UPDATE "user" SET following_count = following_count + ? WHERE user_id = ?""", delta, userId)
+        fun updateFans() = execute("""UPDATE "user" SET fans_count = fans_count + ? WHERE user_id = ?""", delta, followUserId)
+
+        // 双方同时操作时也按用户 ID 升序加锁，避免死锁。
+        if (userId < followUserId) {
+            updateFollowing()
+            updateFans()
+        } else {
+            updateFans()
+            updateFollowing()
+        }
+    }
+
+    internal fun findWithRelations(userId: Long, ids: List<Long>): List<UserWithRelation> {
+        if (ids.isEmpty()) return emptyList()
+        return jdbi.withHandle<List<UserWithRelation>, Exception> { handle ->
+            handle.createQuery(
+                """
+                SELECT $RELATION_COLUMNS
+                FROM "user" u
+                LEFT JOIN $OUTGOING
+                LEFT JOIN $INCOMING
+                WHERE u.user_id IN (<ids>)
+                """.trimIndent(),
             )
                 .bind("userId", userId)
-                .bind("followUserId", followUserId)
-                .mapTo(Long::class.java)
-                .findFirst()
-                .isPresent
-            if (!exists) {
-                return@useTransaction
+                .bindList("ids", ids)
+                .mapTo(UserWithRelation::class.java)
+                .list()
+        }
+    }
+
+    internal fun followPage(userId: Long, request: PageRequest, fans: Boolean): Page<UserWithRelation> {
+        val primary = if (fans) INCOMING else OUTGOING
+        val reverse = if (fans) OUTGOING else INCOMING
+        // 时间取列表对应方向，特关始终取当前用户发出的关注。
+        val followedAt = if (fans) "incoming.updated_at" else "outgoing.updated_at"
+        val from = """FROM "user" u JOIN $primary"""
+        return jdbi.withHandle<Page<UserWithRelation>, Exception> { handle ->
+            val items = handle.createQuery(
+                """
+                SELECT $RELATION_COLUMNS, $followedAt AS followed_at
+                $from
+                LEFT JOIN $reverse
+                ORDER BY u.user_id LIMIT :limit OFFSET :offset
+                """.trimIndent(),
+            )
+                .bind("userId", userId)
+                .bind("limit", request.size)
+                .bind("offset", request.offset)
+                .mapTo(UserWithRelation::class.java)
+                .list()
+            Page(items, request) {
+                handle.createQuery("SELECT COUNT(*) $from")
+                    .bind("userId", userId)
+                    .mapTo(Long::class.java)
+                    .one()
             }
-            handle.createUpdate(
-                "DELETE FROM user_follow WHERE user_id = :userId AND follow_user_id = :followUserId",
-            )
-                .bind("userId", userId)
-                .bind("followUserId", followUserId)
-                .execute()
-            handle.createUpdate(
-                "UPDATE \"user\" SET following_count = following_count - 1 WHERE user_id = :userId",
-            )
-                .bind("userId", userId)
-                .execute()
-            handle.createUpdate(
-                "UPDATE \"user\" SET fans_count = fans_count - 1 WHERE user_id = :userId",
-            )
-                .bind("userId", followUserId)
-                .execute()
-        }
-    }
-
-    fun follows(userId: Long, request: PageRequest): Page<UserEntity> {
-        val whereSql = "SELECT * FROM \"user\" WHERE user_id IN (SELECT follow_user_id FROM user_follow WHERE user_id = :userId)"
-        val total = jdbi.withHandle<Long, Exception> { handle ->
-            handle.createQuery(
-                "SELECT COUNT(*) FROM \"user\" WHERE user_id IN (SELECT follow_user_id FROM user_follow WHERE user_id = :userId)",
-            )
-                .bind("userId", userId)
-                .mapTo(Long::class.java)
-                .one()
-        }
-        val data = jdbi.withHandle<List<UserEntity>, Exception> { handle ->
-            handle.createQuery("$whereSql ORDER BY user_id LIMIT :limit OFFSET :offset")
-                .bind("userId", userId)
-                .bind("limit", request.size)
-                .bind("offset", request.offset)
-                .mapTo(UserEntity::class.java)
-                .list()
-        }
-        return Page(data, total, request)
-    }
-
-    fun fans(userId: Long, request: PageRequest): Page<UserEntity> {
-        val whereSql = "SELECT * FROM \"user\" WHERE user_id IN (SELECT user_id FROM user_follow WHERE follow_user_id = :userId)"
-        val total = jdbi.withHandle<Long, Exception> { handle ->
-            handle.createQuery(
-                "SELECT COUNT(*) FROM \"user\" WHERE user_id IN (SELECT user_id FROM user_follow WHERE follow_user_id = :userId)",
-            )
-                .bind("userId", userId)
-                .mapTo(Long::class.java)
-                .one()
-        }
-        val data = jdbi.withHandle<List<UserEntity>, Exception> { handle ->
-            handle.createQuery("$whereSql ORDER BY user_id LIMIT :limit OFFSET :offset")
-                .bind("userId", userId)
-                .bind("limit", request.size)
-                .bind("offset", request.offset)
-                .mapTo(UserEntity::class.java)
-                .list()
-        }
-        return Page(data, total, request)
-    }
-
-    /**
-     * 查询 userId 关注了 targetIds 中的哪些用户，返回 followUserId -> updatedAt 的映射
-     */
-    fun getFollowUpdatedAtMap(userId: Long, targetIds: List<Long>): Map<Long, LocalDateTime> {
-        if (targetIds.isEmpty()) return emptyMap()
-        return jdbi.withHandle<Map<Long, LocalDateTime>, Exception> { handle ->
-            handle.createQuery(
-                "SELECT follow_user_id, updated_at FROM user_follow WHERE user_id = :userId AND follow_user_id IN (<targetIds>)",
-            )
-                .bind("userId", userId)
-                .bindList("targetIds", targetIds)
-                .map { rs, _ ->
-                    rs.getObject("follow_user_id", Long::class.javaObjectType)!! to
-                        rs.getObject("updated_at", LocalDateTime::class.java)
-                }
-                .list()
-                .toMap()
         }
     }
 
@@ -350,23 +327,6 @@ class UserRepository(
         } > 0
     }
 
-    fun getSpecialFollowedTargetIds(userId: Long, targetIds: List<Long>): Set<Long> {
-        if (targetIds.isEmpty()) return emptySet()
-        return jdbi.withHandle<Set<Long>, Exception> { handle ->
-            handle.createQuery(
-                """
-                SELECT follow_user_id FROM user_follow
-                WHERE user_id = :userId AND follow_user_id IN (<targetIds>) AND special_follow = TRUE
-                """.trimIndent(),
-            )
-                .bind("userId", userId)
-                .bindList("targetIds", targetIds)
-                .mapTo(Long::class.java)
-                .list()
-                .toSet()
-        }
-    }
-
     fun getSpecialFollowerIds(followUserId: Long): List<Long> {
         return jdbi.withHandle<List<Long>, Exception> { handle ->
             handle.createQuery(
@@ -378,75 +338,10 @@ class UserRepository(
         }
     }
 
-    /**
-     * 查询 fanIds 中谁关注了 userId，返回 fanId -> updatedAt 的映射
-     */
-    fun getFansUpdatedAtMap(fanIds: List<Long>, userId: Long): Map<Long, LocalDateTime> {
-        if (fanIds.isEmpty()) return emptyMap()
-        return jdbi.withHandle<Map<Long, LocalDateTime>, Exception> { handle ->
-            handle.createQuery(
-                "SELECT user_id, updated_at FROM user_follow WHERE user_id IN (<fanIds>) AND follow_user_id = :userId",
-            )
-                .bindList("fanIds", fanIds)
-                .bind("userId", userId)
-                .map { rs, _ ->
-                    rs.getObject("user_id", Long::class.javaObjectType)!! to
-                        rs.getObject("updated_at", LocalDateTime::class.java)
-                }
-                .list()
-                .toMap()
-        }
-    }
-
-    fun getFollowedTargetIds(userId: Long, targetIds: List<Long>): Set<Long> {
-        if (targetIds.isEmpty()) return emptySet()
-        return jdbi.withHandle<Set<Long>, Exception> { handle ->
-            handle.createQuery(
-                "SELECT follow_user_id FROM user_follow WHERE user_id = :userId AND follow_user_id IN (<targetIds>)",
-            )
-                .bind("userId", userId)
-                .bindList("targetIds", targetIds)
-                .mapTo(Long::class.java)
-                .list()
-                .toSet()
-        }
-    }
-
-    fun getFollowerTargetIds(targetIds: List<Long>, userId: Long): Set<Long> {
-        if (targetIds.isEmpty()) return emptySet()
-        return jdbi.withHandle<Set<Long>, Exception> { handle ->
-            handle.createQuery(
-                "SELECT user_id FROM user_follow WHERE user_id IN (<targetIds>) AND follow_user_id = :userId",
-            )
-                .bindList("targetIds", targetIds)
-                .bind("userId", userId)
-                .mapTo(Long::class.java)
-                .list()
-                .toSet()
-        }
-    }
-
     fun isFollowing(userId: Long, followUserId: Long): Boolean {
         return jdbi.withHandle<Boolean, Exception> { handle ->
             handle.createQuery(
                 "SELECT user_id FROM user_follow WHERE user_id = :userId AND follow_user_id = :followUserId LIMIT 1",
-            )
-                .bind("userId", userId)
-                .bind("followUserId", followUserId)
-                .mapTo(Long::class.java)
-                .findFirst()
-                .isPresent
-        }
-    }
-
-    fun isSpecialFollowing(userId: Long, followUserId: Long): Boolean {
-        return jdbi.withHandle<Boolean, Exception> { handle ->
-            handle.createQuery(
-                """
-                SELECT user_id FROM user_follow
-                WHERE user_id = :userId AND follow_user_id = :followUserId AND special_follow = TRUE
-                LIMIT 1
-                """.trimIndent(),
             )
                 .bind("userId", userId)
                 .bind("followUserId", followUserId)

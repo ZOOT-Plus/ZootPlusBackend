@@ -13,7 +13,6 @@ import plus.maa.backend.common.MaaResultException
 import plus.maa.backend.common.MaaStatusCode
 import plus.maa.backend.repository.ArkLevelRepository
 import plus.maa.backend.repository.CopilotRepository
-import plus.maa.backend.repository.RatingRepository
 import plus.maa.backend.repository.RecommendationSnapshotRepository
 import plus.maa.backend.service.level.ArkGameDataHolder
 import plus.maa.backend.service.level.ArkLevelService
@@ -24,7 +23,6 @@ import java.util.concurrent.Semaphore
 
 class OperatorRecommendationService(
     private val copilotRepository: CopilotRepository,
-    private val ratingRepository: RatingRepository,
     private val levelRepository: ArkLevelRepository,
     private val levelService: ArkLevelService,
     private val snapshots: RecommendationSnapshotRepository,
@@ -156,7 +154,6 @@ class OperatorRecommendationService(
         log.info { "推荐证据构建开始：干员目录 ${operators.size} 位" }
         val engine = RecommendationEngine(operators)
         var pageReadNs = 0L
-        var feedbackNs = 0L
         val rows = sequence {
             var afterId = 0L
             var pages = 0
@@ -167,11 +164,8 @@ class OperatorRecommendationService(
                 val page = copilotRepository.findPublicRecommendationPage(afterId, 1000)
                 pageReadNs += System.nanoTime() - pageStartedAt
                 if (page.isEmpty()) break
-                val feedbackStartedAt = System.nanoTime()
-                val feedback = ratingRepository.latestPositiveCopilotTimes(page.map { it.copilotId.toString() })
-                feedbackNs += System.nanoTime() - feedbackStartedAt
-                for (row in page) yield(RecommendationInput(row, feedback[row.copilotId.toString()]))
-                afterId = page.last().copilotId
+                yieldAll(page)
+                afterId = page.last().entity.copilotId
                 pages++
                 seen += page.size
                 log.debug { "推荐证据读取第 $pages 页，累计 $seen 条，已耗时 ${(System.nanoTime() - startedAt) / 1_000_000}ms" }
@@ -181,7 +175,7 @@ class OperatorRecommendationService(
         ensureActive()
         log.info {
             "推荐证据构建完成：总耗时 ${(System.nanoTime() - startedAt) / 1_000_000}ms；" +
-                "数据库读取 ${pageReadNs / 1_000_000}ms，正面评价查询 ${feedbackNs / 1_000_000}ms"
+                "作业及最近点赞读取 ${pageReadNs / 1_000_000}ms"
         }
         return evidence
     }

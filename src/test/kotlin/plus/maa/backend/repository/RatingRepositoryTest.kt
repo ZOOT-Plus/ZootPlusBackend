@@ -73,25 +73,19 @@ class RatingRepositoryTest : TestDbSupport() {
         repository.insertEntity(vote.copy(userId = "u2", rateTime = time.plusDays(1)))
         repository.insertEntity(vote.copy(userId = "u3", rateTime = time.minusDays(1)))
         repository.insertEntity(vote.copy(key = "b"))
-        repository.insertEntity(vote.copy(key = "c"))
+        repository.insertEntity(vote.copy(key = "c", rating = RatingType.DISLIKE))
+        repository.insertEntity(vote.copy(key = "d", rating = RatingType.NONE))
         repository.insertEntity(vote.copy(type = RatingTarget.COMMENT))
         repository.insertEntity(vote.copy(userId = "u4", rating = RatingType.DISLIKE))
 
-        fun counts(keys: List<String>) = repository.countByTypeKeyInRatingAfter(vote.type, keys, RatingType.LIKE, time)
-        assertEquals(mapOf("a" to 2L, "b" to 1L), counts(listOf("a", "b")).asCountMap())
-        assertTrue(counts(emptyList()).isEmpty())
-    }
-
-    @Test
-    fun latestFeedbackIncludesOnlyPositiveCopilotRatingsForRequestedKeys() {
-        repository.insertEntity(vote.copy())
-        repository.insertEntity(vote.copy(userId = "u2", rateTime = time.minusDays(1)))
-        repository.insertEntity(vote.copy(userId = "u3", rating = RatingType.DISLIKE, rateTime = time.plusDays(1)))
-        repository.insertEntity(vote.copy(type = RatingTarget.COMMENT, rateTime = time.plusDays(2)))
-        repository.insertEntity(vote.copy(key = "b"))
-
-        assertEquals(mapOf("a" to time), repository.latestPositiveCopilotTimes(listOf("a", "missing")))
-        assertTrue(repository.latestPositiveCopilotTimes(emptyList()).isEmpty())
+        val expected = mapOf(
+            "a" to CopilotRatingCounts("a", 2, 1),
+            "b" to CopilotRatingCounts("b", 1, 0),
+            "c" to CopilotRatingCounts("c", 0, 1),
+        )
+        assertEquals(expected, repository.copilotRatingCountsSince(time))
+        assertEquals(expected - "c", repository.copilotRatingCountsSince(time, listOf("a", "b")))
+        assertTrue(repository.copilotRatingCountsSince(time, emptyList()).isEmpty())
     }
 
     private fun List<RatingCount>.asCountMap() = associate { it.key to it.count }

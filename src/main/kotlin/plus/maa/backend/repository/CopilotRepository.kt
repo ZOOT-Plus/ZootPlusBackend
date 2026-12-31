@@ -4,8 +4,11 @@ import com.github.benmanes.caffeine.cache.Cache
 import com.github.benmanes.caffeine.cache.Caffeine
 import io.github.oshai.kotlinlogging.KotlinLogging
 import org.jdbi.v3.core.Jdbi
+import org.jdbi.v3.core.kotlin.withHandleUnchecked
 import org.jdbi.v3.core.statement.Query
 import org.jdbi.v3.core.statement.Update
+import org.jdbi.v3.sqlobject.config.KeyColumn
+import org.jdbi.v3.sqlobject.config.ValueColumn
 import org.jdbi.v3.sqlobject.customizer.AllowUnusedBindings
 import org.jdbi.v3.sqlobject.customizer.Bind
 import org.jdbi.v3.sqlobject.kotlin.BindKotlin
@@ -13,11 +16,13 @@ import org.jdbi.v3.sqlobject.statement.GetGeneratedKeys
 import org.jdbi.v3.sqlobject.statement.SqlBatch
 import org.jdbi.v3.sqlobject.statement.SqlQuery
 import org.jdbi.v3.sqlobject.statement.SqlUpdate
+import plus.maa.backend.common.PageRequest
 import plus.maa.backend.repository.entity.CopilotEntity
 import plus.maa.backend.repository.entity.OperatorEntity
 import plus.maa.backend.service.model.CommentStatus
 import plus.maa.backend.service.model.CopilotSetStatus
 import plus.maa.backend.service.model.CopilotType
+import plus.maa.backend.service.recommendation.RecommendationInput
 import java.time.LocalDateTime
 
 class CopilotRepository(private val jdbi: Jdbi) {
@@ -47,22 +52,34 @@ class CopilotRepository(private val jdbi: Jdbi) {
         "SELECT * FROM copilot WHERE \"delete\" = FALSE",
     )
 
-    /** 推荐快照只读，不占用脏检查缓存。 */
-    fun findPublicRecommendationPage(afterId: Long, limit: Int): List<CopilotEntity> =
-        jdbi.withHandle<List<CopilotEntity>, Exception> { handle ->
-            handle.createQuery(
-                """
-                SELECT copilot_id, type, stage_name, title, content, first_upload_time, views, like_count, dislike_count
-                FROM copilot
-                WHERE "delete" = FALSE AND status = 'PUBLIC' AND type = 'PRTS' AND copilot_id > :afterId
-                ORDER BY copilot_id LIMIT :limit
-                """.trimIndent(),
-            )
-                .bind("afterId", afterId)
-                .bind("limit", limit)
-                .mapTo(CopilotEntity::class.java)
-                .list()
-        }
+    /** 先分页，再从点赞部分索引反向取每份作业的最近一次点赞。 */
+    internal fun findPublicRecommendationPage(afterId: Long, limit: Int): List<RecommendationInput> = jdbi.withHandleUnchecked { handle ->
+        handle.createQuery(
+            """
+                SELECT c.*, (
+                    SELECT rate_time FROM rating
+                    WHERE type = 'COPILOT' AND rating = 'LIKE' AND key = CAST(c.copilot_id AS text)
+                    ORDER BY rate_time DESC LIMIT 1
+                ) AS latest_positive_at
+                FROM (
+                    SELECT copilot_id, type, stage_name, title, content, first_upload_time, views, like_count, dislike_count
+                    FROM copilot
+                    WHERE "delete" = FALSE AND status = 'PUBLIC' AND type = 'PRTS' AND copilot_id > :afterId
+                    ORDER BY copilot_id LIMIT :limit
+                ) c
+                ORDER BY c.copilot_id
+            """.trimIndent(),
+        )
+            .bind("afterId", afterId)
+            .bind("limit", limit)
+            .map { row ->
+                RecommendationInput(
+                    row.getRow(CopilotEntity::class.java),
+                    row.getColumn("latest_positive_at", LocalDateTime::class.java),
+                )
+            }
+            .list()
+    }
 
     fun countNotDeleted(): Long = jdbi.withHandle<Long, Exception> { h ->
         h.createQuery("SELECT COUNT(*) FROM copilot WHERE \"delete\" = FALSE")
@@ -70,12 +87,11 @@ class CopilotRepository(private val jdbi: Jdbi) {
             .one()
     }
 
-    /** 热度刷新会边翻页边写回，必须固定行序以免漏行或重复处理。 */
-    fun findNotDeletedPage(offset: Int, limit: Int): List<CopilotEntity> = queryEntities(
-        "SELECT * FROM copilot WHERE \"delete\" = FALSE ORDER BY copilot_id LIMIT ? OFFSET ?",
-        limit,
-        offset,
-    )
+    fun findScorePage(fromId: Long, limit: Int): List<CopilotScoreRow> = dao.findScorePage(fromId, limit)
+
+    fun findScoreInputs(ids: List<Long>): List<CopilotScoreRow> = if (ids.isEmpty()) emptyList() else dao.findScoreInputs(ids.toLongArray())
+
+    fun findHotScores(ids: Collection<Long>): Map<Long, Double> = if (ids.isEmpty()) emptyMap() else dao.findHotScores(ids.toLongArray())
 
     fun findNotDeletedCopilotId(copilotId: Long): CopilotEntity? = queryEntity(
         "SELECT * FROM copilot WHERE copilot_id = ? AND \"delete\" = FALSE LIMIT 1",
@@ -97,14 +113,6 @@ class CopilotRepository(private val jdbi: Jdbi) {
             .one()
     }
 
-    fun findByIdsAndNotDeleted(ids: List<Long>): List<CopilotEntity> {
-        if (ids.isEmpty()) return emptyList()
-        return queryEntities(
-            "SELECT * FROM copilot WHERE copilot_id IN (${placeholders(ids)}) AND \"delete\" = FALSE",
-            *ids.toTypedArray(),
-        )
-    }
-
     fun findAllByUploadTimeAfterOrDeleteTimeAfter(uploadTimeAfter: LocalDateTime, deleteTimeAfter: LocalDateTime): List<CopilotEntity> =
         queryEntities(
             "SELECT * FROM copilot WHERE upload_time >= ? OR delete_time >= ?",
@@ -112,12 +120,18 @@ class CopilotRepository(private val jdbi: Jdbi) {
             deleteTimeAfter,
         )
 
-    fun insertEntity(copilot: CopilotEntity): CopilotEntity {
-        if (copilot.copilotId == 0L) {
-            copilot.copilotId = dao.insert(copilot)
-        } else {
-            dao.insertWithId(copilot)
+    fun insertEntity(copilot: CopilotEntity, operators: List<String> = emptyList()): CopilotEntity {
+        var id = copilot.copilotId
+        jdbi.useTransaction<Exception> { handle ->
+            val writer = handle.attach(CopilotDao::class.java)
+            if (id == 0L) {
+                id = writer.insert(copilot)
+            } else {
+                writer.insertWithId(copilot)
+            }
+            writer.insertOperators(id, operators)
         }
+        copilot.copilotId = id
         remember(copilot)
         return copilot
     }
@@ -177,9 +191,17 @@ class CopilotRepository(private val jdbi: Jdbi) {
 
     fun updateCommentStatus(id: Long, status: CommentStatus) = dao.updateCommentStatus(id, status)
 
-    fun updateContent(id: Long, stageName: String, content: String, title: String?, details: String?, status: CopilotSetStatus?) {
+    fun updateContent(
+        id: Long,
+        stageName: String,
+        content: String,
+        title: String?,
+        details: String?,
+        status: CopilotSetStatus?,
+        operators: List<String>,
+    ) {
         val visibility = if (status == null) "" else ", status = :status"
-        jdbi.useHandle<Exception> { handle ->
+        jdbi.useTransaction<Exception> { handle ->
             val update = handle.createUpdate(
                 """
                 UPDATE copilot SET stage_name = :stageName, content = :content, upload_time = :now,
@@ -195,6 +217,8 @@ class CopilotRepository(private val jdbi: Jdbi) {
                 .bind("details", details)
             if (status != null) update.bind("status", status)
             update.execute()
+            handle.execute("DELETE FROM copilot_operator WHERE copilot_id = ?", id)
+            handle.attach(CopilotDao::class.java).insertOperators(id, operators)
         }
     }
 
@@ -206,22 +230,9 @@ class CopilotRepository(private val jdbi: Jdbi) {
         }
     }
 
-    fun insertOperators(copilotId: Long, names: List<String>) {
-        if (names.isEmpty()) return
-        dao.batchInsertOperators(names.map { OperatorEntity(copilotId = copilotId, name = it) })
-    }
-
-    /** 传空列表会清空该作业的干员。 */
-    fun replaceOperators(copilotId: Long, names: List<String>) {
-        jdbi.useTransaction<Exception> { h ->
-            h.createUpdate("DELETE FROM copilot_operator WHERE copilot_id = ?")
-                .bind(0, copilotId)
-                .execute()
-            if (names.isNotEmpty()) {
-                // onDemand 不会加入当前事务，必须用同一 handle 的 attach。
-                h.attach(CopilotDao::class.java)
-                    .batchInsertOperators(names.map { OperatorEntity(copilotId = copilotId, name = it) })
-            }
+    private fun CopilotDao.insertOperators(copilotId: Long, names: List<String>) {
+        if (names.isNotEmpty()) {
+            batchInsertOperators(names.map { OperatorEntity(copilotId = copilotId, name = it) })
         }
     }
 
@@ -279,19 +290,22 @@ class CopilotRepository(private val jdbi: Jdbi) {
             else -> "copilot_id"
         }
         val order = "ORDER BY $orderColumn ${if (req.desc) "DESC" else "ASC"}, copilot_id ${if (req.desc) "DESC" else "ASC"}"
-        val offset = (req.page - 1) * req.limit
+        val page = PageRequest(req.page - 1, req.limit)
 
         return jdbi.withHandle<Pair<List<CopilotEntity>, Long>, Exception> { h ->
             val rows = h.createQuery("SELECT * FROM copilot WHERE $where $order LIMIT ? OFFSET ?")
                 .bindAll(args)
                 .bind(args.size, req.limit)
-                .bind(args.size + 1, offset)
+                .bind(args.size + 1, page.offset)
                 .mapTo(CopilotEntity::class.java)
                 .list()
-            val total = h.createQuery("SELECT COUNT(*) FROM copilot WHERE $where")
-                .bindAll(args)
-                .mapTo(Long::class.java)
-                .one()
+            val total = page.totalFor(rows.size) {
+                if (req.page == 1 && rows.size == req.inCopilotIds?.size) return@totalFor rows.size.toLong()
+                h.createQuery("SELECT COUNT(*) FROM copilot WHERE $where")
+                    .bindAll(args)
+                    .mapTo(Long::class.java)
+                    .one()
+            }
             rows.forEach { remember(it) }
             rows to total
         }
@@ -377,12 +391,38 @@ data class CopilotQueryRequest(
     val limit: Int = 10,
 )
 
+data class CopilotScoreRow(
+    val copilotId: Long,
+    val stageName: String,
+    val views: Long,
+    // V1 允许上传时间为空，沿用 CopilotEntity 的默认值。
+    val uploadTime: LocalDateTime = LocalDateTime.now(),
+    val firstUploadTime: LocalDateTime = LocalDateTime.now(),
+    val hotScore: Double,
+)
+
 data class HotScoreUpdate(
     val copilotId: Long,
     val hotScore: Double,
 )
 
+private const val SCORE_INPUTS = """
+    SELECT copilot_id, stage_name, views, upload_time, first_upload_time, hot_score
+    FROM copilot WHERE "delete" = FALSE
+"""
+
 interface CopilotDao {
+    @SqlQuery("$SCORE_INPUTS AND copilot_id >= :fromId ORDER BY copilot_id LIMIT :limit")
+    fun findScorePage(@Bind("fromId") fromId: Long, @Bind("limit") limit: Int): List<CopilotScoreRow>
+
+    @SqlQuery("$SCORE_INPUTS AND copilot_id = ANY(:ids)")
+    fun findScoreInputs(@Bind("ids") ids: LongArray): List<CopilotScoreRow>
+
+    @SqlQuery("""SELECT copilot_id, hot_score FROM copilot WHERE "delete" = FALSE AND copilot_id = ANY(:ids)""")
+    @KeyColumn("copilot_id")
+    @ValueColumn("hot_score")
+    fun findHotScores(@Bind("ids") ids: LongArray): Map<Long, Double>
+
     @SqlQuery("""SELECT EXISTS (SELECT 1 FROM copilot WHERE copilot_id = :id AND "delete" = FALSE)""")
     fun existsNotDeleted(@Bind("id") id: Long): Boolean
 
@@ -455,7 +495,7 @@ interface CopilotDao {
     fun batchInsertOperators(@BindKotlin operators: List<OperatorEntity>): IntArray
 
     @SqlBatch(
-        "UPDATE copilot SET hot_score = :hotScore WHERE copilot_id = :copilotId",
+        """UPDATE copilot SET hot_score = :hotScore WHERE copilot_id = :copilotId AND "delete" = FALSE""",
     )
     fun batchUpdateHotScores(@BindKotlin items: List<HotScoreUpdate>): IntArray
 }

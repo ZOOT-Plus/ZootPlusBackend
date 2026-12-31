@@ -8,8 +8,6 @@ import org.jdbi.v3.sqlobject.kotlin.BindKotlin
 import org.jdbi.v3.sqlobject.statement.GetGeneratedKeys
 import org.jdbi.v3.sqlobject.statement.SqlBatch
 import org.jdbi.v3.sqlobject.statement.SqlUpdate
-import plus.maa.backend.common.Page
-import plus.maa.backend.common.PageRequest
 import plus.maa.backend.repository.entity.ArkLevelEntity
 import java.time.LocalDateTime
 
@@ -37,7 +35,7 @@ class ArkLevelRepository(
         @GetGeneratedKeys("id")
         fun insertWithId(@BindKotlin entity: ArkLevelEntity): Long
 
-        /** 冲突更新不写 updated_at，否则批量刷新开放状态会让旧关卡重新进入 lite 窗口。 */
+        /** 冲突时保留原同步时间，避免旧关卡重新进入 lite 窗口。 */
         @SqlBatch(
             """
             INSERT INTO ark_level (id, level_id, stage_id, sha, cat_one, cat_two, cat_three, name, width, height, is_open, close_time, updated_at)
@@ -59,9 +57,26 @@ class ArkLevelRepository(
         )
         @GetGeneratedKeys("id")
         fun saveAll(@BindKotlin entities: List<ArkLevelEntity>): List<Long>
+
+        @SqlBatch(
+            """
+            UPDATE ark_level SET is_open = :isOpen, close_time = :closeTime
+            WHERE id = :id
+              AND (is_open, close_time) IS DISTINCT FROM (:isOpen, CAST(:closeTime AS timestamp(3)))
+            """,
+        )
+        @AllowUnusedBindings
+        fun updateOpenStatus(@BindKotlin rows: List<OpenStatusRow>): IntArray
     }
 
     data class ShaProjection(val sha: String)
+
+    data class OpenStatusRow(
+        val id: Long,
+        val stageId: String?,
+        var isOpen: Boolean?,
+        var closeTime: LocalDateTime?,
+    )
 
     private val dao: ArkLevelDao = jdbi.onDemand(ArkLevelDao::class.java)
 
@@ -191,23 +206,22 @@ class ArkLevelRepository(
             .one()
     }
 
-    fun findAllByCatOne(catOne: String, request: PageRequest): Page<ArkLevelEntity> {
-        val total = jdbi.withHandleUnchecked { handle ->
-            handle.createQuery("SELECT COUNT(*) FROM ark_level WHERE cat_one = :catOne")
-                .bind("catOne", catOne)
-                .mapTo(Long::class.java)
-                .one()
-        }
-        val items = jdbi.withHandleUnchecked { handle ->
-            handle.createQuery("SELECT * FROM ark_level WHERE cat_one = :catOne ORDER BY id LIMIT :limit OFFSET :offset")
-                .bind("catOne", catOne)
-                .bind("limit", request.size)
-                .bind("offset", request.offset)
-                .mapTo<ArkLevelEntity>()
-                .list()
-        }
-        return Page(items, total, request)
+    fun findOpenStatusPage(catOne: String, afterId: Long?, limit: Int): List<OpenStatusRow> = jdbi.withHandleUnchecked { handle ->
+        handle.createQuery(
+            """
+                SELECT id, stage_id, is_open, close_time FROM ark_level
+                WHERE cat_one = :catOne AND (CAST(:afterId AS bigint) IS NULL OR id > :afterId)
+                ORDER BY id LIMIT :limit
+            """.trimIndent(),
+        )
+            .bind("catOne", catOne)
+            .bind("afterId", afterId)
+            .bind("limit", limit)
+            .mapTo<OpenStatusRow>()
+            .list()
     }
+
+    fun updateOpenStatus(rows: List<OpenStatusRow>): Int = if (rows.isEmpty()) 0 else dao.updateOpenStatus(rows).sum()
 
     fun saveAll(entities: List<ArkLevelEntity>) {
         if (entities.isEmpty()) return
