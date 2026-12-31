@@ -110,5 +110,7 @@ class RatingServiceTest : TestDbSupport() {
         assertEquals(RatingType.LIKE, comment.rating)
         assertEquals(RatingType.DISLIKE, copilot.rating)
         assertNotEquals(comment.id, copilot.id)
+        assertEquals(mapOf(100L to RatingType.LIKE), service.findPersonalRatingsOfComments("user-1", listOf(100L, 101L)))
+        assertTrue(service.findPersonalRatingsOfComments("user-1", emptyList()).isEmpty())
     }
 }

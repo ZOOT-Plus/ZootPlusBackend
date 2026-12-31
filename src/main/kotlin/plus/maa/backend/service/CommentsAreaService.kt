@@ -115,7 +115,7 @@ class CommentsAreaService(
         commentsAreaRepository.updateTopping(commentsArea.id, commentsToppingDTO.topping)
     }
 
-    fun queriesCommentsArea(request: CommentsQueriesDTO): CommentsAreaInfo {
+    fun queriesCommentsArea(raterId: String, request: CommentsQueriesDTO): CommentsAreaInfo {
         val page = PageRequest(request.page.coerceAtLeast(1) - 1, if (request.limit > 0) request.limit else 10)
 
         val mainCommentsPage = if (request.justSeeId != null) {
@@ -133,18 +133,27 @@ class CommentsAreaService(
             )
         }
 
-        val subCommentsList = commentsAreaRepository.findByMainCommentId(mainCommentsPage.map { it.id }).onEach {
+        val mainIds = mainCommentsPage.map { it.id }
+        val subCommentsList = commentsAreaRepository.findByMainCommentId(mainIds).onEach {
             // 保留已删除回复的位置，不返回原文。
             if (it.delete) it.message = ""
         }
 
         val subCommentGroups = subCommentsList.groupBy { it.mainCommentId }
         val names = userService.userNames(mainCommentsPage.map { it.uploaderId } + subCommentsList.map { it.uploaderId })
+        val visibleIds = mainIds + subCommentsList.mapNotNull { if (it.delete) null else it.id }
+        val ratings = ratingService.findPersonalRatingsOfComments(raterId, visibleIds)
+        fun ratingType(id: Long) = (ratings[id] ?: RatingType.NONE).display
         val commentsInfos = mainCommentsPage.map { mainComment ->
             val subCommentsInfos = subCommentGroups[mainComment.id].orEmpty().map { c ->
-                buildSubCommentsInfo(c, names[c.uploaderId] ?: UNKNOWN_USER_NAME)
+                buildSubCommentsInfo(c, names[c.uploaderId] ?: UNKNOWN_USER_NAME, ratingType(c.id))
             }
-            buildMainCommentsInfo(mainComment, names[mainComment.uploaderId] ?: UNKNOWN_USER_NAME, subCommentsInfos)
+            buildMainCommentsInfo(
+                mainComment,
+                names[mainComment.uploaderId] ?: UNKNOWN_USER_NAME,
+                ratingType(mainComment.id),
+                subCommentsInfos,
+            )
         }
 
         return CommentsAreaInfo(
@@ -155,7 +164,7 @@ class CommentsAreaService(
         )
     }
 
-    private fun buildSubCommentsInfo(c: CommentsAreaEntity, userName: String) = SubCommentsInfo(
+    private fun buildSubCommentsInfo(c: CommentsAreaEntity, userName: String, ratingType: Int) = SubCommentsInfo(
         commentId = c.id,
         uploader = userName,
         uploaderId = c.uploaderId.toString(),
@@ -163,22 +172,25 @@ class CommentsAreaService(
         uploadTime = c.uploadTime,
         like = c.likeCount,
         dislike = c.dislikeCount,
+        ratingType = ratingType,
         fromCommentId = c.fromCommentId!!,
         mainCommentId = c.mainCommentId!!,
         deleted = c.delete,
     )
 
-    private fun buildMainCommentsInfo(c: CommentsAreaEntity, userName: String, subList: List<SubCommentsInfo>) = CommentsInfo(
-        commentId = c.id,
-        uploader = userName,
-        uploaderId = c.uploaderId.toString(),
-        message = c.message,
-        uploadTime = c.uploadTime,
-        like = c.likeCount,
-        dislike = c.dislikeCount,
-        topping = c.topping,
-        subCommentsInfos = subList,
-    )
+    private fun buildMainCommentsInfo(c: CommentsAreaEntity, userName: String, ratingType: Int, subList: List<SubCommentsInfo>) =
+        CommentsInfo(
+            commentId = c.id,
+            uploader = userName,
+            uploaderId = c.uploaderId.toString(),
+            message = c.message,
+            uploadTime = c.uploadTime,
+            like = c.likeCount,
+            dislike = c.dislikeCount,
+            ratingType = ratingType,
+            topping = c.topping,
+            subCommentsInfos = subList,
+        )
 
     fun notificationStatus(userId: Long, id: Long, status: Boolean) {
         val commentsArea = requireCommentsAreaById(id)

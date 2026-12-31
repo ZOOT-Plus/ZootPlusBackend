@@ -1,6 +1,8 @@
 package plus.maa.backend.repository
 
 import org.jdbi.v3.core.Jdbi
+import org.jdbi.v3.sqlobject.config.KeyColumn
+import org.jdbi.v3.sqlobject.config.ValueColumn
 import org.jdbi.v3.sqlobject.customizer.AllowUnusedBindings
 import org.jdbi.v3.sqlobject.customizer.Bind
 import org.jdbi.v3.sqlobject.customizer.BindList
@@ -41,6 +43,11 @@ class RatingRepository(
 
     fun findByTypeAndKeyAndUserId(type: RatingTarget, key: String, userId: String): RatingEntity? =
         dao.findByTypeAndKeyAndUserId(type, key, userId)?.attachSnapshot()
+
+    fun findCommentRatings(userId: String, commentIds: List<Long>): Map<Long, RatingType> {
+        if (commentIds.isEmpty()) return emptyMap()
+        return dao.findCommentRatings(userId, commentIds.map(Long::toString).toTypedArray())
+    }
 
     fun getRatingCountAfter(after: LocalDateTime): List<RatingCount> = dao.getRatingCountAfter(after)
 
@@ -160,6 +167,11 @@ interface RatingDao {
         @Bind("key") key: String,
         @Bind("userId") userId: String,
     ): RatingEntity?
+
+    @SqlQuery("SELECT key, rating FROM rating WHERE type = 'COMMENT' AND user_id = :userId AND key = ANY(:keys)")
+    @KeyColumn("key")
+    @ValueColumn("rating")
+    fun findCommentRatings(@Bind("userId") userId: String, @Bind("keys") keys: Array<String>): Map<Long, RatingType>
 
     @SqlQuery(
         """

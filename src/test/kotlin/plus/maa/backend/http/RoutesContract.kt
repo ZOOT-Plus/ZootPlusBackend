@@ -472,6 +472,45 @@ abstract class RoutesContract : TestDbSupport() {
     }
 
     @Test
+    fun commentRatingsBelongToTheViewerAndCanBeCleared() = routes {
+        repo.save(CopilotEntity(uploaderId = 7, content = "{}"))
+        val author = token(7)
+        val reader = token(8)
+        send("/comments/add", author, """{"copilot_id":1,"message":"main"}""", null).check()
+        send("/comments/add", reader, """{"copilot_id":1,"from_comment_id":1,"message":"reply"}""", null).check()
+
+        suspend fun vote(viewer: String?, id: Int, rating: String) {
+            send("/comments/rating", viewer, """{"comment_id":$id,"rating":"$rating"}""", null).check()
+        }
+
+        suspend fun checkVotes(viewer: String?, main: Int, reply: Int, filter: String = "") {
+            val response = send("/comments/query?copilotId=1$filter", viewer, null, null)
+            assertEquals("no-store", response.cacheControl)
+            val thread = response.check().getValue("data").jsonObject.getValue("data").jsonArray.single().jsonObject
+            val child = thread.getValue("sub_comments_infos").jsonArray.single().jsonObject
+            assertEquals(JsonPrimitive(main), thread["rating_type"])
+            assertEquals(JsonPrimitive(reply), child["rating_type"])
+        }
+
+        checkVotes(reader, 0, 0)
+        vote(reader, 1, "Like")
+        vote(reader, 2, "Dislike")
+        vote(author, 1, "Dislike")
+        vote(null, 2, "Like")
+        checkVotes(reader, 1, 2)
+        checkVotes(author, 2, 0, "&justSeeId=1")
+        checkVotes(null, 0, 1)
+        checkVotes(expiredToken, 0, 1)
+        vote(reader, 1, "None")
+        vote(reader, 2, "Like")
+        checkVotes(reader, 0, 1)
+        vote(null, 2, "None")
+        checkVotes(null, 0, 0)
+        send("/comments/delete", reader, """{"comment_id":2}""", null).check()
+        checkVotes(reader, 0, 0)
+    }
+
+    @Test
     fun specialFollowNotifiesOnlyRecipientAndReadIsIdempotent() = routes {
         for (id in 7L..8L) {
             userRepo.save(UserEntity(id, "user$id", "$id@example.org", status = 1, pwdUpdateTime = java.time.Instant.EPOCH))

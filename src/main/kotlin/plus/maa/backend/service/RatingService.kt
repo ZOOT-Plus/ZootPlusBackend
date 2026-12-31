@@ -14,4 +14,7 @@ class RatingService(private val ratingRepository: RatingRepository) {
 
     fun findPersonalRatingOfCopilot(raterId: String, copilotId: Long): RatingEntity? =
         ratingRepository.findByTypeAndKeyAndUserId(RatingTarget.COPILOT, copilotId.toString(), raterId)
+
+    fun findPersonalRatingsOfComments(raterId: String, commentIds: List<Long>): Map<Long, RatingType> =
+        ratingRepository.findCommentRatings(raterId, commentIds)
 }

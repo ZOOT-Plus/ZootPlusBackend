@@ -15,26 +15,26 @@ import plus.maa.backend.controller.response.comments.CommentsAreaInfo
 import kotlin.reflect.typeOf
 
 internal fun Route.commentRoutes() {
-    get("query") {
-        val params = call.request.queryParameters
-        val defaults = CommentsQueriesDTO(params.getOrFail<Long>("copilotId"))
-        val query = defaults.copy(
-            page = params.getOrFail<Int?>("page") ?: defaults.page,
-            limit = params.getOrFail<Int?>("limit") ?: defaults.limit,
-            desc = params.boolean("desc", defaults.desc),
-            orderBy = params["orderBy"],
-            justSeeId = params.getOrFail<Long?>("justSeeId"),
-        )
-        call.success(blocking { comments.queriesCommentsArea(query) })
-    }.doc<CommentsAreaInfo>("queriesCommentsArea", "分页查询评论", "评论区信息") {
-        param<Long>("copilotId", required = true)
-        param<Int>("page")
-        param<Int>("limit", max = 50)
-        param<Boolean>("desc")
-        param<String>("orderBy")
-        param<Long>("justSeeId")
-    }
     authenticate("Jwt", optional = true) {
+        get("query") {
+            val params = call.request.queryParameters
+            val defaults = CommentsQueriesDTO(params.getOrFail<Long>("copilotId"))
+            val query = defaults.copy(
+                page = params.getOrFail<Int?>("page") ?: defaults.page,
+                limit = params.getOrFail<Int?>("limit") ?: defaults.limit,
+                desc = params.boolean("desc", defaults.desc),
+                orderBy = params["orderBy"],
+                justSeeId = params.getOrFail<Long?>("justSeeId"),
+            )
+            call.success(blocking { comments.queriesCommentsArea(call.viewerOrIp, query) })
+        }.doc<CommentsAreaInfo>("queriesCommentsArea", "分页查询评论，按登录账号或匿名 IP 返回当前用户的赞踩状态", "评论区信息") {
+            param<Long>("copilotId", required = true)
+            param<Int>("page")
+            param<Int>("limit", max = 50)
+            param<Boolean>("desc")
+            param<String>("orderBy")
+            param<Long>("justSeeId")
+        }
         post("rating") {
             val request = call.receive<CommentsRatingDTO>()
             blocking { comments.rates(call.viewerOrIp, request) }

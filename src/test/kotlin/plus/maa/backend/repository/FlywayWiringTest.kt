@@ -52,12 +52,15 @@ class FlywayWiringTest {
                 assertEquals(null, security("/user/login", "post"))
                 assertEquals(setOf(jwt), security("/user/batch", "get"))
                 assertEquals(setOf(jwt), security("/copilot/ban", "get"))
+                assertEquals(setOf(jwt, emptySet()), security("/comments/query", "get"))
                 assertEquals(setOf(jwt, emptySet()), security("/comments/rating", "post"))
                 val schemas = spec.getValue("components").jsonObject.getValue("schemas").jsonObject
                 fun required(name: String) =
                     schemas.getValue(name).jsonObject.getValue("required").jsonArray.map { it.jsonPrimitive.content }
                 assertEquals(listOf("id"), required("CopilotSetUpdateReq"))
                 assertEquals(listOf("status_code"), required("MaaResultString"))
+                assertTrue("rating_type" in required("CommentsInfo"))
+                assertTrue("rating_type" in required("SubCommentsInfo"))
                 assertTrue(required("ArkLevelInfo").containsAll(listOf("width", "height")))
                 assertTrue(required("ArkLevelInfoV2").none { it == "width" || it == "height" })
                 val upload = schemas.getValue("CopilotCUDRequest").jsonObject
