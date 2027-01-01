@@ -11,9 +11,13 @@ import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.test.runTest
 import org.junit.jupiter.api.Test
+import plus.maa.backend.cache.LocalCaches
+import plus.maa.backend.common.serialization.httpJson
 import plus.maa.backend.common.utils.converter.ArkLevelEntityConverter
 import plus.maa.backend.config.external.MaaCopilotProperties
+import plus.maa.backend.controller.request.copilot.PrtsCUDRequest
 import plus.maa.backend.repository.ArkLevelRepository
+import plus.maa.backend.repository.CopilotRepository
 import plus.maa.backend.repository.GithubRepository
 import plus.maa.backend.repository.RedisCache
 import plus.maa.backend.repository.TestDbSupport
@@ -22,6 +26,7 @@ import plus.maa.backend.repository.entity.github.GithubCommit
 import plus.maa.backend.repository.entity.github.GithubContent
 import plus.maa.backend.repository.entity.github.GithubTree
 import plus.maa.backend.repository.entity.github.GithubTrees
+import plus.maa.backend.service.CopilotService
 import java.time.LocalDateTime
 import kotlin.test.assertEquals
 import kotlin.test.assertFailsWith
@@ -69,6 +74,51 @@ class ArkLevelServiceTest : TestDbSupport() {
         coEvery { github.getCommits(any()) } returns listOf(GithubCommit("root"))
         stubTileTree(GithubTree("camp.json", "", "blob", "new-sha", null), *extra)
         files["camp.json"] = """{"levelId":"obt/campaign/level_camp_02","stageId":"camp_02","code":"炎国","name":"龙门外环"}"""
+    }
+
+    @Test
+    fun uploadPrefersAnExactTrainingLevelIdOverALongerPrefixMatch() {
+        for (i in listOf(10, 1)) {
+            levels.insertEntity(
+                ArkLevelEntity(
+                    levelId = "obt/training/level_training_$i",
+                    stageId = "tr_" + i.toString().padStart(2, '0'),
+                    sha = "sha-$i",
+                    catOne = "训练关卡",
+                ),
+            )
+        }
+        val repo = CopilotRepository(jdbi)
+        val writer = CopilotService(
+            repo, mockk(relaxed = true), httpJson, service, cache, mockk(relaxed = true),
+            LocalCaches(), mockk(relaxed = true), MaaCopilotProperties(), mockk(relaxed = true),
+            mockk(relaxed = true), Runnable::run,
+        )
+        val content = """{"stage_name":"obt/training/level_training_1","minimum_required":"v4.0.0","opers":[],"actions":[]}"""
+        val id = writer.upload(7, PrtsCUDRequest(content))
+        assertEquals("tr_01", repo.findById(id)!!.stageName)
+    }
+
+    @Test
+    fun retriesActivityTrainingMapsWhenOnlyTheZoneIsAvailable() = runTest {
+        val tutorial = "tr_26-obt-training-level_training_26.json"
+        prepareSync(GithubTree(tutorial, "", "blob", "tutorial-sha", null))
+        files[tutorial] = """{"levelId":"obt/training/level_training_26","stageId":"tr_26","code":"TR-26","name":"内在威胁"}"""
+        files["stage_table.json"] = """
+            {"stages":{"tr_26":{"levelId":"Obt/Training/level_training_26","stageId":"tr_26","zoneId":"act2mainss_zone1","code":"TR-26"}}}
+        """.trimIndent()
+        files["zone_table.json"] = """
+            {"zones":{"act2mainss_zone1":{"zoneID":"act2mainss_zone1","zoneNameFirst":"Dissociative Recombination","zoneNameSecond":"离解复合"}}}
+        """.trimIndent()
+        files["activity_table.json"] = """{"zoneToActivity":{},"basicInfo":{}}"""
+        service.syncLevelData()
+        assertNull(levels.findByStageId("tr_26"))
+        assertNull(cache.getCache<String>("level:commit"))
+        files["activity_table.json"] = """
+            {"zoneToActivity":{"act2mainss_zone1":"act"},"basicInfo":{"act":{"id":"act","name":"离解复合"}}}
+        """.trimIndent()
+        service.syncLevelData()
+        assertEquals("离解复合", levels.findByStageId("tr_26")?.catTwo)
     }
 
     @Test

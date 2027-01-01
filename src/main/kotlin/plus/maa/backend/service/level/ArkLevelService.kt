@@ -87,7 +87,9 @@ class ArkLevelService(
         }
 
     fun findByLevelIdFuzzy(levelId: String): ArkLevel? = fuzzyLevels.get(levelId) {
-        val match = arkLevelRepo.findByLevelIdFuzzy(it).firstOrNull()
+        val matches = arkLevelRepo.findByLevelIdFuzzy(levelId)
+        // 完整关卡 ID 也可能命中其他关卡的前缀（如 TR-1 和 TR-10）。
+        val match = matches.firstOrNull { it.levelId == levelId } ?: matches.firstOrNull()
         Optional.ofNullable(match?.let(arkLevelEntityConverter::convertFromEntity))
     }.orElse(null)
 

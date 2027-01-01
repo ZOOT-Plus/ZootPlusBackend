@@ -21,10 +21,14 @@ class TrainingParser(
 
         // 主线章节也可能关联活动（如第十四章），保持与 MainlineParser 相同的章节名。
         // 地图数据先于章节/活动数据发布时，暂不落库，避免空分组因 SHA 去重永远不再更新。
-        val name = if (stage.zoneId.startsWith("main_")) {
-            zoneName()
-        } else {
-            dataHolder.findActivityByZoneId(stage.zoneId)?.name?.takeIf { it.isNotBlank() } ?: zoneName()
+        val activityName = dataHolder.findActivityByZoneId(stage.zoneId)?.name?.takeIf { it.isNotBlank() }
+        val name = when {
+            stage.zoneId.startsWith("main_") -> zoneName()
+
+            // 活动区域先于活动表到达时，不要将区域的双语名称固化为活动名。
+            stage.zoneId.startsWith("act") -> activityName
+
+            else -> activityName ?: zoneName()
         } ?: return null
 
         level.catTwo = name
