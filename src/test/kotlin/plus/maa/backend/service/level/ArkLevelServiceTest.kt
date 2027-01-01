@@ -99,9 +99,11 @@ class ArkLevelServiceTest : TestDbSupport() {
     fun importsTutorialMapsEvenWhenTheUpstreamCommitHasNotChanged() = runTest {
         val tutorial = "tr_01-obt-training-level_training_1.json"
         val tutorialSub = "tr_s_1-obt-training-level_training_sub_1.json"
+        val activityTutorial = "tr_26-obt-training-level_training_26.json"
         prepareSync(
             GithubTree(tutorial, "", "blob", "tutorial-sha", null),
             GithubTree(tutorialSub, "", "blob", "tutorial-sub-sha", null),
+            GithubTree(activityTutorial, "", "blob", "tutorial-activity-sha", null),
             GithubTree("guide_01-obt-guide-level_guide_01.json", "", "blob", "guide-sha", null),
         )
         val existing = levels.insertEntity(
@@ -120,17 +122,27 @@ class ArkLevelServiceTest : TestDbSupport() {
         files["stage_table.json"] = """
             {"stages":{
                 "tr_01":{"levelId":"Obt/Training/level_training_1","stageId":"tr_01","zoneId":"main_0","code":"TR-1"},
-                "tr_s_1":{"levelId":"Obt/Training/level_training_sub_1","stageId":"tr_s_1","zoneId":"main_0","code":"TR-S-1"}
+                "tr_s_1":{"levelId":"Obt/Training/level_training_sub_1","stageId":"tr_s_1","zoneId":"main_0","code":"TR-S-1"},
+                "tr_26":{"levelId":"Obt/Training/level_training_26","stageId":"tr_26","zoneId":"act2mainss_zone1","code":"TR-26"}
             }}
         """.trimIndent()
         files["zone_table.json"] = """
-            {"zones":{"main_0":{"zoneID":"main_0","zoneNameFirst":"序章","zoneNameSecond":"黑暗时代·上"}}}
+            {"zones":{
+                "main_0":{"zoneID":"main_0","zoneNameFirst":"序章","zoneNameSecond":"黑暗时代·上"},
+                "act2mainss_zone1":{"zoneID":"act2mainss_zone1","zoneNameFirst":"Dissociative Recombination","zoneNameSecond":"离解复合"}
+            }}
+        """.trimIndent()
+        files["activity_table.json"] = """
+            {"zoneToActivity":{"act2mainss_zone1":"act"},"basicInfo":{"act":{"id":"act","name":"离解复合"}}}
         """.trimIndent()
         files[tutorial] = """
             {"levelId":"obt/training/level_training_1","stageId":"tr_01","code":"TR-1","name":"战地医疗","width":7,"height":6}
         """.trimIndent()
         files[tutorialSub] = """
             {"levelId":"obt/training/level_training_sub_1","stageId":"tr_s_1","code":"TR-S-1","name":"综合作战训练1","width":8,"height":6}
+        """.trimIndent()
+        files[activityTutorial] = """
+            {"levelId":"obt/training/level_training_26","stageId":"tr_26","code":"TR-26","name":"内在威胁"}
         """.trimIndent()
 
         service.syncLevelData()
@@ -144,13 +156,54 @@ class ArkLevelServiceTest : TestDbSupport() {
         assertEquals(7, tr.width)
         assertEquals(6, tr.height)
         assertEquals("TR-S-1", service.arkLevelInfos.single { it.stageId == "tr_s_1" }.catThree)
-        assertEquals(3, service.arkLevelInfos.size)
+        assertEquals("离解复合", service.arkLevelInfos.single { it.stageId == "tr_26" }.catTwo)
+        assertEquals(4, service.arkLevelInfos.size)
         assertEquals(existing, levels.findByStageId("camp_02"))
         coVerify(exactly = 0) { github.getRaw(match { it.endsWith("/camp.json") }, any()) }
         assertEquals("2:root", cache.getCache<String>("level:commit"))
         coVerify(exactly = 1) { github.getRaw(match { it.endsWith("/$tutorial") }, any()) }
         coVerify(exactly = 0) { github.getRaw(match { it.endsWith("/guide_01-obt-guide-level_guide_01.json") }, any()) }
         verify(exactly = 1) { v2.onArkLevelsChanged() }
+    }
+
+    @Test
+    fun retriesTutorialMapsWhenGameDataHasNotArrived() = runTest {
+        val tutorial = "tr_25-obt-training-level_training_25.json"
+        prepareSync(GithubTree(tutorial, "", "blob", "tutorial-sha", null))
+        files[tutorial] = """
+            {"levelId":"obt/training/level_training_25","stageId":"tr_25","code":"TR-25","name":"特殊环境适应作战"}
+        """.trimIndent()
+
+        // 地图已发布，stage_table 仍是旧版本。
+        service.syncLevelData()
+        assertNull(levels.findByStageId("tr_25"))
+        assertNull(cache.getCache<String>("level:commit"))
+
+        files["stage_table.json"] = """
+            {"stages":{"tr_25":{
+                "levelId":"Obt/Training/level_training_25","stageId":"tr_25","zoneId":"main_14","code":"TR-25"
+            }}}
+        """.trimIndent()
+        files["activity_table.json"] = """
+            {"zoneToActivity":{"main_14":"act"},"basicInfo":{"act":{"id":"act","name":"慈悲灯塔"}}}
+        """.trimIndent()
+        files["zone_table.json"] = """
+            {"zones":{"main_14":{"zoneID":"main_14","zoneNameFirst":"","zoneNameSecond":null}}}
+        """.trimIndent()
+
+        // 有活动关联但还没有完整章节名，仍不应永久保存错误的分组。
+        service.syncLevelData()
+        assertNull(levels.findByStageId("tr_25"))
+        assertNull(cache.getCache<String>("level:commit"))
+
+        files["zone_table.json"] = """
+            {"zones":{"main_14":{"zoneID":"main_14","zoneNameFirst":"第十四章","zoneNameSecond":"慈悲灯塔"}}}
+        """.trimIndent()
+        service.syncLevelData()
+        assertEquals("第十四章 慈悲灯塔", levels.findByStageId("tr_25")?.catTwo)
+        assertEquals("2:root", cache.getCache<String>("level:commit"))
+        coVerify(exactly = 3) { github.getRaw(match { it.endsWith("/$tutorial") }, any()) }
+        coVerify(exactly = 1) { github.getRaw(match { it.endsWith("/camp.json") }, any()) }
     }
 
     @Test

@@ -10,14 +10,24 @@ class TrainingParser(
 ) : ArkLevelParser {
     override fun supportType(type: ArkLevelType): Boolean = ArkLevelType.TRAINING == type
 
-    override fun parseLevel(level: ArkLevel, tilePos: ArkTilePos): ArkLevel {
+    override fun parseLevel(level: ArkLevel, tilePos: ArkTilePos): ArkLevel? {
         level.catOne = ArkLevelType.TRAINING.display
-        val stage = dataHolder.findStage(level.levelId!!, tilePos.code, tilePos.stageId!!)
-        val zone = stage?.let { dataHolder.findZone(level.levelId, tilePos.code, tilePos.stageId) }
-        // 训练关既存在于主线章节，也可能属于活动；分组信息缺失不应丢弃已有地图。
-        level.catTwo = stage?.zoneId?.let(dataHolder::findActivityByZoneId)?.name
-            ?: zone?.let { "${it.zoneNameFirst.orEmpty()} ${it.zoneNameSecond.orEmpty()}".trim() }
-            ?: ""
+        val levelId = level.levelId ?: return null
+        val stageId = tilePos.stageId ?: return null
+        val stage = dataHolder.findStage(levelId, tilePos.code, stageId) ?: return null
+        fun zoneName(): String? = dataHolder.findZone(levelId, tilePos.code, stageId)
+            ?.let { "${it.zoneNameFirst.orEmpty()} ${it.zoneNameSecond.orEmpty()}".trim() }
+            ?.takeIf { it.isNotBlank() }
+
+        // 主线章节也可能关联活动（如第十四章），保持与 MainlineParser 相同的章节名。
+        // 地图数据先于章节/活动数据发布时，暂不落库，避免空分组因 SHA 去重永远不再更新。
+        val name = if (stage.zoneId.startsWith("main_")) {
+            zoneName()
+        } else {
+            dataHolder.findActivityByZoneId(stage.zoneId)?.name?.takeIf { it.isNotBlank() } ?: zoneName()
+        } ?: return null
+
+        level.catTwo = name
         return level
     }
 }
