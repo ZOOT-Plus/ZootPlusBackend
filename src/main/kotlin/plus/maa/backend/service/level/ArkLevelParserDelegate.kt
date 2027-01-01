@@ -9,6 +9,7 @@ import plus.maa.backend.service.level.parser.LegionParser
 import plus.maa.backend.service.level.parser.MainlineParser
 import plus.maa.backend.service.level.parser.MemoryParser
 import plus.maa.backend.service.level.parser.RuneParser
+import plus.maa.backend.service.level.parser.TrainingParser
 import plus.maa.backend.service.level.parser.UnknownParser
 import plus.maa.backend.service.level.parser.WeeklyParser
 
@@ -21,6 +22,7 @@ class ArkLevelParserDelegate(holder: ArkGameDataHolder) {
         MainlineParser(holder),
         MemoryParser(holder),
         RuneParser(holder),
+        TrainingParser(holder),
         UnknownParser(),
         WeeklyParser(holder),
     )
