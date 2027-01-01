@@ -1,6 +1,7 @@
 package plus.maa.backend.repository
 
 import io.github.oshai.kotlinlogging.KotlinLogging
+import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.Flow
 import kotlinx.serialization.json.JsonArray
 import kotlinx.serialization.json.JsonObject
@@ -16,6 +17,9 @@ import plus.maa.backend.repository.entity.github.GithubTrees
 import java.io.IOException
 import java.security.MessageDigest
 import java.time.LocalDate
+import kotlin.time.Duration.Companion.seconds
+import kotlin.time.TimeMark
+import kotlin.time.TimeSource
 
 private val log = KotlinLogging.logger { }
 
@@ -78,25 +82,39 @@ internal class GithubBackup(private val github: GithubRepository, private val co
     private inner class TreeBatch(var tree: String) {
         private val entries = mutableListOf<JsonObject>()
         private var bytes = 0
+        private var limit = MAX_BATCH_ENTRIES
+        private var lastAttempt: TimeMark? = null
 
         suspend fun add(item: JsonObject) {
             val size = item.toString().encodeToByteArray().size + 1
             require(size <= MAX_BATCH_BYTES) { "单个作业超过 Git Tree 批次上限" }
-            if (entries.size >= MAX_BATCH_ENTRIES || bytes + size > MAX_BATCH_BYTES) flush()
+            if (entries.size >= limit || bytes + size > MAX_BATCH_BYTES) flush()
             entries.add(item)
             bytes += size
         }
 
         suspend fun flush() {
-            if (entries.isEmpty()) return
-            tree = api<JsonObject>(
-                "trees",
-                "POST",
-                buildJsonObject {
+            var offset = 0
+            while (offset < entries.size) {
+                val count = minOf(limit, entries.size - offset)
+                val body = buildJsonObject {
                     put("base_tree", tree)
-                    put("tree", JsonArray(entries))
-                },
-            ).sha
+                    put("tree", JsonArray(entries.subList(offset, offset + count)))
+                }
+                // 连续建树至少间隔一秒，避免小批量写入过快触发 GitHub 二级限流。
+                lastAttempt?.let { delay(1.seconds - it.elapsedNow()) }
+                lastAttempt = TimeSource.Monotonic.markNow()
+                try {
+                    tree = api<JsonObject>("trees", "POST", body).sha
+                    offset += count
+                } catch (e: GithubHttpException) {
+                    // 只拆分未成功的部分，沿用上一棵成功的树。普通 422 是校验错误，不能重试。
+                    val timedOut = e.status == 422 && e.detail.contains("request timed out", ignoreCase = true)
+                    if (count == 1 || (e.status != 413 && !timedOut)) throw e
+                    limit = (count + 1) / 2
+                    log.warn { "创建 Git Tree 失败（HTTP ${e.status}），本轮从 $count 项降至每批最多 $limit 项后重试" }
+                }
+            }
             entries.clear()
             bytes = 0
         }
@@ -172,6 +190,6 @@ internal class GithubBackup(private val github: GithubRepository, private val co
 
     private companion object {
         const val MAX_BATCH_BYTES = 4 * 1024 * 1024
-        const val MAX_BATCH_ENTRIES = 1000
+        const val MAX_BATCH_ENTRIES = 200
     }
 }

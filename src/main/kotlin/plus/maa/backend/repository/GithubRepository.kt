@@ -25,6 +25,9 @@ import java.time.Duration
 import java.util.concurrent.atomic.AtomicLong
 import kotlin.time.Duration.Companion.nanoseconds
 
+internal class GithubHttpException(val status: Int, endpoint: String, val detail: String) :
+    IOException("GitHub HTTP $status $endpoint" + if (detail.isEmpty()) "" else ": $detail")
+
 @OptIn(ExperimentalSerializationApi::class)
 class GithubRepository(
     private val json: Json,
@@ -120,8 +123,7 @@ class GithubRepository(
         if (response.statusCode() !in 200..299) {
             val detail = bytes.decodeToString(endIndex = minOf(bytes.size, MAX_ERROR_BYTES)).trim()
             val suffix = if (bytes.size > MAX_ERROR_BYTES) "…" else ""
-            val message = "GitHub HTTP ${response.statusCode()} $endpoint"
-            throw IOException(if (detail.isEmpty()) message else "$message: $detail$suffix")
+            throw GithubHttpException(response.statusCode(), endpoint, detail + suffix)
         }
         bytes
     }

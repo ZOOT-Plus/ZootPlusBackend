@@ -16,6 +16,7 @@ import kotlinx.serialization.json.Json
 import kotlinx.serialization.json.JsonPrimitive
 import kotlinx.serialization.json.jsonArray
 import kotlinx.serialization.json.jsonObject
+import kotlinx.serialization.json.jsonPrimitive
 import org.junit.jupiter.api.AfterEach
 import org.junit.jupiter.api.Test
 import plus.maa.backend.common.serialization.httpJson
@@ -56,14 +57,16 @@ class CopilotBackupTaskTest {
     )
     private val task = task()
     private val requests = ConcurrentLinkedQueue<Pair<String, String>>()
+    private val treeTimeout = 422 to """
+        {"message":"Sorry, your request timed out.  It's likely that your input was too large to process.  Consider building the tree incrementally, or building the commits you need in a local clone of the repository and then pushing them to GitHub.","documentation_url":"https://docs.github.com/rest/git/trees#create-a-tree","status":"422"}
+    """.trimIndent()
 
     private fun serve(
         tree: String,
         patchStatus: Int = 200,
         newHead: String = "next",
         truncated: Boolean = false,
-        treeStatus: Int = 200,
-        failAt: Int = 1,
+        treeErrors: Map<Int, Pair<Int, String>> = emptyMap(),
         incomplete: Boolean = false,
     ) {
         var head = "parent"
@@ -88,8 +91,9 @@ class CopilotBackupTaskTest {
 
                     "POST trees" -> {
                         trees++
-                        if (trees == failAt) status = treeStatus
-                        """{"sha":"updated-$trees"}"""
+                        val error = treeErrors[trees]
+                        status = error?.first ?: 200
+                        error?.second ?: """{"sha":"updated-$trees"}"""
                     }
 
                     "POST commits" -> """{"sha":"next"}"""
@@ -129,6 +133,8 @@ class CopilotBackupTaskTest {
 
     private fun body(key: String) = Json.parseToJsonElement(requests.single { it.first == key }.second).jsonObject
 
+    private fun treeRequests() = requests.filter { it.first == "POST trees" }.map { Json.parseToJsonElement(it.second).jsonObject }
+
     @Test
     fun concurrentTriggersShareOneSlotAndFailureAllowsRetry() = runBlocking {
         serve("")
@@ -166,8 +172,8 @@ class CopilotBackupTaskTest {
 
     @Test
     fun rateLimitStopsBeforeCommit() = runBlocking {
-        given(BackupRow(1, "", null))
-        serve(blob("旧/1.json"), treeStatus = 429)
+        given(BackupRow(1, "", null), BackupRow(2, "", null))
+        serve(blob("旧/1.json") + "," + blob("旧/2.json"), treeErrors = mapOf(1 to (429 to "{}")))
         assertFailsWith<IOException> { task.runBackup() }
         assertEquals(listOf("POST trees"), requests.map { it.first }.filterNot { it.startsWith("GET ") })
     }
@@ -247,18 +253,55 @@ class CopilotBackupTaskTest {
         }
         val result = task.runBackup(full = true)
         assertEquals(CopilotBackupTask.BackupStatus(State.SUCCEEDED, true, 1001, 0, 1001, 0, 39958, "next"), result)
-        val batches = requests.filter { it.first == "POST trees" }.map { Json.parseToJsonElement(it.second).jsonObject }
-        assertEquals(listOf(1000, 1), batches.map { it.getValue("tree").jsonArray.size })
+        val batches = treeRequests()
+        assertEquals(listOf(200, 200, 200, 200, 200, 1), batches.map { it.getValue("tree").jsonArray.size })
         assertEquals(JsonPrimitive("root"), batches.first()["base_tree"])
-        assertEquals(JsonPrimitive("updated-1"), batches.last()["base_tree"])
-        assertEquals(JsonPrimitive("updated-2"), body("POST commits")["tree"])
+        assertEquals(JsonPrimitive("updated-5"), batches.last()["base_tree"])
+        assertEquals(JsonPrimitive("updated-6"), body("POST commits")["tree"])
         assertEquals(1, requests.count { it.first == "PATCH refs/heads/main" })
         verify(exactly = 1) { levels.findAll() }
     }
 
     @Test
+    fun treeTimeoutRetriesOnlyPendingChangesAndKeepsTheSmallerLimit() = runBlocking {
+        serve("", treeErrors = mapOf(2 to treeTimeout, 3 to treeTimeout))
+        val ids = 1L..490L
+        given(*ids.map { BackupRow(it, "", "作业$it") }.toTypedArray())
+        val result = task.runBackup(full = true)
+        assertEquals(490, result.written)
+        val batches = treeRequests()
+        assertEquals(listOf(200, 200, 100, 50, 50, 50, 50, 50, 40), batches.map { it.getValue("tree").jsonArray.size })
+        assertEquals(
+            listOf("root", "updated-1", "updated-1", "updated-1", "updated-4", "updated-5", "updated-6", "updated-7", "updated-8"),
+            batches.map { it.getValue("base_tree").jsonPrimitive.content },
+        )
+        val applied = batches.filterIndexed { index, _ -> index !in 1..2 }.flatMap { it.getValue("tree").jsonArray }
+        assertEquals(ids.map { "未分类/$it.json" }, applied.map { it.jsonObject.getValue("path").jsonPrimitive.content })
+        assertEquals(JsonPrimitive("updated-9"), body("POST commits")["tree"])
+        assertEquals(1, requests.count { it.first == "PATCH refs/heads/main" })
+    }
+
+    @Test
+    fun singleEntryTimeoutAfterPartialSuccessStopsWithoutCommitting() = runBlocking {
+        serve("", treeErrors = mapOf(1 to (413 to "Payload Too Large"), 3 to treeTimeout))
+        given(BackupRow(1, "", "{}"), BackupRow(2, "", "{}"))
+        val error = assertFailsWith<IOException> { task.runBackup(full = true) }
+        assertTrue(error.message.orEmpty().contains("request timed out"))
+        assertEquals(listOf(2, 1, 1), treeRequests().map { it.getValue("tree").jsonArray.size })
+        assertEquals(List(3) { "POST trees" }, requests.map { it.first }.filterNot { it.startsWith("GET ") })
+    }
+
+    @Test
+    fun unrelatedTreeValidationErrorIsNotRetried() = runBlocking {
+        serve("", treeErrors = mapOf(1 to (422 to """{"message":"Validation Failed"}""")))
+        given(BackupRow(1, "", "{}"), BackupRow(2, "", "{}"))
+        assertFailsWith<IOException> { task.runBackup() }
+        assertEquals(listOf("POST trees"), requests.map { it.first }.filterNot { it.startsWith("GET ") })
+    }
+
+    @Test
     fun byteLimitSplitsMultibyteContentAndLaterFailureNeverMovesTheBranch() = runBlocking {
-        serve("", treeStatus = 429, failAt = 2)
+        serve("", treeErrors = mapOf(2 to (429 to "{}")))
         val content = "原".repeat(100000)
         given(*(1L..15L).map { BackupRow(it, "unknown", content) }.toTypedArray())
         assertFailsWith<IOException> { task.runBackup(full = true) }
