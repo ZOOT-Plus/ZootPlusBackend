@@ -1,6 +1,6 @@
 # Spring Boot → Ktor 迁移与兼容性验收
 
-运行入口是 [KtorApplication.kt](../src/main/kotlin/plus/maa/backend/ktor/KtorApplication.kt)（JDK 25、CIO）。构建与启动见 [README](../README.md#部署)，从 Spring 升级先看[生产配置迁移](#生产配置迁移)。
+运行入口是 [KtorApplication.kt](../src/main/kotlin/plus/maa/backend/ktor/KtorApplication.kt)（JDK 25、CIO）。构建与启动见 [部署指南](operations.md#部署)，从 Spring 升级先看[生产配置迁移](#生产配置迁移)。
 
 以 `a0bb25a`（2.1.1，Spring Boot 4.2.0）为迁移前基线。`research/ktor` 只实现了部分匿名列表查询，不用于验收。文档与旧行为冲突时先在隔离环境复现，把需要单独决策的差异记入[待确认事项](pending-decisions.md)，不要顺带改变协议。
 
@@ -80,7 +80,7 @@ zoot.mails = [{
 - **Docker Compose**：只改现有后端服务，保留数据库和 Redis 的卷、网络与凭据。删除 `command: --spring.profiles.active=prod`，把挂载改成 `./application-prod.conf:/app/application-prod.conf:ro`。新镜像自带 `-config=/app/application-prod.conf`。
 - **端口**：保持宿主机绑定地址和端口不变，映射右侧与 `ktor.deployment.port` 一致。例如使用默认端口时将 `8080:8080` 改为 `8080:8848`。若 nginx 通过容器名直连，则更新上游端口。
 - **使用[仓库 Compose](../docker/docker-compose.yml)**：默认读取 `docker/application-prod.conf`，也可用 `ZOOT_CONFIG` 指定绝对路径。Compose 还要求提供 `POSTGRES_PASSWORD`，它只传给数据库容器，不会替后端填写 `database.password`，也不会修改已有库的密码。
-- **直接运行或 systemd**：改用[发布目录与启动脚本](../README.md#部署)，显式传入 `-config=/etc/zoot/application-prod.conf`；使用 [systemd 示例](../systemd/zoot.service) 时由 `LoadCredential` 传入文件。
+- **直接运行或 systemd**：改用[发布目录与启动脚本](operations.md#部署)，显式传入 `-config=/etc/zoot/application-prod.conf`；使用 [systemd 示例](../systemd/zoot.service) 时由 `LoadCredential` 传入文件。
 
 先停旧后端，再启动新后端。不要用生产库并行试启动：即使两个 cron 都设为 `"-"`，仍有启动回填和固定调度。检查 `/version` 的版本与 `status_code`，再用已有登录会话访问受保护接口、查一份已知作业并验证验证码投递。异常时先停 Ktor，恢复旧镜像、YAML、启动参数和端口映射后再启动 Spring。
 
