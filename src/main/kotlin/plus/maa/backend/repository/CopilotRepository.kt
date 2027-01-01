@@ -113,12 +113,25 @@ class CopilotRepository(private val jdbi: Jdbi) {
             .one()
     }
 
-    fun findAllByUploadTimeAfterOrDeleteTimeAfter(uploadTimeAfter: LocalDateTime, deleteTimeAfter: LocalDateTime): List<CopilotEntity> =
-        queryEntities(
-            "SELECT * FROM copilot WHERE upload_time >= ? OR delete_time >= ?",
-            uploadTimeAfter,
-            deleteTimeAfter,
+    /** 仅公开且未删除的作业读取正文；其余只用 ID 清理归档（含 delete 为 NULL）。 */
+    internal data class BackupRow(val copilotId: Long, val stageName: String, val content: String?)
+
+    internal fun findBackupPage(afterId: Long, since: LocalDateTime?, limit: Int): List<BackupRow> = jdbi.withHandleUnchecked { handle ->
+        handle.createQuery(
+            """
+            SELECT copilot_id, stage_name, CASE WHEN status = 'PUBLIC' AND "delete" = FALSE THEN content END AS content
+            FROM copilot
+            WHERE copilot_id > :afterId
+                AND (CAST(:since AS timestamp) IS NULL OR upload_time >= :since OR delete_time >= :since)
+            ORDER BY copilot_id LIMIT :limit
+            """.trimIndent(),
         )
+            .bind("afterId", afterId)
+            .bindByType("since", since, LocalDateTime::class.java)
+            .bind("limit", limit)
+            .mapTo(BackupRow::class.java)
+            .list()
+    }
 
     fun insertEntity(copilot: CopilotEntity, operators: List<String> = emptyList()): CopilotEntity {
         var id = copilot.copilotId

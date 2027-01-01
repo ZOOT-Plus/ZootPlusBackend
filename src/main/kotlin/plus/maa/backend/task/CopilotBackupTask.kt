@@ -2,15 +2,18 @@ package plus.maa.backend.task
 
 import io.github.oshai.kotlinlogging.KotlinLogging
 import kotlinx.coroutines.CoroutineDispatcher
+import kotlinx.coroutines.CoroutineExceptionHandler
 import kotlinx.coroutines.CoroutineScope
-import kotlinx.coroutines.ensureActive
+import kotlinx.coroutines.flow.flow
+import kotlinx.coroutines.isActive
+import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
+import kotlinx.serialization.Serializable
 import plus.maa.backend.config.external.CopilotBackup
+import plus.maa.backend.repository.ArkLevelRepository
 import plus.maa.backend.repository.CopilotRepository
 import plus.maa.backend.repository.GithubBackup
 import plus.maa.backend.repository.GithubRepository
-import plus.maa.backend.service.level.ArkLevelService
-import plus.maa.backend.service.model.CopilotSetStatus
 import java.time.LocalDateTime
 import kotlin.time.TimeSource
 
@@ -19,49 +22,95 @@ private val log = KotlinLogging.logger { }
 class CopilotBackupTask(
     private val backup: CopilotBackup,
     private val copilotRepository: CopilotRepository,
-    private val levelService: ArkLevelService,
+    private val levelRepository: ArkLevelRepository,
     private val github: GithubRepository,
-    scope: CoroutineScope,
+    private val scope: CoroutineScope,
     private val blockingIo: CoroutineDispatcher,
 ) {
-    private val backupTask = BackgroundTask(scope, "作业备份", ::runBackup)
+    enum class Start { ACCEPTED, BUSY, DISABLED }
 
-    fun backupCopilots(): Boolean {
-        if (backup.disabled) return false
+    @Serializable
+    enum class State { IDLE, RUNNING, SUCCEEDED, FAILED }
+
+    @Serializable
+    data class BackupStatus(
+        val state: State,
+        val full: Boolean,
+        val scanned: Int = 0,
+        val written: Int = 0,
+        val removed: Int = 0,
+        val unclassified: Int = 0,
+        val preservedOrphans: Int? = null,
+        val commit: String? = null,
+    )
+
+    @Volatile
+    var status = BackupStatus(State.IDLE, full = false)
+        private set
+
+    fun backupCopilots(): Boolean = start(full = false) == Start.ACCEPTED
+
+    fun startFullBackup(): Start = start(full = true)
+
+    // cron、增量和全量 Webhook 共享同一个任务槽；提交协程前即占用。
+    @Synchronized
+    private fun start(full: Boolean): Start {
+        if (backup.disabled || !scope.isActive) return Start.DISABLED
         if (backup.token.isBlank() || backup.repository == null || backup.branch.isBlank()) {
             log.warn { "Copilot backup requires a GitHub repository, branch and dedicated token" }
-            return false
+            return Start.DISABLED
         }
-        return backupTask.start()
+        if (status.state == State.RUNNING) return Start.BUSY
+        status = BackupStatus(State.RUNNING, full)
+        val handler = CoroutineExceptionHandler { _, error -> log.error(error) { "作业备份失败，full=$full" } }
+        var result: BackupStatus? = null
+        scope.launch(handler) {
+            result = runBackup(full)
+        }.invokeOnCompletion {
+            // 应用停机时，协程也可能在执行第一行代码前就被取消。
+            status = result ?: BackupStatus(State.FAILED, full)
+        }
+        return Start.ACCEPTED
     }
 
-    internal suspend fun runBackup() {
+    internal suspend fun runBackup(full: Boolean = false): BackupStatus {
         val start = TimeSource.Monotonic.markNow()
-        val files = backupFiles()
-        if (files.isEmpty()) return
-        val result = GithubBackup(github, backup).publish(files) ?: return
-        log.info {
-            "作业备份成功：${backup.repository}:${backup.branch}，${result.changeCount} 项变更，" +
-                "耗时 ${start.elapsedNow().inWholeMilliseconds} ms，提交 ${result.commit}"
+        val since = if (full) null else LocalDateTime.now().minusDays(60)
+        var scanned = 0
+        var unclassified = 0
+        val files = flow {
+            val paths = CopilotBackupPaths(withContext(blockingIo) { levelRepository.findAll() })
+            var afterId = 0L
+            do {
+                // 每次查询结束即释放连接；上传 Git Tree 时不占用数据库连接。
+                val rows = withContext(blockingIo) { copilotRepository.findBackupPage(afterId, since, PAGE_SIZE) }
+                for (row in rows) {
+                    val file = row.content?.let { content ->
+                        val dir = paths.directory(row.stageName) ?: "未分类".also { unclassified++ }
+                        GithubBackup.File("$dir/${row.copilotId}.json", content)
+                    }
+                    emit(row.copilotId to file)
+                    afterId = row.copilotId
+                    scanned++
+                }
+            } while (rows.size == PAGE_SIZE)
         }
+        val result = GithubBackup(github, backup).publish(files)
+        val completed = BackupStatus(
+            State.SUCCEEDED,
+            full,
+            scanned,
+            result.written,
+            result.removed,
+            unclassified,
+            if (full) result.remainingIds else null,
+            result.commit,
+        )
+        log.info { "作业备份完成：${backup.repository}:${backup.branch}，$completed，耗时 ${start.elapsedNow().inWholeMilliseconds} ms" }
+        return completed
     }
 
-    private suspend fun backupFiles() = withContext(blockingIo) {
-        val since = LocalDateTime.now().minusDays(60)
-        val files = mutableMapOf<Long, GithubBackup.File?>()
-        for (copilot in copilotRepository.findAllByUploadTimeAfterOrDeleteTimeAfter(since, since)) {
-            ensureActive()
-            val id = copilot.copilotId
-            if (copilot.delete || copilot.status == CopilotSetStatus.PRIVATE) {
-                files[id] = null
-                continue
-            }
-            val level = levelService.findByLevelIdFuzzy(copilot.stageName) ?: continue
-            val path = listOf(level.catOne, level.catTwo, level.catThree, "$id.json")
-                .joinToString("/") { it.toString() }.split('/').filter { it.isNotEmpty() }
-            require(path.none { it == "." || it == ".." || it.equals(".git", ignoreCase = true) })
-            files[id] = GithubBackup.File(path.joinToString("/"), copilot.content)
-        }
-        files
+    private companion object {
+        const val PAGE_SIZE = 500
     }
 }

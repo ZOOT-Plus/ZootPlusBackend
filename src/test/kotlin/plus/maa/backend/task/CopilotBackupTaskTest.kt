@@ -13,18 +13,20 @@ import kotlinx.coroutines.job
 import kotlinx.coroutines.joinAll
 import kotlinx.coroutines.runBlocking
 import kotlinx.serialization.json.Json
+import kotlinx.serialization.json.JsonPrimitive
 import kotlinx.serialization.json.jsonArray
 import kotlinx.serialization.json.jsonObject
 import org.junit.jupiter.api.AfterEach
 import org.junit.jupiter.api.Test
 import plus.maa.backend.common.serialization.httpJson
 import plus.maa.backend.config.external.CopilotBackup
+import plus.maa.backend.repository.ArkLevelRepository
 import plus.maa.backend.repository.CopilotRepository
+import plus.maa.backend.repository.CopilotRepository.BackupRow
 import plus.maa.backend.repository.GithubRepository
-import plus.maa.backend.repository.entity.ArkLevel
-import plus.maa.backend.repository.entity.CopilotEntity
-import plus.maa.backend.service.level.ArkLevelService
-import plus.maa.backend.service.model.CopilotSetStatus
+import plus.maa.backend.repository.entity.ArkLevelEntity
+import plus.maa.backend.task.CopilotBackupTask.Start
+import plus.maa.backend.task.CopilotBackupTask.State
 import java.io.IOException
 import java.net.InetSocketAddress
 import java.util.concurrent.ConcurrentLinkedQueue
@@ -34,13 +36,14 @@ import java.util.concurrent.TimeUnit.SECONDS
 import kotlin.test.assertEquals
 import kotlin.test.assertFailsWith
 import kotlin.test.assertFalse
+import kotlin.test.assertNull
 import kotlin.test.assertTrue
 
 class CopilotBackupTaskTest {
     private val server = HttpServer.create(InetSocketAddress("127.0.0.1", 0), 0)
     private val github = GithubRepository(httpJson, "http://127.0.0.1:${server.address.port}")
     private val repository = mockk<CopilotRepository>()
-    private val levels = mockk<ArkLevelService>()
+    private val levels = mockk<ArkLevelRepository> { every { findAll() } returns emptyList() }
     private val scope = CoroutineScope(SupervisorJob() + Dispatchers.Default)
     private val blockingIo = Executors.newVirtualThreadPerTaskExecutor().asCoroutineDispatcher()
     private fun task(disabled: Boolean = false) = CopilotBackupTask(
@@ -54,8 +57,17 @@ class CopilotBackupTaskTest {
     private val task = task()
     private val requests = ConcurrentLinkedQueue<Pair<String, String>>()
 
-    private fun serve(tree: String, patchStatus: Int = 200, newHead: String = "next", truncated: Boolean = false, treeStatus: Int = 200) {
+    private fun serve(
+        tree: String,
+        patchStatus: Int = 200,
+        newHead: String = "next",
+        truncated: Boolean = false,
+        treeStatus: Int = 200,
+        failAt: Int = 1,
+        incomplete: Boolean = false,
+    ) {
         var head = "parent"
+        var trees = 0
         server.createContext("/repos/ZOOT-Plus/zoot-plus-store/git/") { exchange ->
             exchange.use {
                 val path = it.requestURI.toString().substringAfter("/git/")
@@ -69,13 +81,15 @@ class CopilotBackupTaskTest {
 
                     "GET trees/root?recursive=1" -> """{"sha":"root","url":"","tree":[$tree],"truncated":$truncated}"""
 
-                    "GET trees/root" -> """{"sha":"root","url":"","tree":[{"type":"tree","mode":"040000","sha":"dir","path":"旧"}]}"""
+                    "GET trees/root" ->
+                        """{"sha":"root","url":"","tree":[{"type":"tree","mode":"040000","sha":"dir","path":"旧"}],"truncated":$incomplete}"""
 
-                    "GET trees/dir" -> """{"sha":"dir","url":"","tree":[$tree]}"""
+                    "GET trees/dir?recursive=1" -> """{"sha":"dir","url":"","tree":[$tree]}"""
 
                     "POST trees" -> {
-                        status = treeStatus
-                        """{"sha":"updated"}"""
+                        trees++
+                        if (trees == failAt) status = treeStatus
+                        """{"sha":"updated-$trees"}"""
                     }
 
                     "POST commits" -> """{"sha":"next"}"""
@@ -109,18 +123,20 @@ class CopilotBackupTaskTest {
 
     private fun blob(path: String, sha: String = "old") = """{"type":"blob","mode":"100644","sha":"$sha","path":"$path"}"""
 
-    private fun given(vararg rows: CopilotEntity) {
-        every { repository.findAllByUploadTimeAfterOrDeleteTimeAfter(any(), any()) } returns rows.toList()
+    private fun given(vararg rows: BackupRow) {
+        every { repository.findBackupPage(0, any(), any()) } returns rows.toList()
     }
 
     private fun body(key: String) = Json.parseToJsonElement(requests.single { it.first == key }.second).jsonObject
 
     @Test
     fun concurrentTriggersShareOneSlotAndFailureAllowsRetry() = runBlocking {
+        serve("")
         assertFalse(task(disabled = true).backupCopilots())
+        assertEquals(Start.DISABLED, task(disabled = true).startFullBackup())
         val entered = CountDownLatch(1)
         val release = CountDownLatch(1)
-        every { repository.findAllByUploadTimeAfterOrDeleteTimeAfter(any(), any()) } answers {
+        every { repository.findBackupPage(0, any(), any()) } answers {
             check(Thread.currentThread().isVirtual)
             entered.countDown()
             check(release.await(5, SECONDS))
@@ -130,21 +146,27 @@ class CopilotBackupTaskTest {
         try {
             assertTrue(entered.await(5, SECONDS))
             assertFalse(task.backupCopilots())
+            assertEquals(Start.BUSY, task.startFullBackup())
+            assertEquals(CopilotBackupTask.BackupStatus(State.RUNNING, false), task.status)
         } finally {
             release.countDown()
         }
         scope.coroutineContext.job.children.toList().joinAll()
+        assertEquals(State.FAILED, task.status.state)
         given()
-        assertTrue(task.backupCopilots())
+        assertEquals(Start.ACCEPTED, task.startFullBackup())
         scope.coroutineContext.job.children.toList().joinAll()
-        verify(exactly = 2) { repository.findAllByUploadTimeAfterOrDeleteTimeAfter(any(), any()) }
+        assertEquals(State.SUCCEEDED, task.status.state)
+        assertTrue(task.status.full)
+        verify(exactly = 1) { repository.findBackupPage(0, isNull(), any()) }
+        verify(exactly = 1) { repository.findBackupPage(0, isNull(inverse = true), any()) }
         scope.coroutineContext.job.cancelAndJoin()
         assertFalse(task.backupCopilots())
     }
 
     @Test
     fun rateLimitStopsBeforeCommit() = runBlocking {
-        given(CopilotEntity(1, delete = true))
+        given(BackupRow(1, "", null))
         serve(blob("旧/1.json"), treeStatus = 429)
         assertFailsWith<IOException> { task.runBackup() }
         assertEquals(listOf("POST trees"), requests.map { it.first }.filterNot { it.startsWith("GET ") })
@@ -152,7 +174,7 @@ class CopilotBackupTaskTest {
 
     @Test
     fun pureDeletionUsesCompleteTreeAndChecksUncertainPush() = runBlocking {
-        given(CopilotEntity(1, delete = true), CopilotEntity(2, status = CopilotSetStatus.PRIVATE))
+        given(BackupRow(1, "", null), BackupRow(2, "", null))
         serve(blob("1.json") + "," + blob("2.json"), patchStatus = 502, truncated = true)
         task.runBackup()
         assertEquals(
@@ -174,10 +196,9 @@ class CopilotBackupTaskTest {
     }
 
     @Test
-    fun noWriteForIdenticalUtf8MissingLevelOrOlderFiles() = runBlocking {
-        given(CopilotEntity(1, stageName = "known", content = "原文"), CopilotEntity(2))
-        every { levels.findByLevelIdFuzzy("known") } returns ArkLevel(catOne = "甲", catTwo = "", catThree = "乙")
-        every { levels.findByLevelIdFuzzy("") } returns null
+    fun noWriteForIdenticalUtf8OrOlderFiles() = runBlocking {
+        given(BackupRow(1, "known", "原文"))
+        every { levels.findAll() } returns listOf(ArkLevelEntity(stageId = "known", catOne = "甲", catTwo = "", catThree = "乙"))
         serve(blob("甲/乙/1.json", "67db7767b762e8f704ac52842ac262fcd1fdfbc8") + "," + blob("旧/2.json") + "," + blob("旧/3.json"))
         task.runBackup()
         assertTrue(requests.all { it.first.startsWith("GET ") })
@@ -185,8 +206,8 @@ class CopilotBackupTaskTest {
 
     @Test
     fun movePreservesContentAndDoesNotForceAfterConflict() = runBlocking {
-        given(CopilotEntity(1, content = " { } "))
-        every { levels.findByLevelIdFuzzy("") } returns ArkLevel(catOne = "甲", catTwo = "乙", catThree = "丙")
+        given(BackupRow(1, "known", " { } "))
+        every { levels.findAll() } returns listOf(ArkLevelEntity(stageId = "known", catOne = "甲", catTwo = "乙", catThree = "丙"))
         serve(blob("旧/1.json"), patchStatus = 422, newHead = "other")
         assertFailsWith<IOException> { task.runBackup() }
         val changes = body("POST trees").getValue("tree").jsonArray
@@ -194,5 +215,84 @@ class CopilotBackupTaskTest {
         assertEquals(Json.parseToJsonElement("""{"path":"甲/乙/丙/1.json","type":"blob","mode":"100644","content":" { } "}"""), changes.last())
         assertEquals(1, requests.count { it.first.startsWith("PATCH ") })
         assertEquals("GET ref/heads/main", requests.last().first)
+    }
+
+    @Test
+    fun fullBackupPreservesMissingIdsAndCleansEveryOldPathForKnownIds() = runBlocking {
+        val sha = "67db7767b762e8f704ac52842ac262fcd1fdfbc8"
+        serve(
+            listOf(
+                blob("旧/1.json", sha), blob("重复/1.json"), blob("旧/2.json"), blob("重复/2.json"),
+                blob("旧/3.json"), blob("旧/999.json"), blob("副本/999.json"), blob("README.md"), blob("4.txt"),
+            ).joinToString(","),
+        )
+        every { levels.findAll() } returns listOf(ArkLevelEntity(stageId = "wk_toxic_5", catOne = "资源收集", catThree = "AP-5"))
+        given(BackupRow(1, "wk_toxic_5", "原文"), BackupRow(2, "", null), BackupRow(3, "../unknown", " { } "))
+        val result = task.runBackup(full = true)
+        assertEquals(CopilotBackupTask.BackupStatus(State.SUCCEEDED, true, 3, 2, 5, 1, 1, "next"), result)
+        val changes = body("POST trees").getValue("tree").jsonArray.map { it.jsonObject }
+        val moved = changes.single { it["path"] == JsonPrimitive("资源收集/AP-5/1.json") }
+        assertEquals(JsonPrimitive(sha), moved["sha"])
+        assertNull(moved["content"])
+        assertEquals(JsonPrimitive(" { } "), changes.single { it["path"] == JsonPrimitive("未分类/3.json") }["content"])
+        assertFalse(changes.any { it["path"].toString().contains("999") })
+    }
+
+    @Test
+    fun paginatedScanChainsTreesButPublishesOneCommit() = runBlocking {
+        serve((1..40959).joinToString(",") { blob("旧/$it.json") }, truncated = true)
+        every { repository.findBackupPage(any(), null, 500) } answers {
+            val first = firstArg<Long>() + 1
+            (first..minOf(first + 499, 1001)).map { BackupRow(it, "", null) }
+        }
+        val result = task.runBackup(full = true)
+        assertEquals(CopilotBackupTask.BackupStatus(State.SUCCEEDED, true, 1001, 0, 1001, 0, 39958, "next"), result)
+        val batches = requests.filter { it.first == "POST trees" }.map { Json.parseToJsonElement(it.second).jsonObject }
+        assertEquals(listOf(1000, 1), batches.map { it.getValue("tree").jsonArray.size })
+        assertEquals(JsonPrimitive("root"), batches.first()["base_tree"])
+        assertEquals(JsonPrimitive("updated-1"), batches.last()["base_tree"])
+        assertEquals(JsonPrimitive("updated-2"), body("POST commits")["tree"])
+        assertEquals(1, requests.count { it.first == "PATCH refs/heads/main" })
+        verify(exactly = 1) { levels.findAll() }
+    }
+
+    @Test
+    fun byteLimitSplitsMultibyteContentAndLaterFailureNeverMovesTheBranch() = runBlocking {
+        serve("", treeStatus = 429, failAt = 2)
+        val content = "原".repeat(100000)
+        given(*(1L..15L).map { BackupRow(it, "unknown", content) }.toTypedArray())
+        assertFailsWith<IOException> { task.runBackup(full = true) }
+        assertEquals(listOf("POST trees", "POST trees"), requests.map { it.first }.filterNot { it.startsWith("GET ") })
+    }
+
+    @Test
+    fun incompleteNonrecursiveTreeFailsClosed() = runBlocking {
+        serve("", truncated = true, incomplete = true)
+        given(BackupRow(1, "unknown", "{}"))
+        assertFailsWith<IOException> { task.runBackup(full = true) }
+        assertTrue(requests.all { it.first.startsWith("GET ") })
+    }
+
+    @Test
+    fun `stage aliases are deterministic and unsafe paths or ambiguous names fall back`() {
+        val level = ArkLevelEntity(
+            stageId = "wk_toxic_5",
+            levelId = "obt/weekly/level_weekly_toxic_5",
+            catOne = "资源收集",
+            catTwo = "粉碎防御",
+            catThree = "AP-5",
+        )
+        val hard = level.copy(stageId = "wk_toxic_5#f#", catThree = "AP-5（突袭）")
+        val other = level.copy(stageId = "other", levelId = "other", catTwo = "其他", catThree = "AP-6")
+        val paths = CopilotBackupPaths(
+            listOf(hard, level, other, other.copy(stageId = "unsafe", catTwo = "../escape"))
+                .map { it.copy(name = "重复名称") },
+        )
+        assertEquals("资源收集/粉碎防御/AP-5（突袭）", paths.directory("wk_toxic_5#f#"))
+        for (key in listOf(" wk_toxic_5 ", "AP-5", level.levelId!!)) {
+            assertEquals("资源收集/粉碎防御/AP-5", paths.directory(key))
+        }
+        assertEquals("资源收集/其他/AP-6", paths.directory("other"))
+        for (key in listOf("", "%", "重复名称", "unsafe", "../../x")) assertNull(paths.directory(key))
     }
 }

@@ -1,7 +1,8 @@
 package plus.maa.backend.repository
 
 import io.github.oshai.kotlinlogging.KotlinLogging
-import kotlinx.serialization.json.JsonNull
+import kotlinx.coroutines.flow.Flow
+import kotlinx.serialization.json.JsonArray
 import kotlinx.serialization.json.JsonObject
 import kotlinx.serialization.json.add
 import kotlinx.serialization.json.buildJsonArray
@@ -21,7 +22,9 @@ private val log = KotlinLogging.logger { }
 internal class GithubBackup(private val github: GithubRepository, private val config: CopilotBackup) {
     data class File(val path: String, val content: String)
 
-    data class Published(val commit: String, val changeCount: Int)
+    data class Published(val commit: String?, val written: Int, val removed: Int, val remainingIds: Int)
+
+    private data class Blob(val path: String, val sha: String)
 
     private val repository = requireNotNull(config.repository)
     private val branch = config.branch.split('/').joinToString("/") { GithubRepository.encode(it) }
@@ -39,32 +42,67 @@ internal class GithubBackup(private val github: GithubRepository, private val co
 
     private suspend fun head() = api<JsonObject>("ref/heads/$branch").getValue("object").jsonObject.sha
 
-    suspend fun publish(files: Map<Long, File?>): Published? {
+    /** 先固定父提交，再按 ID 消费数据库页。只有全部变更成功，才创建一次提交并非强制更新分支。 */
+    suspend fun publish(files: Flow<Pair<Long, File?>>): Published {
         val parent = head()
         val base = api<JsonObject>("commits/$parent").getValue("tree").jsonObject.sha
         val existing = readTree(base)
-        val changes = buildJsonArray {
-            for (path in existing.keys) {
-                val name = path.substringAfterLast('/')
-                val id = name.removeSuffix(".json").toLongOrNull() ?: continue
-                if (name == "$id.json" && id in files && files[id]?.path != path) add(entry(path, null))
+        val batch = TreeBatch(base)
+        var written = 0
+        var removed = 0
+        files.collect { (id, file) ->
+            val old = existing.remove(id).orEmpty()
+            for (blob in old) {
+                if (blob.path != file?.path) {
+                    batch.add(entry(blob.path, null))
+                    removed++
+                }
             }
-            for (file in files.values) {
-                if (file == null) continue
-                val sha = existing[file.path]
-                if (sha == null || sha != blobSha(file.content)) add(entry(file.path, file.content))
+            if (file != null) {
+                val sha = blobSha(file.content)
+                if (old.none { it.path == file.path && it.sha == sha }) {
+                    // 只移动路径时直接引用已有 blob，不重复传输正文。
+                    val reuse = old.any { it.sha == sha }
+                    batch.add(if (reuse) entry(file.path, null, sha) else entry(file.path, file.content))
+                    written++
+                }
             }
         }
-        if (changes.isEmpty()) return null
+        batch.flush()
+        val commit = if (batch.tree == base) null else commit(parent, batch.tree)
+        // 全量时剩余 ID 均为数据库缺行的孤本，不对其做任何更改。
+        return Published(commit, written, removed, existing.size)
+    }
 
-        val tree = api<JsonObject>(
-            "trees",
-            "POST",
-            buildJsonObject {
-                put("base_tree", base)
-                put("tree", changes)
-            },
-        ).sha
+    /** 限制每批已编码的条目大小和数量。中途失败只留下未被引用的 tree，不会发布部分备份。 */
+    private inner class TreeBatch(var tree: String) {
+        private val entries = mutableListOf<JsonObject>()
+        private var bytes = 0
+
+        suspend fun add(item: JsonObject) {
+            val size = item.toString().encodeToByteArray().size + 1
+            require(size <= MAX_BATCH_BYTES) { "单个作业超过 Git Tree 批次上限" }
+            if (entries.size >= MAX_BATCH_ENTRIES || bytes + size > MAX_BATCH_BYTES) flush()
+            entries.add(item)
+            bytes += size
+        }
+
+        suspend fun flush() {
+            if (entries.isEmpty()) return
+            tree = api<JsonObject>(
+                "trees",
+                "POST",
+                buildJsonObject {
+                    put("base_tree", tree)
+                    put("tree", JsonArray(entries))
+                },
+            ).sha
+            entries.clear()
+            bytes = 0
+        }
+    }
+
+    private suspend fun commit(parent: String, tree: String): String {
         val identity = buildJsonObject {
             put("name", config.username)
             put("email", config.email)
@@ -93,11 +131,11 @@ internal class GithubBackup(private val github: GithubRepository, private val co
             // 更新可能已生效但响应丢失；分支已分叉时不重放写入。
             if (head() != commit) throw e
         }
-        return Published(commit, changes.size)
+        return commit
     }
 
-    private suspend fun readTree(root: String): Map<String, String> {
-        val files = mutableMapOf<String, String>()
+    private suspend fun readTree(root: String): MutableMap<Long, MutableList<Blob>> {
+        val files = mutableMapOf<Long, MutableList<Blob>>()
         suspend fun visit(sha: String, prefix: String, recursive: Boolean) {
             val result = api<GithubTrees>("trees/$sha" + if (recursive) "?recursive=1" else "")
             if (result.truncated) {
@@ -107,19 +145,22 @@ internal class GithubBackup(private val github: GithubRepository, private val co
             }
             for (item in result.tree) {
                 val path = prefix + item.path
-                if (item.type == "blob" && item.mode.startsWith("100")) files[path] = item.sha
-                if (item.type == "tree" && !recursive) visit(item.sha, "$path/", false)
+                if (item.type == "tree" && !recursive) visit(item.sha, "$path/", true)
+                if (item.type != "blob" || !item.mode.startsWith("100")) continue
+                val name = path.substringAfterLast('/')
+                val id = name.removeSuffix(".json").toLongOrNull() ?: continue
+                if (name == "$id.json") files.getOrPut(id) { mutableListOf() }.add(Blob(path, item.sha))
             }
         }
         visit(root, "", true)
         return files
     }
 
-    private fun entry(path: String, content: String?) = buildJsonObject {
+    private fun entry(path: String, content: String?, sha: String? = null) = buildJsonObject {
         put("path", path)
         put("mode", "100644")
         put("type", "blob")
-        if (content == null) put("sha", JsonNull) else put("content", content)
+        if (content == null) put("sha", sha) else put("content", content)
     }
 
     private fun blobSha(content: String): String {
@@ -127,5 +168,10 @@ internal class GithubBackup(private val github: GithubRepository, private val co
         val digest = MessageDigest.getInstance("SHA-1")
         digest.update("blob ${bytes.size}\u0000".encodeToByteArray())
         return digest.digest(bytes).toHexString()
+    }
+
+    private companion object {
+        const val MAX_BATCH_BYTES = 4 * 1024 * 1024
+        const val MAX_BATCH_ENTRIES = 1000
     }
 }

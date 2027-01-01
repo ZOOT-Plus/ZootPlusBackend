@@ -130,7 +130,7 @@ fun Application.configureBackend() {
     val setRepo = CopilotSetRepository(db)
     val sets = CopilotSetService(setRepo, cache, userService, executor)
     val levelTask = ArkLevelSyncTask(levels, background)
-    val backup = CopilotBackupTask(properties.backup, copilotRepo, levels, github, background, blockingIo)
+    val backup = CopilotBackupTask(properties.backup, copilotRepo, levelRepo, github, background, blockingIo)
     val routes = installApi(
         properties.jwt.header,
         Services(

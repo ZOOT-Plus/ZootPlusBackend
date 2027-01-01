@@ -155,12 +155,22 @@ class CopilotRepositoryTest : TestDbSupport() {
     }
 
     @Test
-    fun changesIncludeEitherUploadOrDeletionAtTheBoundary() {
+    fun backupPaginatesAllIdsButProjectsOnlyPublicContentAndHonorsIncrementalBoundaries() {
         val uploaded = repo.insertEntity(copilot.copy(uploadTime = time.plusDays(1)))
-        val removed = repo.insertEntity(copilot.copy(delete = true, deleteTime = time.plusDays(2)))
-        repo.insertEntity(copilot.copy())
-        val changes = repo.findAllByUploadTimeAfterOrDeleteTimeAfter(time.plusDays(1), time.plusDays(2))
-        assertEquals(setOf(uploaded, removed), changes.toSet())
+        val removed = repo.insertEntity(copilot.copy(delete = true, deleteTime = time.plusDays(1)))
+        val old = repo.insertEntity(copilot.copy(type = CopilotType.VIDEO))
+        repo.insertEntity(copilot.copy(status = CopilotSetStatus.PRIVATE))
+        val unknown = repo.insertEntity(copilot.copy())
+        jdbi.useHandle<Exception> { it.execute("""UPDATE copilot SET "delete" = NULL WHERE copilot_id = ?""", unknown.copilotId) }
+
+        val changes = repo.findBackupPage(0, time.plusDays(1), 10)
+        assertEquals(listOf(uploaded.copilotId, removed.copilotId), changes.map { it.copilotId })
+        assertEquals(listOf(copilot.content, null), changes.map { it.content })
+        assertEquals(changes, repo.findBackupPage(0, null, 2))
+        val next = repo.findBackupPage(removed.copilotId, null, 10)
+        assertEquals(old.copilotId, next.first().copilotId)
+        assertEquals(listOf(old.content, null, null), next.map { it.content })
+        assertTrue(repo.findBackupPage(unknown.copilotId, null, 1).isEmpty())
     }
 
     @Test

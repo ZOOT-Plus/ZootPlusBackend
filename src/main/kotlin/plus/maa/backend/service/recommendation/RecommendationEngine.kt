@@ -10,6 +10,7 @@ import kotlinx.serialization.json.contentOrNull
 import kotlinx.serialization.json.intOrNull
 import plus.maa.backend.repository.entity.ArkLevelEntity
 import plus.maa.backend.service.level.ArkLevelType
+import plus.maa.backend.service.level.buildLevelIndex
 import plus.maa.backend.service.model.CopilotType
 import java.time.LocalDateTime
 import java.time.temporal.ChronoUnit
@@ -81,22 +82,7 @@ internal class RecommendationEngine(catalog: List<RecommendationOperator> = empt
 
     fun prepare(inputs: Sequence<RecommendationInput>, levels: List<ArkLevelEntity>): RecommendationEvidence {
         val startedAt = System.nanoTime()
-        val catalog = levels.filter { !it.stageId.isNullOrBlank() }
-        val levelIndex = buildMap {
-            catalog.forEach { level ->
-                listOfNotNull(level.stageId, level.levelId).filter {
-                    it.isNotBlank()
-                }.forEach { putIfAbsent(it.trim().lowercase(), level) }
-            }
-            catalog.flatMap { level ->
-                listOfNotNull(level.catThree, level.name).filter { it.isNotBlank() }.map { it.trim().lowercase() to level }
-            }.groupBy({ it.first }, { it.second }).forEach { (alias, matches) ->
-                // Bare names and codes prefer the normal variant, but must identify a single stage.
-                matches.sortedBy { it.stageId!!.length }.distinctBy {
-                    it.stageId!!.removeSuffix("#f#").replace("bossrush_tm", "bossrush_")
-                }.singleOrNull()?.let { putIfAbsent(alias, it) }
-            }
-        }
+        val levelIndex = buildLevelIndex(levels)
         var invalid = 0
         val invalidSamples = mutableListOf<String>()
         val parseStartedAt = System.nanoTime()

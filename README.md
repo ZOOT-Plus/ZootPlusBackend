@@ -23,6 +23,22 @@ ZOOT Plus 后端，使用 Kotlin 2.5、JDK 25、Ktor、PostgreSQL 18 和 Valkey�
 - 作业搜索优先使用 [zhparser](docs/zhparser-migration.md)，不可用时降级为标题和详情的子串匹配。
 - [干员养成推荐](docs/operator-recommendations.md)
 
+## 作业备份
+
+在服务端外置配置中打开 `zoot.backup.disabled = false`，设置 `zoot.backup.token`（目标仓库有 Contents 读写权限的专用令牌，不带 `Bearer ` 前缀），核对 `zoot.backup.uri` 和 `zoot.backup.branch`（默认 `ZOOT-Plus/zoot-plus-store` 的 `main`）。分支须已存在并允许直接更新。无需本地 Git 工作目录。
+
+以下接口复用关卡同步的 `zoot.webhook.levelSyncApiKey`，不要将密钥放在 URL 中。全量不依赖 cron，增量仍由 `zoot.taskCron.copilotUpdate` 或 `POST /webhook/copilots/sync` 触发。
+
+```sh
+curl -i -X POST -H "X-API-Key: ${WEBHOOK_API_KEY}" http://127.0.0.1:8848/webhook/copilots/backup/full
+curl -sS -H "X-API-Key: ${WEBHOOK_API_KEY}" http://127.0.0.1:8848/webhook/copilots/backup/status
+```
+
+- 全量接口仅 HTTP `202` 表示已受理；`409` 表示已有备份运行，`503` 表示备份未启用或配置不完整。鉴权失败沿用 Webhook 的 `status_code`：`401` 密钥错误或缺失，`404` 未配置密钥。
+- 在同一实例查询 `data.full` 和 `data.state`（`IDLE`、`RUNNING`、`SUCCEEDED`、`FAILED`）。成功后看 `scanned`、`written`、`removed`、`unclassified`、全量的 `preserved_orphans`（保留的孤立 ID 数）；有变更才返回 `commit`。状态和互斥仅限本实例。
+- 增量扫描近 60 天上传、更新或删除的作业，全量不限时间。仅发布 `PUBLIC` 且 `delete=false` 的原文；无法定位关卡时归入 `未分类/`。清理同 ID 的旧路径、私有和删除标记为 true 或 NULL 的文件，保留数据库缺行的 Git 副本。不回写数据库，也不改写 Git 历史。
+- 分批创建 Git Tree，最后只提交一次，不强推。失败查看日志，处理限流、权限或分支冲突后重新触发。
+
 ## OpenAPI 与客户端
 
 默认提供 `/scalar` 和 `/v3/api-docs`。在生产配置中设置 `apiDocs.enabled = false` 并重启，即可关闭这两个入口及 Scalar 静态资源，不影响离线生成。

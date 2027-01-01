@@ -594,7 +594,45 @@ abstract class RoutesContract : TestDbSupport() {
     @Test
     fun disabledWebhookDoesNotStartBackup() = routes {
         send("/webhook/copilots/sync", null, "", null).check(code = 404)
+        send("/webhook/copilots/backup/full", null, "", null).check(code = 404)
+        send("/webhook/copilots/backup/status", null, null, null).check(code = 404)
         verify(exactly = 0) { backup.backupCopilots() }
+        verify(exactly = 0) { backup.startFullBackup() }
+        verify(exactly = 0) { backup.status }
+    }
+
+    @Test
+    fun fullBackupAndStatusRequireTheWebhookKeyAndShareTheSameTask() {
+        webhookKey = "secret"
+        routes {
+            val full = "/webhook/copilots/backup/full"
+            val status = "/webhook/copilots/backup/status"
+            for (key in listOf(null, "wrong")) {
+                apiKey = key
+                send(full, token(7), "", null).check(code = 401)
+                send(status, token(7), null, null).check(code = 401)
+            }
+            verify(exactly = 0) { backup.startFullBackup() }
+            verify(exactly = 0) { backup.status }
+            apiKey = webhookKey
+            every { backup.startFullBackup() } returnsMany listOf(
+                CopilotBackupTask.Start.DISABLED,
+                CopilotBackupTask.Start.BUSY,
+                CopilotBackupTask.Start.ACCEPTED,
+            )
+            for (expected in listOf(503, 409, 202)) {
+                val response = send(full, null, "", null)
+                assertEquals(expected, response.status)
+                assertEquals("", response.body)
+            }
+            every { backup.status } returns CopilotBackupTask.BackupStatus(CopilotBackupTask.State.SUCCEEDED, true, preservedOrphans = 352)
+            val response = send(status, null, null, null)
+            assertEquals("no-store", response.cacheControl)
+            val data = response.check().getValue("data").jsonObject
+            assertEquals(JsonPrimitive("SUCCEEDED"), data["state"])
+            assertEquals(JsonPrimitive(true), data["full"])
+            assertEquals(JsonPrimitive(352), data["preserved_orphans"])
+        }
     }
 
     @Test
