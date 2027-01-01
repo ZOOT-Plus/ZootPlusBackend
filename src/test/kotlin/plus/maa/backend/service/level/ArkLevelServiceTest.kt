@@ -91,8 +91,66 @@ class ArkLevelServiceTest : TestDbSupport() {
         service.syncLevelData()
 
         assertEquals("new-sha", levels.findByStageId("camp_02")?.sha)
-        assertEquals("\"root\"", stored["level:commit"])
+        assertEquals("\"2:root\"", stored["level:commit"])
         coVerify(exactly = 1) { github.getTrees(any(), "root") }
+    }
+
+    @Test
+    fun importsTutorialMapsEvenWhenTheUpstreamCommitHasNotChanged() = runTest {
+        val tutorial = "tr_01-obt-training-level_training_1.json"
+        val tutorialSub = "tr_s_1-obt-training-level_training_sub_1.json"
+        prepareSync(
+            GithubTree(tutorial, "", "blob", "tutorial-sha", null),
+            GithubTree(tutorialSub, "", "blob", "tutorial-sub-sha", null),
+            GithubTree("guide_01-obt-guide-level_guide_01.json", "", "blob", "guide-sha", null),
+        )
+        val existing = levels.insertEntity(
+            ArkLevelEntity(
+                levelId = "obt/campaign/level_camp_02",
+                stageId = "camp_02",
+                sha = "new-sha",
+                catOne = ArkLevelType.CAMPAIGN.display,
+                catTwo = "炎国",
+                catThree = "龙门外环",
+                name = "龙门外环",
+                updatedAt = LocalDateTime.of(2025, 1, 1, 0, 0),
+            ),
+        )
+        cache.setData("level:commit", "root")
+        files["stage_table.json"] = """
+            {"stages":{
+                "tr_01":{"levelId":"Obt/Training/level_training_1","stageId":"tr_01","zoneId":"main_0","code":"TR-1"},
+                "tr_s_1":{"levelId":"Obt/Training/level_training_sub_1","stageId":"tr_s_1","zoneId":"main_0","code":"TR-S-1"}
+            }}
+        """.trimIndent()
+        files["zone_table.json"] = """
+            {"zones":{"main_0":{"zoneID":"main_0","zoneNameFirst":"序章","zoneNameSecond":"黑暗时代·上"}}}
+        """.trimIndent()
+        files[tutorial] = """
+            {"levelId":"obt/training/level_training_1","stageId":"tr_01","code":"TR-1","name":"战地医疗","width":7,"height":6}
+        """.trimIndent()
+        files[tutorialSub] = """
+            {"levelId":"obt/training/level_training_sub_1","stageId":"tr_s_1","code":"TR-S-1","name":"综合作战训练1","width":8,"height":6}
+        """.trimIndent()
+
+        service.syncLevelData()
+        service.syncLevelData()
+
+        val tr = service.arkLevelInfos.single { it.stageId == "tr_01" }
+        assertEquals("训练关卡", tr.catOne)
+        assertEquals("序章 黑暗时代·上", tr.catTwo)
+        assertEquals("TR-1", tr.catThree)
+        assertEquals("战地医疗", tr.name)
+        assertEquals(7, tr.width)
+        assertEquals(6, tr.height)
+        assertEquals("TR-S-1", service.arkLevelInfos.single { it.stageId == "tr_s_1" }.catThree)
+        assertEquals(3, service.arkLevelInfos.size)
+        assertEquals(existing, levels.findByStageId("camp_02"))
+        coVerify(exactly = 0) { github.getRaw(match { it.endsWith("/camp.json") }, any()) }
+        assertEquals("2:root", cache.getCache<String>("level:commit"))
+        coVerify(exactly = 1) { github.getRaw(match { it.endsWith("/$tutorial") }, any()) }
+        coVerify(exactly = 0) { github.getRaw(match { it.endsWith("/guide_01-obt-guide-level_guide_01.json") }, any()) }
+        verify(exactly = 1) { v2.onArkLevelsChanged() }
     }
 
     @Test
@@ -109,7 +167,7 @@ class ArkLevelServiceTest : TestDbSupport() {
         files[encoded] = files.getValue("camp.json").replace("camp_02", "camp_03")
         service.syncLevelData()
         assertEquals("retry-sha", levels.findByStageId("camp_03")?.sha)
-        assertEquals("root", cache.getCache<String>("level:commit"))
+        assertEquals("2:root", cache.getCache<String>("level:commit"))
         coVerify(exactly = 1) { github.getRaw(match { it.endsWith("/camp.json") }, any()) }
     }
 
@@ -176,14 +234,14 @@ class ArkLevelServiceTest : TestDbSupport() {
         coEvery { github.getCommitsOfPath(any(), any(), any()) } returns listOf(GithubCommit("root"))
         stubTileTree(
             GithubTree("old-activities-act-old.json", "", "blob", "current", null),
-            GithubTree("tr_01-training.json", "", "blob", "filtered", null),
+            GithubTree("guide_01-guide.json", "", "blob", "filtered", null),
         )
         val old = ArkLevelEntity(stageId = "old", levelId = "activities/act/old", sha = "current", updatedAt = null)
         levels.insertEntity(old.copy())
         levels.insertEntity(old.copy(sha = "previous"))
         levels.insertEntity(ArkLevelEntity(updatedAt = null))
         val fresh = levels.insertEntity(old.copy(stageId = "new", catOne = ArkLevelType.MAINLINE.display))
-        val filtered = levels.insertEntity(old.copy(stageId = "tr_01", levelId = "training"))
+        val filtered = levels.insertEntity(old.copy(stageId = "guide_01", levelId = "guide"))
         val existing = levels.insertEntity(old.copy(updatedAt = LocalDateTime.of(2020, 1, 1, 0, 0)))
 
         val stat = service.backfillUpdatedAt(UpdatedAtBackfillSource.STARTUP)

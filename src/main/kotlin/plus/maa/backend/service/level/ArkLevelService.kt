@@ -102,7 +102,8 @@ class ArkLevelService(
             val commit = githubRepo.getCommits(github.token).firstOrNull()
             checkNotNull(commit) { "获取地图数据最新 commit 失败" }
 
-            val stale = workIfStale("level:commit", commit.sha) {
+            // 同步范围改变时即使上游提交未变，也需要重新扫描此前跳过的文件。
+            val stale = workIfStale("level:commit", "$LEVEL_SYNC_VERSION:${commit.sha}") {
                 val trees = fetchTilePosGithubTreesToUpdate(commit)
                 logI { "已发现 ${trees.size} 份地图数据" }
 
@@ -147,7 +148,6 @@ class ArkLevelService(
                 it.path.endsWith(".json") &&
                 it.path != "overview.json" &&
                 !it.path.contains("roguelike") &&
-                !it.path.startsWith("tr_") &&
                 !it.path.startsWith("guide_")
         }
     }
@@ -412,6 +412,8 @@ class ArkLevelService(
     }
 
     companion object {
+        private const val LEVEL_SYNC_VERSION = 2
+
         private const val MAX_LEVEL_BYTES = 2L * 1024 * 1024
 
         private const val REPAIR_LAST_RUN_KEY = "level:name-repair:last-run"
