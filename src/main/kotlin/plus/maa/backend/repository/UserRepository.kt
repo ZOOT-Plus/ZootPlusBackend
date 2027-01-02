@@ -15,6 +15,8 @@ import plus.maa.backend.service.model.UserRole
 import java.time.Instant
 import java.time.LocalDateTime
 
+internal data class UserAuthState(val activated: Boolean, val role: UserRole, val banId: Long?)
+
 internal data class UserWithRelation(
     @param:Nested val user: UserEntity,
     val following: Boolean,
@@ -34,6 +36,12 @@ private const val INCOMING = "user_follow incoming ON incoming.user_id = u.user_
 class UserRepository(
     private val jdbi: Jdbi,
 ) {
+    internal fun findAuthState(id: Long): UserAuthState? = jdbi.withHandle<UserAuthState?, Exception> { handle ->
+        handle.createQuery("""SELECT activated, role, ban_id FROM "user" WHERE user_id = :id""")
+            .bind("id", id)
+            .mapTo(UserAuthState::class.java).findOne().orElse(null)
+    }
+
     fun findByEmail(email: String): UserEntity? {
         return jdbi.withHandle<UserEntity?, Exception> { handle ->
             handle.createQuery("SELECT * FROM \"user\" WHERE email = :email LIMIT 1")
