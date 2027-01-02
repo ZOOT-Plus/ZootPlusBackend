@@ -49,12 +49,13 @@ class CopilotSetService(
         )
         entity.setCopilotIdsWithCheck(req.copilotIds)
 
-        copilotSetRepository.insertEntity(entity)
+        copilotSetRepository.insertEntity(entity, verifyUploader = true)
         return entity.id
     }
 
     private fun updateOwnedSet(id: Long, userId: Long, action: String = "修改", change: (CopilotSetEntity) -> Unit) {
         copilotSetRepository.updateLocked(id) { set ->
+            if (set.banId != null) throw MaaResultException(MaaStatusCode.COPILOT_SET_NOT_FOUND)
             if (set.creatorId != userId) {
                 throw MaaResultException(MaaStatusCode.COPILOT_SET_DENIED, "您不是该作业集的创建者，无权${action}该作业集")
             }
@@ -80,7 +81,7 @@ class CopilotSetService(
         }
     }
 
-    /** 软删除后不再出现在列表中，仍可按 ID 查看详情。 */
+    /** 作者删除保留原有按 ID 查看详情行为；平台封禁的作业集禁止访问。 */
     fun delete(id: Long, userId: Long) {
         log.info { "delete copilot set for id: $id, userId: $userId" }
         updateOwnedSet(id, userId, "删除") { it.delete = true }
@@ -119,8 +120,13 @@ class CopilotSetService(
         return PagedDTO(page.hasNext, page.totalPages, page.total, results)
     }
 
-    private fun requireSet(id: Long): CopilotSetEntity =
-        copilotSetRepository.findById(id) ?: throw MaaResultException(MaaStatusCode.COPILOT_SET_NOT_FOUND)
+    private fun requireSet(id: Long): CopilotSetEntity {
+        val set = copilotSetRepository.findById(id) ?: throw MaaResultException(MaaStatusCode.COPILOT_SET_NOT_FOUND)
+        if (set.banId != null || userService.isBanned(set.creatorId)) {
+            throw MaaResultException(MaaStatusCode.COPILOT_SET_NOT_FOUND)
+        }
+        return set
+    }
 
     fun get(id: Long, userIdOrIpAddress: String): CopilotSetRes {
         val copilotSet = requireSet(id)

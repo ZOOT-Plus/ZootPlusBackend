@@ -55,7 +55,7 @@ abstract class TestDbSupport {
         private val TRUNCATE_ALL_SQL =
             """
             TRUNCATE TABLE "user", user_follow, site_message, copilot, copilot_operator,
-                comments_area, rating, copilot_set, ark_level, recommendation_snapshot
+                comments_area, rating, copilot_set, ark_level, recommendation_snapshot, user_ban, user_ban_item
             RESTART IDENTITY CASCADE
             """.trimIndent()
 

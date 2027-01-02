@@ -18,6 +18,7 @@ import plus.maa.backend.repository.UserWithRelation
 import plus.maa.backend.repository.entity.UserEntity
 import plus.maa.backend.service.follow.relationType
 import plus.maa.backend.service.jwt.JwtExpiredException
+import plus.maa.backend.service.jwt.JwtIdentity
 import plus.maa.backend.service.jwt.JwtInvalidException
 import plus.maa.backend.service.jwt.JwtService
 import plus.maa.backend.service.jwt.JwtToken
@@ -38,15 +39,26 @@ class UserService(
         if (user == null || !Passwords.matches(loginDTO.password, user.password)) {
             throw MaaResultException(MaaStatusCode.INVALID_CREDENTIALS)
         }
-        if (user.status == 0) {
-            throw MaaResultException(MaaStatusCode.MAA_USER_NOT_ENABLED)
-        }
+        requireActive(user)
         return loginResponse(user)
+    }
+
+    // JWT 的角色不是授权依据；每次识别身份时读取账户的当前状态与角色。
+    fun currentIdentity(identity: JwtIdentity): JwtIdentity? {
+        val user = userRepository.findAuthState(identity.subject.toLongOrNull() ?: return null) ?: return null
+        if (!user.activated || user.banId != null) return null
+        return JwtIdentity(identity.subject, identity.jwtId, listOf(user.role.name))
+    }
+
+    fun isBanned(userId: Long): Boolean = userRepository.findAuthState(userId)?.banId != null
+
+    private fun requireActive(user: UserEntity) {
+        if (!user.activated || user.banId != null) throw MaaResultException(MaaStatusCode.MAA_USER_NOT_ENABLED)
     }
 
     private fun loginResponse(user: UserEntity, recentRefreshToken: JwtToken? = null): MaaLoginRsp {
         val subject = user.userId.toString()
-        val authToken = jwtService.issueAuthToken(subject, null, (0..user.status).map(Int::toString))
+        val authToken = jwtService.issueAuthToken(subject, null, listOf(user.role.name))
         val refreshToken = recentRefreshToken ?: jwtService.issueRefreshToken(subject, null)
 
         return MaaLoginRsp(
@@ -98,7 +110,7 @@ class UserService(
             userName = userName,
             email = registerDTO.email,
             password = Passwords.encode(registerDTO.password),
-            status = 1,
+            activated = true,
             pwdUpdateTime = Instant.now(),
         )
         val registered = userRepository.register(user)
@@ -123,6 +135,7 @@ class UserService(
 
             val userId = old.subject.toLongOrNull() ?: throw MaaResultException(MaaStatusCode.INVALID_REFRESH_TOKEN)
             val user = userRepository.findById(userId) ?: throw MaaResultException(MaaStatusCode.INVALID_REFRESH_TOKEN)
+            requireActive(user)
             if (old.issuedAt.isBefore(user.pwdUpdateTime)) {
                 throw MaaResultException(MaaStatusCode.INVALID_REFRESH_TOKEN, "invalid token")
             }

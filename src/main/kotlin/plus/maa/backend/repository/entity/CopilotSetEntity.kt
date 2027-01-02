@@ -17,6 +17,7 @@ data class CopilotSetEntity(
     var updateTime: LocalDateTime,
     var status: CopilotSetStatus = CopilotSetStatus.PUBLIC,
     var delete: Boolean = false,
+    var banId: Long? = null,
 )
 
 fun CopilotSetEntity.setCopilotIdsWithCheck(ids: Collection<Long>) {

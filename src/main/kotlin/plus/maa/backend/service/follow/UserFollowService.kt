@@ -32,7 +32,7 @@ class UserFollowService(
 
     private fun requireActiveUser(id: Long) {
         val user = userRepository.findById(id)
-        if (user == null || user.status <= 0) throw MaaResultException(MaaStatusCode.FOLLOW_TARGET_NOT_FOUND)
+        if (user == null || !user.activated || user.banId != null) throw MaaResultException(MaaStatusCode.FOLLOW_TARGET_NOT_FOUND)
     }
 
     fun unfollow(userId: Long, followUserId: Long) {
@@ -45,7 +45,6 @@ class UserFollowService(
     fun getFansList(userId: Long, request: PageRequest): Page<MaaUserInfo> =
         userRepository.followPage(userId, request, fans = true).mapItems(::toListInfo)
 
-    // 列表沿用 activated = false，只有用户资料按 status 设置。
     private fun toListInfo(row: UserWithRelation) = row.user.toMaaUserInfo().copy(
         relation = relationType(row.following, row.followedBy),
         specialFollow = row.specialFollow,

@@ -121,7 +121,7 @@ class CopilotService(
             deleteTime = null,
             notification = false,
         )
-        copilotRepository.insertEntity(entity, dto.opers.orEmpty().map { it.name })
+        copilotRepository.insertEntity(entity, dto.opers.orEmpty().map { it.name }, verifyUploader = true)
         val copilotId = entity.copilotId
         if (entity.status == CopilotSetStatus.PUBLIC) {
             try {
@@ -141,6 +141,7 @@ class CopilotService(
     }
 
     fun getCopilotById(userIdOrIpAddress: String, id: Long): CopilotInfo? {
+        if (!copilotRepository.existsNotDeleted(id)) return null
         val result = caches.copilots.get(id) {
             copilotRepository.findNotDeletedCopilotId(id)?.run {
                 CopilotInnerCacheInfo(this.copy())
@@ -195,7 +196,11 @@ class CopilotService(
         } else {
             null
         }
-        homeCache?.let { (key, _) -> redisCache.getCache<CopilotPageInfo>(key)?.let { return it } }
+        homeCache?.let { (key, _) ->
+            redisCache.getCache<CopilotPageInfo>(key)?.let {
+                if (copilotRepository.allPublicNotDeleted(it.data.map { entry -> entry.id })) return it
+            }
+        }
 
         val page = if (request.page > 0) request.page else 1
         val limit = if (request.limit > 0) request.limit else 10

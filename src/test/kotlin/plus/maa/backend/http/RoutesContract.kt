@@ -10,8 +10,11 @@ import io.mockk.coEvery
 import io.mockk.coVerify
 import io.mockk.every
 import io.mockk.mockk
+import io.mockk.spyk
 import io.mockk.verify
 import io.valkey.commands.JedisCommands
+import io.valkey.params.ScanParams
+import io.valkey.resps.ScanResult
 import kotlinx.coroutines.async
 import kotlinx.coroutines.awaitAll
 import kotlinx.coroutines.coroutineScope
@@ -39,6 +42,7 @@ import plus.maa.backend.repository.RatingRepository
 import plus.maa.backend.repository.RedisCache
 import plus.maa.backend.repository.SiteMessageRepository
 import plus.maa.backend.repository.TestDbSupport
+import plus.maa.backend.repository.UserModerationRepository
 import plus.maa.backend.repository.UserRepository
 import plus.maa.backend.repository.entity.ArkLevelEntity
 import plus.maa.backend.repository.entity.CopilotEntity
@@ -49,6 +53,7 @@ import plus.maa.backend.service.CopilotSetService
 import plus.maa.backend.service.EmailService
 import plus.maa.backend.service.RatingService
 import plus.maa.backend.service.SiteMessageService
+import plus.maa.backend.service.UserModerationService
 import plus.maa.backend.service.UserService
 import plus.maa.backend.service.follow.UserFollowService
 import plus.maa.backend.service.jwt.JwtService
@@ -58,6 +63,7 @@ import plus.maa.backend.service.level.LevelCachePolicy
 import plus.maa.backend.service.level.LevelSnapshot
 import plus.maa.backend.service.model.CopilotSetStatus
 import plus.maa.backend.service.model.CopilotType
+import plus.maa.backend.service.model.UserRole
 import plus.maa.backend.service.recommendation.OperatorRecommendationService
 import plus.maa.backend.service.recommendation.RecommendationQuery
 import plus.maa.backend.service.recommendation.RecommendationResult
@@ -108,6 +114,8 @@ abstract class RoutesContract : TestDbSupport() {
     protected var webhookKey = properties.webhook.levelSyncApiKey
     private val cache = mutableMapOf<String, String>()
     private val valkey = mockk<JedisCommands>(relaxed = true) {
+        // SCAN terminates, deliberately preserve cached lists to exercise deletion checks.
+        every { scan(any<String>(), any<ScanParams>()) } returns ScanResult("0", emptyList())
         every { this@mockk.get(any<String>()) } answers { cache[firstArg()] }
         every { set(any<String>(), any<String>(), any()) } answers {
             cache[firstArg()] = secondArg()
@@ -115,9 +123,14 @@ abstract class RoutesContract : TestDbSupport() {
         }
     }
     protected val userRepo = UserRepository(jdbi)
-    protected val email = mockk<EmailService>(relaxed = true)
+    protected val email = spyk(EmailService(properties, true, RedisCache(60, valkey)) { }) {
+        every { verifyVCode(any(), any()) } answers { Unit }
+        every { sendVCode(any()) } answers { Unit }
+        every { sendCommentNotification(any(), any(), any(), any(), any(), any(), any()) } answers { Unit }
+    }
     protected val localCaches = LocalCaches()
     protected val users = UserService(userRepo, email, jwt, localCaches)
+    protected val moderation = UserModerationService(UserModerationRepository(jdbi), localCaches, RedisCache(60, valkey))
     protected val sets = CopilotSetService(CopilotSetRepository(jdbi), RedisCache(60, valkey), users, Runnable::run)
     private val ratings = RatingService(RatingRepository(jdbi))
     protected val messages = SiteMessageService(SiteMessageRepository(jdbi), userRepo)
@@ -154,7 +167,17 @@ abstract class RoutesContract : TestDbSupport() {
     private suspend fun Http.query(params: String, token: String? = null, etag: String? = null) =
         send("/copilot/query?$params", token, null, etag)
     private suspend fun Http.upload(body: String, token: String?) = send("/copilot/upload", token, body, null)
-    private fun token(id: Long, status: Int = 1) = jwt.issueAuthToken(id.toString(), null, (0..status).map(Int::toString)).value
+    private fun token(id: Long, status: Int = 1): String {
+        if (!userRepo.existsById(id)) {
+            userRepo.insertEntity(
+                UserEntity(userId = id, email = "fixture$id@example.org", activated = true, pwdUpdateTime = java.time.Instant.EPOCH),
+            )
+        }
+        // Legacy numeric claims are intentionally accepted for activated accounts, but
+        // carry no authority over the current account role.
+        if (status == 0) return jwt.issueAuthToken("99999", null, listOf("0")).value
+        return jwt.issueAuthToken(id.toString(), null, (0..status).map(Int::toString)).value
+    }
 
     @Test
     fun routingErrorsDoNotInvalidateTokens() = routes {
@@ -211,10 +234,10 @@ abstract class RoutesContract : TestDbSupport() {
         }
         send("/user/update/info", null, "broken", null).check(401, 401)
         send("/user/batch?ids=1", null, null, null).check(401, 401)
-        send("/user/me", token(7), null, null).check(code = 404)
+        send("/user/me", jwt.issueAuthToken("99999", null, listOf("1")).value, null, null).check(403, 403)
         send("/user/info", null, null, null).check(code = 400)
         send("/user/info?userId=a", null, null, null).check(code = 400)
-        send("/user/info?userId=7", null, null, null).check(code = 404)
+        send("/user/info?userId=99999", null, null, null).check(code = 404)
         send("/user/search?userName=abc&size=51", null, null, null).check(code = 400)
         send("/user/batch?ids=1,", token(7), null, null).check(code = 400)
         val ids = (1..51).joinToString(",")
@@ -223,10 +246,67 @@ abstract class RoutesContract : TestDbSupport() {
         val failure = send("/user/register", null, body, null).check(code = 400)
         assertEquals(JsonPrimitive("password cannot be more than 72 bytes"), failure["message"])
         verify(exactly = 0) { email.verifyVCode(any(), any()) }
-        assertEquals(0L, userRepo.count())
+        assertEquals(1L, userRepo.count())
         val invalid = send("/user/refresh", null, """{"refresh_token":"invalid"}""", null)
         assertEquals(200, invalid.status)
         assertEquals("""{"status_code":401}""", invalid.body)
+    }
+
+    @Test
+    fun administratorBanBlocksExistingTokensAndContentAndRestoresOnlyAffectedRows() = routes {
+        val author = token(7)
+        val other = token(8)
+        val fakeAdmin = jwt.issueAuthToken("8", null, listOf("ADMIN")).value
+        val admin = userRepo.insertEntity(
+            UserEntity(
+                userId = 9,
+                email = "admin@example.org",
+                activated = true,
+                role = UserRole.ADMIN,
+                pwdUpdateTime = java.time.Instant.EPOCH,
+            ),
+        )
+        val adminToken = jwt.issueAuthToken(admin.userId.toString(), null, listOf("1")).value
+        val refresh = jwt.issueRefreshToken("7", null).value
+        val job = repo.insertEntity(CopilotEntity(uploaderId = 7, content = "{}")).copilotId
+        val old = repo.insertEntity(CopilotEntity(uploaderId = 7, content = "{}", delete = true)).copilotId
+        val unrelated = repo.insertEntity(CopilotEntity(uploaderId = 8, content = "{}")).copilotId
+        val set = send("/set/create", author, """{"name":"test","copilot_ids":[$job],"status":"PUBLIC"}""", null).check().getValue("data")
+        val oldSet = send("/set/create", author, """{"name":"old","copilot_ids":[$old],"status":"PUBLIC"}""", null).check().getValue("data")
+        send("/set/delete", author, """{"id":$oldSet}""", null).check()
+        send("/copilot/get/$job", null, null, null).check()
+        query("orderBy=hot").check()
+        val path = "/admin/users/7/ban"
+        val reason = """{"reason":"spam"}"""
+        send(path, fakeAdmin, reason, null).check(403, 403)
+        send(path, other, reason, null).check(403, 403)
+        send("/admin/users/9/ban", adminToken, reason, null).check(code = 403)
+        val banned = send(path, adminToken, reason, null).check().getValue("data").jsonObject
+        assertEquals(JsonPrimitive(1), banned["copilots"])
+        assertEquals(JsonPrimitive(1), banned["sets"])
+        assertEquals(true, userRepo.findById(7)!!.activated)
+        assertNotNull(userRepo.findById(7)!!.banId)
+        send("/user/me", author, null, null).check(403, 403)
+        send("/user/refresh", null, """{"refresh_token":"$refresh"}""", null).check(code = 10003)
+        send("/set/create", author, """{"name":"blocked","copilot_ids":[],"status":"PUBLIC"}""", null).check(403, 403)
+        send("/copilot/get/$job", null, null, null).check(code = 404)
+        send("/set/get?id=$set", null, null, null).check(code = 400)
+        send("/set/get?id=$oldSet", null, null, null).check(code = 400)
+        assertEquals(listOf(unrelated), query("orderBy=hot").ids())
+        assertEquals(emptyList(), send("/set/query", null, "{}", null).ids())
+
+        send("/admin/users/7/unban", adminToken, "{}", null).check()
+        assertEquals(null, userRepo.findById(7)!!.banId)
+        assertEquals(false, repo.findById(job)!!.delete)
+        assertEquals(null, repo.findById(job)!!.deleteTime)
+        assertEquals(true, repo.findById(old)!!.delete)
+        send("/set/get?id=$set", null, null, null).check()
+        send("/set/get?id=$oldSet", null, null, null).check()
+        assertEquals(listOf(set.toString().toLong()), send("/set/query", author, """{"creator_id":"me"}""", null).ids())
+        val audit = jdbi.withHandle<Int, Exception> { h ->
+            h.createQuery("SELECT count(*) FROM user_ban_item").mapTo(Int::class.java).one()
+        }
+        assertEquals(2, audit)
     }
 
     @Test
@@ -425,7 +505,7 @@ abstract class RoutesContract : TestDbSupport() {
 
     @Test
     fun setVisibilityAndOwnedWrites() = routes {
-        val owner = token(7, 0)
+        val owner = token(7)
         val body = """{"name":"set","copilot_ids":[4,2],"status":"PRIVATE"}"""
         send("/set/create", null, body, null).check(401, 401)
         val id = send("/set/create", owner, body, null).check().getValue("data")
@@ -513,7 +593,7 @@ abstract class RoutesContract : TestDbSupport() {
     @Test
     fun specialFollowNotifiesOnlyRecipientAndReadIsIdempotent() = routes {
         for (id in 7L..8L) {
-            userRepo.save(UserEntity(id, "user$id", "$id@example.org", status = 1, pwdUpdateTime = java.time.Instant.EPOCH))
+            userRepo.save(UserEntity(id, "user$id", "$id@example.org", activated = true, pwdUpdateTime = java.time.Instant.EPOCH))
         }
         val fan = token(7)
         val creator = token(8)

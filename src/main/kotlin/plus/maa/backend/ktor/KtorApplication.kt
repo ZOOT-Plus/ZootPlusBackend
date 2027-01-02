@@ -31,6 +31,7 @@ import plus.maa.backend.repository.RatingRepository
 import plus.maa.backend.repository.RecommendationSnapshotRepository
 import plus.maa.backend.repository.RedisCache
 import plus.maa.backend.repository.SiteMessageRepository
+import plus.maa.backend.repository.UserModerationRepository
 import plus.maa.backend.repository.UserRepository
 import plus.maa.backend.service.CommentsAreaService
 import plus.maa.backend.service.CopilotService
@@ -38,6 +39,7 @@ import plus.maa.backend.service.CopilotSetService
 import plus.maa.backend.service.EmailService
 import plus.maa.backend.service.RatingService
 import plus.maa.backend.service.SiteMessageService
+import plus.maa.backend.service.UserModerationService
 import plus.maa.backend.service.UserService
 import plus.maa.backend.service.follow.UserFollowService
 import plus.maa.backend.service.jwt.JwtService
@@ -137,6 +139,7 @@ fun Application.configureBackend() {
             system, jwt, service, userService, email, sets, comments, UserFollowService(users), messages,
             levels, v2, recommendations, levelTask, backup,
             properties.webhook.levelSyncApiKey, blockingIo, localCaches,
+            UserModerationService(UserModerationRepository(db), localCaches, cache),
         ),
         config.compression,
     )

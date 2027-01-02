@@ -78,6 +78,14 @@ class ArkLevelServiceTest : TestDbSupport() {
 
     @Test
     fun uploadPrefersAnExactTrainingLevelIdOverALongerPrefixMatch() {
+        plus.maa.backend.repository.UserRepository(jdbi).insertEntity(
+            plus.maa.backend.repository.entity.UserEntity(
+                userId = 7,
+                email = "author@example.org",
+                activated = true,
+                pwdUpdateTime = java.time.Instant.EPOCH,
+            ),
+        )
         for (i in listOf(10, 1)) {
             levels.insertEntity(
                 ArkLevelEntity(

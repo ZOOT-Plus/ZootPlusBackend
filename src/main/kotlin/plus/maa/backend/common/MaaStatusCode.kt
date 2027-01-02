@@ -8,6 +8,10 @@ enum class MaaStatusCode(
     MAA_USER_NOT_FOUND(10001, "找不到用户"),
     MAA_ACTIVE_ERROR(10002, "激活失败"),
     MAA_USER_NOT_ENABLED(10003, "用户未启用"),
+    MAA_PERMISSION_DENIED(403, "权限不足"),
+    USER_ALREADY_BANNED(409, "用户已被封禁"),
+    USER_NOT_BANNED(409, "用户未被封禁"),
+    INVALID_BAN_REASON(400, "封禁原因须为 1-500 字符"),
     MAA_USER_EXISTS(10004, "用户已存在"),
     MAA_REGISTRATION_CODE_NOT_FOUND(10011, "注册验证码错误"),
 

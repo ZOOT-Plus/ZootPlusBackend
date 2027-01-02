@@ -72,3 +72,13 @@ curl -sS -H "X-API-Key: ${WEBHOOK_API_KEY}" http://127.0.0.1:8848/webhook/copilo
 提交数取自 `git rev-list --count HEAD`。推送版本标签会发布 Docker 镜像和 TypeScript 客户端，无需创建 GitHub Release。发布后需手动更新 `baseVersion`。手动运行客户端工作流只生成构件，不发布。
 
 安装 TypeScript 客户端：`npm install github:ZOOT-Plus/zoot-plus-client-ts#dev`。可将 `#dev` 换成 `#main` 或已发布的版本标签。
+
+### 作业治理与用户管理
+
+V7 将用户的旧数字 `status` 拆分为 `activated`（邮箱激活状态）与 `role`（`USER` / `ADMIN`），独立记录封禁 ID。旧数字大于零迁移为已激活；所有旧账户默认 USER，避免从旧权限数字推断管理员资格。管理员初始化由数据库维护者显式执行（请先核对用户 ID）：
+
+```sql
+UPDATE "user" SET role = 'ADMIN' WHERE user_id = <管理员用户ID> AND activated = TRUE AND ban_id IS NULL;
+```
+
+先备份数据库；V7 改变表结构，不应仅回滚旧二进制。管理员通过已认证的 `POST /admin/users/{id}/ban`（JSON `{"reason":"原因"}`）和 `POST /admin/users/{id}/unban` 处置普通用户。封禁不改变邮箱激活字段；管理员不能封禁其他管理员。封禁与作业/作业集软删除为同一事务，记录在 `user_ban` 和 `user_ban_item`；解封只恢复本次封禁涉及的内容。无需清理 Redis 或修改 JWT 密钥。旧签名仍可验证，但权限与封禁状态由当前数据库记录决定。
