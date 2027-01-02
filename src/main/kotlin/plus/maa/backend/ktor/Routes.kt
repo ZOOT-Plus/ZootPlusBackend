@@ -59,6 +59,7 @@ import plus.maa.backend.service.CopilotService
 import plus.maa.backend.service.CopilotSetService
 import plus.maa.backend.service.EmailService
 import plus.maa.backend.service.SiteMessageService
+import plus.maa.backend.service.UserModerationService
 import plus.maa.backend.service.UserService
 import plus.maa.backend.service.follow.UserFollowService
 import plus.maa.backend.service.jwt.JwtExpiredException
@@ -67,6 +68,7 @@ import plus.maa.backend.service.jwt.JwtInvalidException
 import plus.maa.backend.service.jwt.JwtService
 import plus.maa.backend.service.level.ArkLevelService
 import plus.maa.backend.service.level.ArkLevelV2Service
+import plus.maa.backend.service.model.UserRole
 import plus.maa.backend.service.recommendation.OperatorRecommendationService
 import plus.maa.backend.task.ArkLevelSyncTask
 import plus.maa.backend.task.CopilotBackupTask
@@ -90,6 +92,7 @@ class Services(
     val apiKey: String,
     val blockingIo: CoroutineDispatcher,
     val caches: LocalCaches,
+    val moderation: UserModerationService,
 )
 
 private val servicesKey = AttributeKey<Services>("services")
@@ -104,7 +107,7 @@ internal val ApplicationCall.viewerOrIp
 internal val contributorOnly = createRouteScopedPlugin("ContributorOnly") {
     on(AuthenticationChecked) { call ->
         val identity = call.principal<JwtIdentity>() ?: return@on
-        if ("1" !in identity.authorities) throw Forbidden()
+        if (identity.authorities.none { it == UserRole.USER.name || it == UserRole.ADMIN.name }) throw Forbidden()
     }
 }
 
@@ -229,7 +232,9 @@ internal fun Application.registerRoutes(jwtHeader: String): RoutingRoot {
                 val header = context.call.request.header(jwtHeader)
                 val identity = if (header != null && header.startsWith("Bearer ")) {
                     try {
-                        context.call.services.jwt.verifyIdentity(header.substring(7))
+                        val signed = context.call.services.jwt.verifyIdentity(header.substring(7))
+                        val services = context.call.services
+                        withContext(services.blockingIo) { services.users.currentIdentity(signed) } ?: throw Forbidden()
                     } catch (_: JwtInvalidException) {
                         null
                     } catch (_: JwtExpiredException) {
@@ -263,6 +268,7 @@ internal fun Application.registerRoutes(jwtHeader: String): RoutingRoot {
         route("/message") { messageRoutes() }.describe { tag("SiteMessage") }
         route("/set") { setRoutes() }.describe { tag("CopilotSet") }
         route("/copilot") { copilotRoutes() }.describe { tag("CopilotController") }
+        route("/admin") { adminRoutes() }.describe { tag("Admin") }
         route("/user") { userRoutes() }.describe { tag("CopilotUser") }
     }
 }

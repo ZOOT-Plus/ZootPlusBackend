@@ -100,6 +100,12 @@ class CopilotRepository(private val jdbi: Jdbi) {
 
     fun existsNotDeleted(copilotId: Long): Boolean = dao.existsNotDeleted(copilotId)
 
+    fun allPublicNotDeleted(ids: List<Long>): Boolean = ids.isEmpty() || jdbi.withHandle<Boolean, Exception> { h ->
+        h.createQuery("""SELECT COUNT(*) FROM copilot WHERE "delete" = FALSE AND status = 'PUBLIC' AND copilot_id = ANY(:ids)""")
+            .bind("ids", ids.distinct().toLongArray())
+            .mapTo(Long::class.java).one() == ids.distinct().size.toLong()
+    }
+
     /** 包含已软删除的作业。 */
     fun findById(copilotId: Long): CopilotEntity? = queryEntity(
         "SELECT * FROM copilot WHERE copilot_id = ?",
@@ -133,9 +139,10 @@ class CopilotRepository(private val jdbi: Jdbi) {
             .list()
     }
 
-    fun insertEntity(copilot: CopilotEntity, operators: List<String> = emptyList()): CopilotEntity {
+    fun insertEntity(copilot: CopilotEntity, operators: List<String> = emptyList(), verifyUploader: Boolean = false): CopilotEntity {
         var id = copilot.copilotId
         jdbi.useTransaction<Exception> { handle ->
+            if (verifyUploader) handle.requireActiveUploader(copilot.uploaderId)
             val writer = handle.attach(CopilotDao::class.java)
             if (id == 0L) {
                 id = writer.insert(copilot)
@@ -439,7 +446,7 @@ interface CopilotDao {
     @SqlQuery("""SELECT EXISTS (SELECT 1 FROM copilot WHERE copilot_id = :id AND "delete" = FALSE)""")
     fun existsNotDeleted(@Bind("id") id: Long): Boolean
 
-    @SqlUpdate("""UPDATE copilot SET "delete" = TRUE, delete_time = :now WHERE copilot_id = :id""")
+    @SqlUpdate("""UPDATE copilot SET "delete" = TRUE, delete_time = :now WHERE copilot_id = :id AND "delete" = FALSE""")
     fun softDelete(@Bind("id") id: Long, @Bind("now") now: LocalDateTime)
 
     @SqlUpdate("UPDATE copilot SET notification = :enabled WHERE copilot_id = :id")

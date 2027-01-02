@@ -5,6 +5,7 @@ import io.mockk.mockk
 import io.mockk.spyk
 import io.mockk.verify
 import org.jdbi.v3.core.statement.UnableToExecuteStatementException
+import org.junit.jupiter.api.BeforeEach
 import org.junit.jupiter.api.Test
 import plus.maa.backend.cache.LocalCaches
 import plus.maa.backend.common.MaaResultException
@@ -20,8 +21,10 @@ import plus.maa.backend.repository.CopilotRepository
 import plus.maa.backend.repository.RatingRepository
 import plus.maa.backend.repository.RedisCache
 import plus.maa.backend.repository.TestDbSupport
+import plus.maa.backend.repository.UserRepository
 import plus.maa.backend.repository.entity.CommentsAreaEntity
 import plus.maa.backend.repository.entity.CopilotEntity
+import plus.maa.backend.repository.entity.UserEntity
 import plus.maa.backend.service.level.ArkLevelService
 import plus.maa.backend.service.model.CommentStatus
 import plus.maa.backend.service.model.CopilotSetStatus
@@ -42,6 +45,11 @@ class CopilotWriteTest : TestDbSupport() {
         LocalCaches(), comments, MaaCopilotProperties(), mockk(relaxed = true), mockk(relaxed = true),
         Runnable::run,
     )
+
+    @BeforeEach
+    fun activateUploader() {
+        UserRepository(jdbi).insertEntity(UserEntity(userId = 7, email = "author@example.org", activated = true))
+    }
 
     private val content = """{"stage_name":"s1","minimum_required":"v4.0.0","opers":[],"actions":[]}"""
 

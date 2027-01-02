@@ -19,6 +19,7 @@ import plus.maa.backend.config.external.MaaCopilotProperties
 import plus.maa.backend.repository.UserRepository
 import plus.maa.backend.repository.entity.UserEntity
 import plus.maa.backend.service.UserService
+import plus.maa.backend.service.model.UserRole
 import java.time.Instant
 import java.util.Base64
 import javax.crypto.Mac
@@ -137,7 +138,7 @@ class JwtServiceTest {
             """{"typ":"refresh","ver":2,"sub":"42","iat":$seconds,"iat_ms":$millis,"nbf":$seconds,"exp":${seconds + 600}}""",
         )
         val users = mockk<UserRepository>()
-        val user = UserEntity(userId = 42, status = 1, pwdUpdateTime = Instant.ofEpochMilli(millis - 1))
+        val user = UserEntity(userId = 42, activated = true, pwdUpdateTime = Instant.ofEpochMilli(millis - 1))
         every { users.findById(42L) } returns user
         val userService = UserService(users, mockk(), jwt, LocalCaches())
         val response = userService.refreshToken(token)
@@ -153,11 +154,11 @@ class JwtServiceTest {
         val issued = System.currentTimeMillis() - 300_000
         val old = signed("""{"typ":"refresh","sub":"42","iat":$issued,"nbf":$issued,"exp":${issued + 600_000}}""")
         val users = mockk<UserRepository>()
-        every { users.findById(42L) } returns UserEntity(userId = 42, status = 2)
+        every { users.findById(42L) } returns UserEntity(userId = 42, activated = true, role = UserRole.ADMIN)
 
         val response = UserService(users, mockk(), service, LocalCaches()).refreshToken(old)
         assertNotEquals(old, response.refreshToken)
         assertEquals("42", service.verifyAndParseRefreshToken(response.refreshToken).subject)
-        assertEquals(listOf("0", "1", "2"), service.verifyIdentity(response.token).authorities.toList())
+        assertEquals(listOf("ADMIN"), service.verifyIdentity(response.token).authorities.toList())
     }
 }

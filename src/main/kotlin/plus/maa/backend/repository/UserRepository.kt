@@ -23,7 +23,7 @@ internal data class UserWithRelation(
 )
 
 private const val RELATION_COLUMNS = """
-    u.user_id, u.user_name, u.status, u.following_count, u.fans_count,
+    u.user_id, u.user_name, u.activated, u.role, u.ban_id, u.following_count, u.fans_count,
     outgoing.user_id IS NOT NULL AS following, incoming.user_id IS NOT NULL AS followed_by,
     COALESCE(outgoing.special_follow, FALSE) AS special_follow
 """
@@ -127,14 +127,16 @@ class UserRepository(
             if (entity.userId == 0L) {
                 handle.createUpdate(
                     """
-                    INSERT INTO "user" (user_name, email, password, status, pwd_update_time, following_count, fans_count)
-                    VALUES (:userName, :email, :password, :status, :pwdUpdateTime, :followingCount, :fansCount)
+                    INSERT INTO "user" (user_name, email, password, activated, pwd_update_time, following_count, fans_count, role, ban_id)
+                    VALUES (:userName, :email, :password, :activated, :pwdUpdateTime, :followingCount, :fansCount, :role, :banId)
                     """.trimIndent(),
                 )
                     .bind("userName", entity.userName)
                     .bind("email", entity.email)
                     .bind("password", entity.password)
-                    .bind("status", entity.status)
+                    .bind("activated", entity.activated)
+                    .bind("role", entity.role)
+                    .bindByType("banId", entity.banId, Long::class.javaObjectType)
                     .bind("pwdUpdateTime", entity.pwdUpdateTime)
                     .bind("followingCount", entity.followingCount)
                     .bind("fansCount", entity.fansCount)
@@ -144,15 +146,17 @@ class UserRepository(
             } else {
                 handle.createUpdate(
                     """
-                    INSERT INTO "user" (user_id, user_name, email, password, status, pwd_update_time, following_count, fans_count)
-                    VALUES (:userId, :userName, :email, :password, :status, :pwdUpdateTime, :followingCount, :fansCount)
+                    INSERT INTO "user" (user_id, user_name, email, password, activated, pwd_update_time, following_count, fans_count, role, ban_id)
+                    VALUES (:userId, :userName, :email, :password, :activated, :pwdUpdateTime, :followingCount, :fansCount, :role, :banId)
                     """.trimIndent(),
                 )
                     .bind("userId", entity.userId)
                     .bind("userName", entity.userName)
                     .bind("email", entity.email)
                     .bind("password", entity.password)
-                    .bind("status", entity.status)
+                    .bind("activated", entity.activated)
+                    .bind("role", entity.role)
+                    .bindByType("banId", entity.banId, Long::class.javaObjectType)
                     .bind("pwdUpdateTime", entity.pwdUpdateTime)
                     .bind("followingCount", entity.followingCount)
                     .bind("fansCount", entity.fansCount)
@@ -168,8 +172,8 @@ class UserRepository(
         jdbi.useHandle<Exception> { handle ->
             handle.createUpdate(
                 """
-                UPDATE "user" SET user_name = :userName, email = :email, password = :password, status = :status,
-                    pwd_update_time = :pwdUpdateTime, following_count = :followingCount, fans_count = :fansCount
+                UPDATE "user" SET user_name = :userName, email = :email, password = :password, activated = :activated,
+                    pwd_update_time = :pwdUpdateTime, following_count = :followingCount, fans_count = :fansCount, role = :role, ban_id = :banId
                 WHERE user_id = :userId
                 """.trimIndent(),
             )
@@ -177,7 +181,9 @@ class UserRepository(
                 .bind("userName", entity.userName)
                 .bind("email", entity.email)
                 .bind("password", entity.password)
-                .bind("status", entity.status)
+                .bind("activated", entity.activated)
+                .bind("role", entity.role)
+                .bindByType("banId", entity.banId, Long::class.javaObjectType)
                 .bind("pwdUpdateTime", entity.pwdUpdateTime)
                 .bind("followingCount", entity.followingCount)
                 .bind("fansCount", entity.fansCount)

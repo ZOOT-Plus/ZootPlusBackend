@@ -102,7 +102,7 @@ private const val FILTERED_COPILOT_SETS = """
 
 private const val FIND_COPILOT_SET = """
     SELECT id, name, description, copilot_ids, views, hot_score, creator_id,
-           create_time, update_time, status, "delete"
+           create_time, update_time, status, "delete", ban_id
     FROM copilot_set
     WHERE id = :id
 """
@@ -235,8 +235,11 @@ class CopilotSetRepository(
     fun existsById(id: Long): Boolean = dao.existsById(id) > 0
 
     /** 创建作业集后，调用方直接读取回填的 entity.id。 */
-    fun insertEntity(entity: CopilotSetEntity): CopilotSetEntity {
-        entity.id = dao.insert(entity)
+    fun insertEntity(entity: CopilotSetEntity, verifyUploader: Boolean = false): CopilotSetEntity {
+        entity.id = jdbi.inTransaction<Long, Exception> { handle ->
+            if (verifyUploader) handle.requireActiveUploader(entity.creatorId)
+            handle.attach(CopilotSetDao::class.java).insert(entity)
+        }
         return entity
     }
 

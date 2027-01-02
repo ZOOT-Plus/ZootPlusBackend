@@ -38,7 +38,7 @@ class UserRepositoryTest : TestDbSupport() {
             userName = name,
             email = "$name@example.com",
             password = "password",
-            status = status,
+            activated = status > 0,
             pwdUpdateTime = time,
             followingCount = followingCount,
             fansCount = fansCount,
@@ -52,7 +52,7 @@ class UserRepositoryTest : TestDbSupport() {
             userName = "alice",
             email = "alice@example.com",
             password = "pwd",
-            status = 1,
+            activated = true,
             pwdUpdateTime = time,
             followingCount = 6,
             fansCount = 8,
@@ -90,7 +90,7 @@ class UserRepositoryTest : TestDbSupport() {
         assertEquals(explicit, repository.findById(42L))
         val generated = repository.save(explicit.copy(userId = 0, email = "other@example.com"))
         assertEquals(1L, generated.userId)
-        val edited = UserEntity(42, "new", "new@example.com", "changed", 1, time.plusSeconds(1), 3, 4)
+        val edited = UserEntity(42, "new", "new@example.com", "changed", true, time.plusSeconds(1), 3, 4)
         repository.save(edited)
         assertEquals(setOf(edited, generated), repository.findAllById(listOf(1, 42, 99)).toSet())
         assertTrue(repository.findAllById(emptyList()).isEmpty())
@@ -175,6 +175,7 @@ class UserRepositoryTest : TestDbSupport() {
         val expected = MaaUserInfo(
             mutual.toString(),
             "mutual",
+            activated = true,
             followingCount = 3,
             fansCount = 4,
             relation = RelationType.MUTUAL,
@@ -192,7 +193,7 @@ class UserRepositoryTest : TestDbSupport() {
         assertEquals(
             listOf(
                 expected.copy(followedAt = since),
-                MaaUserInfo(fan.toString(), "fan", relation = RelationType.FOLLOWED_BY, followedAt = since),
+                MaaUserInfo(fan.toString(), "fan", activated = true, relation = RelationType.FOLLOWED_BY, followedAt = since),
             ),
             fans.items,
         )

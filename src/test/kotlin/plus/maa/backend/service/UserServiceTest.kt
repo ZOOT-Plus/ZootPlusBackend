@@ -18,6 +18,7 @@ import plus.maa.backend.repository.TestDbSupport
 import plus.maa.backend.repository.UserRepository
 import plus.maa.backend.repository.entity.UserEntity
 import plus.maa.backend.service.jwt.JwtService
+import plus.maa.backend.service.model.UserRole
 import java.time.Instant
 import kotlin.test.assertEquals
 import kotlin.test.assertFailsWith
@@ -36,31 +37,31 @@ class UserServiceTest : TestDbSupport() {
 
     @Test
     fun legacyPasswordAuthenticatesBeforeCheckingAccountStatus() {
-        val user = users.insertEntity(UserEntity(email = email, password = oldHash, status = 0, pwdUpdateTime = Instant.EPOCH))
+        val user = users.insertEntity(UserEntity(email = email, password = oldHash, activated = false, pwdUpdateTime = Instant.EPOCH))
         val login = LoginDTO(email, "Spring-兼容密码")
         val wrong = assertFailsWith<MaaResultException> { service.login(login.copy(password = "wrong")) }
         assertEquals(MaaStatusCode.INVALID_CREDENTIALS, wrong.status)
         val disabled = assertFailsWith<MaaResultException> { service.login(login) }
         assertEquals(MaaStatusCode.MAA_USER_NOT_ENABLED, disabled.status)
 
-        users.save(user.copy(status = 2))
+        users.save(user.copy(activated = true, role = UserRole.ADMIN))
         val response = service.login(login)
-        assertEquals(listOf("0", "1", "2"), jwt.verifyIdentity(response.token).authorities.toList())
-        users.save(user.copy(status = 1))
+        assertEquals(listOf("ADMIN"), jwt.verifyIdentity(response.token).authorities.toList())
+        users.save(user.copy(activated = true, role = UserRole.USER))
         val refreshed = service.refreshToken(response.refreshToken)
-        assertEquals(listOf("0", "1"), jwt.verifyIdentity(refreshed.token).authorities.toList())
+        assertEquals(listOf("USER"), jwt.verifyIdentity(refreshed.token).authorities.toList())
     }
 
     @Test
     fun loginAcceptsOriginalBcryptWithoutRevisionLetter() {
         val hash = "\$2\$04\$abDIAEjwwwAAuqv8hZIese3Araq6dckKtJnx1zxY.Fkmb1120cy2."
-        val user = users.insertEntity(UserEntity(email = email, password = hash, status = 1, pwdUpdateTime = Instant.EPOCH))
+        val user = users.insertEntity(UserEntity(email = email, password = hash, activated = true, pwdUpdateTime = Instant.EPOCH))
         assertEquals(user.userId.toString(), service.login(LoginDTO(email, "Spring-兼容密码")).userInfo.id)
     }
 
     @Test
     fun legacyVerificationTruncatesButNewPasswordsKeepAll72Bytes() {
-        val user = users.insertEntity(UserEntity(email = email, password = oldHash72, status = 1, pwdUpdateTime = Instant.EPOCH))
+        val user = users.insertEntity(UserEntity(email = email, password = oldHash72, activated = true, pwdUpdateTime = Instant.EPOCH))
         val old = "测".repeat(24)
         val password = "测".repeat(23) + "浌" // 与原密码仅第 72 个字节不同。
         val tooLong = assertFailsWith<MaaResultException> { service.modifyPassword(user.userId, password + "a", old) }
@@ -88,7 +89,7 @@ class UserServiceTest : TestDbSupport() {
 
     @Test
     fun passwordResetPreservesConcurrentRename() {
-        val user = users.insertEntity(UserEntity(email = email, status = 1, pwdUpdateTime = Instant.EPOCH))
+        val user = users.insertEntity(UserEntity(email = email, activated = true, pwdUpdateTime = Instant.EPOCH))
         val resetting = spyk(users)
         every { resetting.findByEmail(email) } answers {
             callOriginal().also { service.updateUserInfo(user.userId, UserInfoUpdateDTO("renamed")) }

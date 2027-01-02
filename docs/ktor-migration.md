@@ -129,7 +129,7 @@ diff -ru -I '^inputSpec: /.*/build/docs/swagger\.json$' --exclude=openapi.yaml "
 
 ### 认证与权限
 
-- 对照基线的 `config/security/SecurityConfig.kt`：仅匿名、公开但可识别用户、指定权限、其余默认要求登录。登录、注册、发送注册验证码是**仅匿名**。公开路由遇到无效 Bearer 时继续匿名；受保护路由必须拒绝。验证无令牌、过期、权限不足及合法令牌。权限来自 `0..user.status`，不是单一角色。
+- 对照基线的 `config/security/SecurityConfig.kt`：仅匿名、公开但可识别用户、指定权限、其余默认要求登录。登录、注册、发送注册验证码是**仅匿名**。公开路由遇到无效 Bearer 时继续匿名；受保护路由必须拒绝。验证无令牌、过期、权限不足及合法令牌。迁移基线原为 `0..user.status` 数字权限；V7 起改为独立的 USER/ADMIN 角色，激活/封禁状态及当前角色由数据库校验，旧 JWT 不授予管理员权限。
 - Ktor `Authentication` 调用 Nimbus `JwtService`。从当前请求取身份、权限和客户端 IP，显式传给服务，不能跨挂起点依赖线程局部变量。测试两用户并发、匿名浏览/评分、`uploaderId=me`、仅关注及私有作业隔离。
 - `/comments/rating` 允许匿名按 IP 评分，`/user/batch` 必须登录。匿名 `GET /copilot/ban?copilotId=101&status=ENABLED` 返回 200/401；匿名 `POST /copilot/upload` 则由安全层返回 401/401。
 - 保留原密钥、HS256、短密钥兼容、`auth`/`refresh` 区分、旧版毫秒与 v2 秒级时间戳（含 `iat_ms`）和 `standard-tokens-from`。常规请求不查用户表；刷新时查用户、改密时间并重算权限，5 分钟内复用刷新令牌。用旧令牌和旧 BCrypt 密码验证双向切换；新密码按 UTF-8 最多 72 字节，先校验再消费验证码。
