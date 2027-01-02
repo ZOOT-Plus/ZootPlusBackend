@@ -50,6 +50,8 @@ class UserService(
         return JwtIdentity(identity.subject, identity.jwtId, listOf(user.role.name))
     }
 
+    fun isBanned(userId: Long): Boolean = userRepository.findAuthState(userId)?.banId != null
+
     private fun requireActive(user: UserEntity) {
         if (!user.activated || user.banId != null) throw MaaResultException(MaaStatusCode.MAA_USER_NOT_ENABLED)
     }

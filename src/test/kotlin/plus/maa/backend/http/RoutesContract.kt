@@ -291,6 +291,7 @@ abstract class RoutesContract : TestDbSupport() {
         send("/set/create", author, """{"name":"blocked","copilot_ids":[],"status":"PUBLIC"}""", null).check(403, 403)
         send("/copilot/get/$job", null, null, null).check(code = 404)
         send("/set/get?id=$set", null, null, null).check(code = 400)
+        send("/set/get?id=$oldSet", null, null, null).check(code = 400)
         assertEquals(listOf(unrelated), query("orderBy=hot").ids())
         assertEquals(emptyList(), send("/set/query", null, "{}", null).ids())
 
@@ -300,6 +301,7 @@ abstract class RoutesContract : TestDbSupport() {
         assertEquals(null, repo.findById(job)!!.deleteTime)
         assertEquals(true, repo.findById(old)!!.delete)
         send("/set/get?id=$set", null, null, null).check()
+        send("/set/get?id=$oldSet", null, null, null).check()
         assertEquals(listOf(set.toString().toLong()), send("/set/query", author, """{"creator_id":"me"}""", null).ids())
         val audit = jdbi.withHandle<Int, Exception> { h ->
             h.createQuery("SELECT count(*) FROM user_ban_item").mapTo(Int::class.java).one()

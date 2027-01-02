@@ -121,7 +121,7 @@ class CopilotSetService(
     }
 
     private fun requireSet(id: Long): CopilotSetEntity =
-        copilotSetRepository.findById(id)?.takeUnless { it.banId != null } ?: throw MaaResultException(MaaStatusCode.COPILOT_SET_NOT_FOUND)
+        copilotSetRepository.findById(id)?.takeUnless { it.banId != null || userService.isBanned(it.creatorId) } ?: throw MaaResultException(MaaStatusCode.COPILOT_SET_NOT_FOUND)
 
     fun get(id: Long, userIdOrIpAddress: String): CopilotSetRes {
         val copilotSet = requireSet(id)
