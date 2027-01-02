@@ -48,7 +48,9 @@ class CopilotWriteTest : TestDbSupport() {
 
     @BeforeEach
     fun activateUploader() {
-        UserRepository(jdbi).insertEntity(UserEntity(userId = 7, email = "author@example.org", activated = true))
+        UserRepository(
+            jdbi,
+        ).insertEntity(UserEntity(userId = 7, email = "author@example.org", activated = true, pwdUpdateTime = java.time.Instant.EPOCH))
     }
 
     private val content = """{"stage_name":"s1","minimum_required":"v4.0.0","opers":[],"actions":[]}"""

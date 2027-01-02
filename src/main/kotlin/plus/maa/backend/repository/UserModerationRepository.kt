@@ -36,11 +36,12 @@ class UserModerationRepository(private val jdbi: Jdbi) {
             val copilots = handle.execute(
                 """
             WITH changed AS (
-                UPDATE copilot SET "delete" = TRUE, delete_time = ?, ban_id = ?
+                UPDATE copilot SET "delete" = TRUE, delete_time = ?, moderation_updated_at = ?, ban_id = ?
                 WHERE uploader_id = ? AND "delete" = FALSE RETURNING copilot_id
             )
             INSERT INTO user_ban_item (ban_id, kind, target_id) SELECT ?, 'COPILOT', copilot_id FROM changed
             """,
+                now,
                 now,
                 id,
                 target,
@@ -65,9 +66,9 @@ class UserModerationRepository(private val jdbi: Jdbi) {
         val user = handle.lockUsers(actor, target)
         val id = user.banId ?: throw MaaResultException(MaaStatusCode.USER_NOT_BANNED)
         val now = LocalDateTime.now()
-        // 保留原上传时间；delete_time 记录可见性变化以便增量备份重新导出。
+        // 保留原上传时间；独立时间戳让增量备份重新导出恢复作业，不污染删除时间。
         val copilots = handle.execute(
-            """UPDATE copilot SET "delete" = FALSE, delete_time = ?, ban_id = NULL WHERE ban_id = ? AND "delete" = TRUE""",
+            """UPDATE copilot SET "delete" = FALSE, delete_time = NULL, moderation_updated_at = ?, ban_id = NULL WHERE ban_id = ? AND "delete" = TRUE""",
             now,
             id,
         )

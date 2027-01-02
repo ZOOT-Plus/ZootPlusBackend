@@ -128,7 +128,7 @@ class CopilotRepository(private val jdbi: Jdbi) {
             SELECT copilot_id, stage_name, CASE WHEN status = 'PUBLIC' AND "delete" = FALSE THEN content END AS content
             FROM copilot
             WHERE copilot_id > :afterId
-                AND (CAST(:since AS timestamp) IS NULL OR upload_time >= :since OR delete_time >= :since)
+                AND (CAST(:since AS timestamp) IS NULL OR upload_time >= :since OR delete_time >= :since OR moderation_updated_at >= :since)
             ORDER BY copilot_id LIMIT :limit
             """.trimIndent(),
         )

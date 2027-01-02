@@ -11,6 +11,7 @@ import plus.maa.backend.common.Page
 import plus.maa.backend.common.PageRequest
 import plus.maa.backend.repository.entity.UserEntity
 import plus.maa.backend.repository.entity.UserFollowEntity
+import plus.maa.backend.service.model.UserRole
 import java.time.Instant
 import java.time.LocalDateTime
 

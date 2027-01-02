@@ -160,7 +160,9 @@ abstract class RoutesContract : TestDbSupport() {
     private suspend fun Http.upload(body: String, token: String?) = send("/copilot/upload", token, body, null)
     private fun token(id: Long, status: Int = 1): String {
         if (!userRepo.existsById(id)) {
-            userRepo.insertEntity(UserEntity(userId = id, email = "fixture$id@example.org", activated = true))
+            userRepo.insertEntity(
+                UserEntity(userId = id, email = "fixture$id@example.org", activated = true, pwdUpdateTime = java.time.Instant.EPOCH),
+            )
         }
         // Legacy numeric claims are intentionally accepted for activated accounts, but
         // carry no authority over the current account role.
@@ -246,7 +248,15 @@ abstract class RoutesContract : TestDbSupport() {
         val author = token(7)
         val other = token(8)
         val fakeAdmin = jwt.issueAuthToken("8", null, listOf("ADMIN")).value
-        val admin = userRepo.insertEntity(UserEntity(userId = 9, email = "admin@example.org", activated = true, role = UserRole.ADMIN))
+        val admin = userRepo.insertEntity(
+            UserEntity(
+                userId = 9,
+                email = "admin@example.org",
+                activated = true,
+                role = UserRole.ADMIN,
+                pwdUpdateTime = java.time.Instant.EPOCH,
+            ),
+        )
         val adminToken = jwt.issueAuthToken(admin.userId.toString(), null, listOf("1")).value
         val refresh = jwt.issueRefreshToken("7", null).value
         val job = repo.insertEntity(CopilotEntity(uploaderId = 7, content = "{}")).copilotId
@@ -278,6 +288,7 @@ abstract class RoutesContract : TestDbSupport() {
         send("/admin/users/7/unban", adminToken, "{}", null).check()
         assertEquals(null, userRepo.findById(7)!!.banId)
         assertEquals(false, repo.findById(job)!!.delete)
+        assertEquals(null, repo.findById(job)!!.deleteTime)
         assertEquals(true, repo.findById(old)!!.delete)
         send("/set/get?id=$set", null, null, null).check()
         assertEquals(listOf(set.toString().toLong()), send("/set/query", author, """{"creator_id":"me"}""", null).ids())

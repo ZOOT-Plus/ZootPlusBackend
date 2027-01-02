@@ -17,6 +17,7 @@ CREATE UNIQUE INDEX idx_user_ban_active ON user_ban (user_id) WHERE unbanned_at 
 
 ALTER TABLE "user" ADD COLUMN ban_id bigint REFERENCES user_ban(id);
 ALTER TABLE copilot ADD COLUMN ban_id bigint REFERENCES user_ban(id);
+ALTER TABLE copilot ADD COLUMN moderation_updated_at timestamp(3);
 ALTER TABLE copilot_set ADD COLUMN ban_id bigint REFERENCES user_ban(id);
 
 CREATE INDEX idx_copilot_ban_id ON copilot(ban_id) WHERE ban_id IS NOT NULL;

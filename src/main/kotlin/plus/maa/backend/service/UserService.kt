@@ -45,7 +45,7 @@ class UserService(
 
     // JWT 的角色不是授权依据；每次识别身份时读取账户的当前状态与角色。
     fun currentIdentity(identity: JwtIdentity): JwtIdentity? {
-        val user = userRepository.findById(identity.subject.toLongOrNull() ?: return null) ?: return null
+        val user = userRepository.findAuthState(identity.subject.toLongOrNull() ?: return null) ?: return null
         if (!user.activated || user.banId != null) return null
         return JwtIdentity(identity.subject, identity.jwtId, listOf(user.role.name))
     }
