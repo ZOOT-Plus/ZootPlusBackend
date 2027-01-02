@@ -10,6 +10,7 @@ import io.mockk.coEvery
 import io.mockk.coVerify
 import io.mockk.every
 import io.mockk.mockk
+import io.mockk.spyk
 import io.mockk.verify
 import io.valkey.commands.JedisCommands
 import io.valkey.params.ScanParams
@@ -122,7 +123,11 @@ abstract class RoutesContract : TestDbSupport() {
         }
     }
     protected val userRepo = UserRepository(jdbi)
-    protected val email = mockk<EmailService>(relaxed = true)
+    protected val email = spyk(EmailService(properties, true, RedisCache(60, valkey)) { }) {
+        every { verifyVCode(any(), any()) } answers { Unit }
+        every { sendVCode(any()) } answers { Unit }
+        every { sendCommentNotification(any(), any(), any(), any(), any(), any(), any()) } answers { Unit }
+    }
     protected val localCaches = LocalCaches()
     protected val users = UserService(userRepo, email, jwt, localCaches)
     protected val moderation = UserModerationService(UserModerationRepository(jdbi), localCaches, RedisCache(60, valkey))
