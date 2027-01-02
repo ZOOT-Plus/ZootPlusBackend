@@ -12,6 +12,8 @@ import io.mockk.every
 import io.mockk.mockk
 import io.mockk.verify
 import io.valkey.commands.JedisCommands
+import io.valkey.params.ScanParams
+import io.valkey.resps.ScanResult
 import kotlinx.coroutines.async
 import kotlinx.coroutines.awaitAll
 import kotlinx.coroutines.coroutineScope
@@ -111,6 +113,8 @@ abstract class RoutesContract : TestDbSupport() {
     protected var webhookKey = properties.webhook.levelSyncApiKey
     private val cache = mutableMapOf<String, String>()
     private val valkey = mockk<JedisCommands>(relaxed = true) {
+        // SCAN terminates, deliberately preserve cached lists to exercise deletion checks.
+        every { scan(any<String>(), any<ScanParams>()) } returns ScanResult("0", emptyList())
         every { this@mockk.get(any<String>()) } answers { cache[firstArg()] }
         every { set(any<String>(), any<String>(), any()) } answers {
             cache[firstArg()] = secondArg()
