@@ -120,8 +120,13 @@ class CopilotSetService(
         return PagedDTO(page.hasNext, page.totalPages, page.total, results)
     }
 
-    private fun requireSet(id: Long): CopilotSetEntity =
-        copilotSetRepository.findById(id)?.takeUnless { it.banId != null || userService.isBanned(it.creatorId) } ?: throw MaaResultException(MaaStatusCode.COPILOT_SET_NOT_FOUND)
+    private fun requireSet(id: Long): CopilotSetEntity {
+        val set = copilotSetRepository.findById(id) ?: throw MaaResultException(MaaStatusCode.COPILOT_SET_NOT_FOUND)
+        if (set.banId != null || userService.isBanned(set.creatorId)) {
+            throw MaaResultException(MaaStatusCode.COPILOT_SET_NOT_FOUND)
+        }
+        return set
+    }
 
     fun get(id: Long, userIdOrIpAddress: String): CopilotSetRes {
         val copilotSet = requireSet(id)
